@@ -1145,6 +1145,9 @@ end;
 {$I mega_breadth_sharedgeneric.inc}
 {$I mega_breadth_stackowners.inc}
 {$I mega_breadth_ini_transfer.inc}
+{$I mega_breadth_controlflow.inc}
+{$I mega_breadth_storage.inc}
+{$I mega_breadth_callstate.inc}
 
 procedure RunBreadthForms;
 begin
@@ -1312,4 +1315,7 @@ begin
   RunBreadthAnsiFormatWindow;
   RunBreadthNullableAmountOrder;
   RunBreadthFixedPointConversion;
+  RunBreadthControlFlowForms;
+  RunBreadthStorageForms;
+  RunBreadthCallStateForms;
 end;
