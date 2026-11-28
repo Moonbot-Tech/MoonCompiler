@@ -88,6 +88,7 @@ def sources(directory):
         "tifminmaxtarget1",
         "tinlineminmaxsnapshot1",
         "tloopcompareorient1",
+        "tmaskedresultflags",
     ):
         inputs = ("1", "19", "43") if name == "tbranchscalarreuse1" else ("",)
         cases.append((ROOT / "tests/test/cg" / (name + ".pp"), inputs, None))
