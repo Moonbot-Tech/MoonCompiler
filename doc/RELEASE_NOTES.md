@@ -1,3 +1,14 @@
+# MoonCompiler 2.6.5
+
+- Fixed incorrect x86-64 code when an integer update and a subsequent zero
+  test use different widths. For example, after `Inc(Value)`, the condition
+  `(Value and 255) = 0` now takes the branch at 256, 512 and each subsequent
+  multiple of 256 on both Windows and Linux. Updating the low byte of a
+  status word also preserves the contribution of its high byte when testing
+  the whole word. Rebuild affected applications and their units with the new SDK.
+
+---
+
 # MoonCompiler 2.6.4
 
 - In the Unicode SDK, binary SQL parameters loaded from streams or files preserve every byte,
