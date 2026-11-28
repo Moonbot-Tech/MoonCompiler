@@ -155,10 +155,34 @@ begin
   Mix(Raw);
 end;
 
+type
+  TBreadthStatusBits = packed record
+    case Integer of
+      0: (Bits: UInt64);
+      1: (LowByte: Byte);
+  end;
+
+function BreadthToggleAndTestWord(var Status: TBreadthStatusBits; Mask: Byte): Boolean;
+begin
+  Status.LowByte := Status.LowByte xor Mask;
+  Result := (Status.Bits and $ffff) <> 0;
+end;
+
+procedure RunBreadthPartialStoreFlags;
+var
+  Status: TBreadthStatusBits;
+begin
+  Status.Bits := OpaqueU($1000180);
+  Check(BreadthToggleAndTestWord(Status, $80), 'breadth-word-test-includes-unchanged-second-byte');
+  Status.Bits := OpaqueU($1000080);
+  Check(not BreadthToggleAndTestWord(Status, $80), 'breadth-word-test-ignores-bits-above-word');
+end;
+
 procedure RunBreadthBoundaryForms;
 begin
   RunBreadthCheckedExtremeLoops;
   RunBreadthSetSelectorDomain;
   RunBreadthArrayConstructorCleanup;
   RunBreadthAbsoluteOverlay;
+  RunBreadthPartialStoreFlags;
 end;
