@@ -110,6 +110,22 @@ Before executing the program, the gate disassembles both routines and checks
 that an address is reloaded from the stack and every `CMPXCHG` and `XADD`
 carries its lock prefix.
 
+Two standalone regressions record open RTL findings from this corpus. Run the
+programs with the SDK at O−, O2 and O3 when checking a repair.
+
+- Custom variant assignment should print `CUSTOM_VARIANT_COPY_OK`. The 2.6.5
+  Windows and Linux SDKs raise `EVariantError` in `SimplisticCopy`. Defining
+  `RAW_COPY` passes through the same assignment using a direct descriptor
+  copy. Delphi 12.2 passes with `SimplisticCopy`. [Pascal repro](../fixtures/minimized/custom_variant_simplistic_copy.pas)
+- When a cleanup exception replaces an active operation exception across stack
+  frames, both objects should be destroyed and `ExceptObject` should be `nil`
+  after the handler. For mode 3, the Linux 2.6.5 SDK destroys only the cleanup
+  exception and leaves `TOperationFault` active, so the probe exits with status 1.
+  Win64 MoonCompiler and Delphi 12.2 destroy both objects and exit with status 0.
+  Integrated Mega covers the same-frame case. A separate Linux `heaptrc` run with
+  64 cross-frame replacements left 192 blocks and 13,952 bytes at program exit.
+  [Pascal repro](../fixtures/minimized/replaced_exception_lifetime.pas)
+
 Omni checks code forms, but it does not prove completeness of the public Delphi
 RTL API. A missing declaration creates no AST and is therefore invisible to the
 runtime/optimizer corpus until a test explicitly calls that overload. This is
