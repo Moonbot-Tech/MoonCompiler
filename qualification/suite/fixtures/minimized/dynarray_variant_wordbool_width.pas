@@ -100,6 +100,17 @@ begin
 end;
 {$endif}
 
+procedure CheckVariantElements;
+var
+  Flags: TWordFlags;
+  Wire: Variant;
+begin
+  Wire := VarArrayOf([False, Integer(0), Integer(17)]);
+  DynArrayFromVariant(Pointer(Flags), Wire, TypeInfo(TWordFlags));
+  Check((Length(Flags) = 3) and not Flags[0] and not Flags[1] and Flags[2],
+    'Variant elements convert by their individual types');
+end;
+
 procedure CheckMatrix;
 const
   Encoded: array[0..1, 0..2] of Boolean = ((True, False, False), (False, True, True));
@@ -224,6 +235,7 @@ end;
 begin
   TFlagTest.RoundTrip<WordBool>('WordBool', True, True);
   CheckMatrix;
+  CheckVariantElements;
   {$ifdef FPC}
   TFlagTest.RoundTrip<Boolean>('Boolean', True, False);
   TFlagTest.RoundTrip<ByteBool>('ByteBool', True, True);

@@ -1453,23 +1453,28 @@ function DynArrayBounds(a: Pointer; typeInfo: Pointer): TBoundArray;
   end;
 
 function IsDynArrayRectangular(a: Pointer; typeInfo: Pointer): Boolean;
+  function CheckChildren(Node, First: Pointer; Depth: Integer): Boolean;
   var
-    i,j: sizeint;
-    dim,count: sizeint;
+    I, Expected: SizeInt;
+    Child, FirstChild: Pointer;
   begin
-    dim:=DynArrayDim(typeInfo);
-    for i:=1 to pred(dim) do
-    begin
-      count:=DynArraySize(PPointerArray(a)^[0]);
-
-      for j:=1 to Pred(DynArraySize(a)) do
-        if count<>DynArraySize(PPointerArray(a)^[j]) then
+    if (Depth<=1) or (Node=nil) then
+      exit(true);
+    FirstChild:=PPointerArray(First)^[0];
+    Expected:=DynArraySize(FirstChild);
+    for I:=0 to DynArraySize(Node)-1 do
+      begin
+        Child:=PPointerArray(Node)^[I];
+        if DynArraySize(Child)<>Expected then
           exit(false);
-
-      a:=PPointerArray(a)^[0];
-    end;
-    result:=true;
+        if (Depth>2) and not CheckChildren(Child,FirstChild,Depth-1) then
+          exit(false);
+      end;
+    Result:=true;
   end;
+begin
+  Result:=CheckChildren(a,a,DynArrayDim(typeInfo));
+end;
 
 function DynArrayIndex(a: Pointer; const indices: array of SizeInt; typeInfo: Pointer): Pointer;
   var
