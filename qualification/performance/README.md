@@ -154,11 +154,13 @@ it. If a completed medium or long run fails only on process drift,
 `pulse.py retry <result-directory>` repeats only the rejected mirrored case
 matrices and never turns persistent drift into an aggregate result.
 
-`rtl-boundaries` runs the same twelve normal-path cases on Delphi Win64 and
+`rtl-boundaries` runs the same cases on Delphi Win64 and
 MoonCompiler Win64/Linux. Each reader operation loads a binary component graph
 and consumes either an object reference or a typed interface. Before dispatching
 through the interface, the program checks its identity against the child's
-queried interface. The three Variant index cases each write 64 cells and then
+queried interface. `handled-exception` raises and catches an ordinary exception.
+`wordbool-array-roundtrip` encodes and decodes 64 Boolean flags.
+The three Variant index cases each write 64 cells and then
 read them all back (128 operations), arranged as 64, 8×8 or 4×4×4. A fourth
 case checks all eight cells of a 2×2×2 cube, whose stride is correct across
 the tested SDKs, so Linux has a comparable 3D workload. The resize

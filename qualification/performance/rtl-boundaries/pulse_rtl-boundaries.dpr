@@ -309,6 +309,38 @@ begin
   end;
 end;
 
+function CaseHandledException(Iterations: Integer): UInt64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Iterations do
+    try
+      raise Exception.Create('sample');
+    except
+      on E: Exception do Inc(Result, Length(E.Message));
+    end;
+end;
+
+function CaseFlagRoundTrip(Iterations: Integer): UInt64;
+type
+  TFlags = array of WordBool;
+var
+  Flags, Decoded: TFlags;
+  Wire: Variant;
+  I: Integer;
+begin
+  SetLength(Flags, Cells);
+  for I := 0 to High(Flags) do
+    Flags[I] := Odd(I);
+  Result := 0;
+  for I := 1 to Iterations do begin
+    DynArrayToVariant(Wire, Pointer(Flags), TypeInfo(TFlags));
+    DynArrayFromVariant(Pointer(Decoded), Wire, TypeInfo(TFlags));
+    if Decoded[1] and not Decoded[0] then Inc(Result);
+  end;
+end;
+
 procedure Run;
 var
   Profile: TPulseProfile;
@@ -380,6 +412,8 @@ begin
     Add('vararray-2d', 'Variants', @CaseMatrix, Cells * 2, 2080);
     Add('vararray-3d', 'Variants', @CaseCube, Cells * 2, 2080);
     Add('vararray-3d-2x2x2', 'Variants', @CaseSmallCube, 8 * 2, 36);
+    Add('wordbool-array-roundtrip', 'Variants', @CaseFlagRoundTrip, Cells * 2, 1);
+    Add('handled-exception', 'System', @CaseHandledException, 1, 6);
     Add('vararray-redim', 'Variants.VarArrayRedim', @CaseResize, 2, 73);
     Add('copy-64', 'Classes.TStreamAdapter.CopyTo', @CaseShortCopy, 1, 38, @CopySpan);
     Add('copy-32781', 'Classes.TStreamAdapter.CopyTo', @CaseLongCopy, 1, 38, @CopySpan);
