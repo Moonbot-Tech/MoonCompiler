@@ -1154,6 +1154,7 @@ end;
 {$I mega_breadth_valueboundaries.inc}
 {$I mega_breadth_objectsandarrays.inc}
 {$I mega_breadth_syntaxbranches.inc}
+{$I mega_breadth_storagecontracts.inc}
 
 procedure RunBreadthForms;
 begin
@@ -1330,4 +1331,5 @@ begin
   RunBreadthValueBoundaryForms;
   RunBreadthObjectAndArrayForms;
   RunBreadthSyntaxBranchForms;
+  RunBreadthDescriptorAndBufferForms;
 end;
