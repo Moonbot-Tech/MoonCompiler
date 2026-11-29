@@ -16,7 +16,7 @@ CASES = {
     "RttiLifetimeAudit": ([[x] for x in ["field", "record", "custom", "property", "staticprop", "recordprop", "callback", "callbackresult", "virtual", "fresh"]], "AUDIT_PASS"),
     "AcquiredExceptionContract": ([["--direct"], ["--acquire"]], "ACQUIRED_EXCEPTION_LIFETIME_PASS"),
     "StackOwnershipContract": ([[x] + trace for x in ["--direct", "--acquire"] for trace in [[], ["--trace"]]], "STALE_RAISE_LIST_ENTRIES=0"),
-    "ExceptionOwnership": ([[mode, trace] for mode in ["balanced", "multi", "nested", "reraise", "saved-raise", "replacement", "finally-replace", "thread", "fatal"] for trace in ["plain", "trace"]], "EXCEPTION_OWNERSHIP_PASS"),
+    "ExceptionOwnership": ([[mode, trace] for mode in ["balanced", "multi", "nested", "reraise", "saved-raise", "replacement", "finally-replace", "callee-replace", "callee-acquire", "thread", "fatal"] for trace in ["plain", "trace"]], "EXCEPTION_OWNERSHIP_PASS"),
     "RttiWeakPpu": ([[]], "WEAK_PPU_PASS"),
     "StaticPropertyAudit": ([[]], "AUDIT_PASS"),
     "FinallyNeighbors": ([[m] for m in ["nested", "local-catch", "outer-catch", "local-handled", "av-replacement", "replacement-av", "av-outer-catch"]], "PASS "),

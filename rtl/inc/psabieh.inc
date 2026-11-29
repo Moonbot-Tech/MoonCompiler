@@ -748,11 +748,11 @@ begin
   Previous:=Current^.Next;
   while assigned(Previous) do
     begin
-      if (Previous^.RefCount=0) and
-         (Previous^.replacement_boundary_cfa=cfa) and
+      if (Previous^.replacement_boundary_cfa=cfa) and
          not assigned(Previous^.replaced_by) and
-         FPC_psabieh_crosses_replacement_boundary(action_record,
-           matched_action,Previous^.replacement_outer_action) then
+         (not assigned(matched_action) or
+          FPC_psabieh_crosses_replacement_boundary(action_record,
+            matched_action,Previous^.replacement_outer_action)) then
         Previous^.replaced_by:=Current;
       Previous:=Previous^.Next;
     end;
@@ -770,7 +770,7 @@ begin
        (Replaced^.replacement_boundary_cfa=cfa) then
       begin
         Previous^.Next:=Replaced^.Next;
-        if Replaced^.FObject=Current^.FObject then
+        if (Replaced^.RefCount>0) or (Replaced^.FObject=Current^.FObject) then
           Replaced^.FObject:=nil;
         _Unwind_DeleteException(@Replaced^.unwind_exception);
         Replaced:=Previous^.Next;
@@ -968,17 +968,16 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
         writeln('find_handler: ',found_type);
 {$endif}
 
-         if found_type=found_nothing then
-           exit(continue_unwinding(libunwind_exception,context));
-
         if (actions and FPC_UA_SEARCH_PHASE)<>0 then
           begin
 {$ifndef __ARM_EABI_UNWINDER__}
             if not foreign_exception then
               begin
-                FPC_psabieh_mark_replaced_exceptions(WrappedException,
-                  _Unwind_GetCFA(context),action_record_start,
-                  matched_action);
+                { Leaving a finally's frame crosses its boundary even if
+                  this call site has no landing pad of its own. }
+                if assigned(WrappedException^.Next) then
+                  FPC_psabieh_mark_replaced_exceptions(WrappedException,
+                    _Unwind_GetCFA(context),action_record_start,matched_action);
                 if (found_type=found_handler) and
                    FPC_psabieh_is_catch_all(info,action_record) then
                   begin
@@ -989,7 +988,7 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
                   end;
               end;
 {$endif not __ARM_EABI_UNWINDER__}
-            if found_type=found_cleanup then
+            if found_type in [found_nothing,found_cleanup] then
               exit(continue_unwinding(libunwind_exception,context));
 
             if not foreign_exception then
@@ -1004,6 +1003,8 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
               end;
             exit(FPC_URC_HANDLER_FOUND);
           end;
+        if found_type=found_nothing then
+          exit(continue_unwinding(libunwind_exception,context));
       end;
 
     if ((actions and FPC_UA_FORCE_UNWIND)<>0) or
@@ -1172,6 +1173,11 @@ function FPC_psabi_begin_catch(exc:PFPC_Unwind_Exception): pointer; compilerproc
 
     ExceptWrapper:=FPC_psabieh_GetExceptionWrapper(exc);
 
+{$ifndef __ARM_EABI_UNWINDER__}
+    { An except handler now owns this record. Only an in-flight finally
+      needs replacement tracking, including when its object was acquired. }
+    ExceptWrapper^.replacement_boundary_cfa:=0;
+{$endif}
     count:=ExceptWrapper^.refcount;
     // Count is less than zero if this exception was rethrown from an
     // immediately enclosing region.
