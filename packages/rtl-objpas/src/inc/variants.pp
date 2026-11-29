@@ -4252,9 +4252,20 @@ begin
 end;
 
 
-procedure TCustomVariantType.SimplisticCopy(var Dest: TVarData; const Source: TVarData;  const Indirect: Boolean = False);
+procedure TCustomVariantType.SimplisticCopy(var Dest: TVarData; const Source: TVarData; const Indirect: Boolean = False);
+var
+  Handler: TCustomVariantType;
 begin
-  NotSupported('TCustomVariantType.SimplisticCopy');
+  if Indirect and ((Source.VType and varByRef) <> 0) then
+    begin
+      { A custom payload has no generic pointee size or ownership rule.
+        Sending it back to its Copy hook would recurse. }
+      if FindCustomVariantType(Source.VType xor varByRef, Handler) then
+        VarInvalidArgError(Source.VType);
+      DoVarCopyNoInd(Dest, Source);
+    end
+  else
+    Dest := Source;
 end;
 
 
