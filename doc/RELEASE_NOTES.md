@@ -1,3 +1,16 @@
+# MoonCompiler 2.6.6
+
+- On Linux x86-64, when a `finally` block raises a replacement exception and
+  the caller handles it, the RTL releases the original exception and restores
+  the enclosing exception context. Applications that acquired the original
+  object retain ownership.
+- Custom variant types with inline payloads can use `SimplisticCopy` for assignment.
+- Converting dynamic arrays to and from Variant arrays preserves the width
+  of supported Boolean element types, including `WordBool`. Empty rectangular arrays retain
+  their dimensions, and ragged arrays are detected before conversion.
+
+---
+
 # MoonCompiler 2.6.5
 
 - Fixed incorrect x86-64 code when an integer update and a subsequent zero
