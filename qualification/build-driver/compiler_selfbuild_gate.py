@@ -80,7 +80,8 @@ COMPILER_SOURCES = ROOT / "compiler"
 GUARD_MESSAGE = "The compiler sources need the AnsiChar ABI"
 PROBE_ANCHOR = "padowner  : tai;"
 PROBE_FIELD = "selfbuild_probe : byte; { the gate's interface change }"
-COMMON = ["-O2", "-Sg", "-dx86_64", "-dGDB", "-dBROWSERLOG",
+# version.pas embeds %DATE%; both builders stamp that date into the binaries they produce.
+COMMON = ["-O2", "-Sg", "-dx86_64", "-dGDB", "-dBROWSERLOG", "-DD2000/01/01",
           "-Fux86_64", "-Fux86", "-Fusystems", "-Fix86_64", "-Fix86"]
 HEAPTRC_REPORT = re.compile(r"was freed at|touched again at|does not point to valid memory|Marked memory at|"
                             r"Runtime error|unhandled exception|Access violation|raised exception internally")

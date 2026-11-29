@@ -89,6 +89,8 @@ def main():
         if builder is not None:
             command[0] = str(builder)
         command = [item for item in command if item != '-B']
+        # All self-host stages need the same %DATE%, including the first build before the PPU change.
+        command.insert(1, '-DD2000/01/01')
         if not incremental:
             command.insert(1, '-B')
         text = run(command, source, destination / ('incremental.log' if incremental else 'full.log'), ownership)
