@@ -956,7 +956,11 @@ procedure CopyArray(dest, source, typeInfo: Pointer; count: SizeInt);
   var
     i, size: SizeInt;
   begin
+    if count<=0 then
+      exit;
     if RTTIManagementAndSize(typeinfo, rotCopy, size, false) then
       for i:=0 to count-1 do
-        int_Copy(source+size*i, dest+size*i, typeInfo);
+        int_Copy(source+size*i, dest+size*i, typeInfo)
+    else if size>0 then
+      Move(source^, dest^, size*count);
   end;

@@ -4331,6 +4331,23 @@
             "run": "pass"
           },
           "asm": []
+        },
+        {
+          "id": "copyarray-plain-record",
+          "state": "active",
+          "source_root": "suite",
+          "source": "fixtures/minimized/copyarray_plain_record.pas",
+          "profiles": [
+            "O0",
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "pass",
+            "run": "pass"
+          },
+          "asm": []
         }
       ]
     }
