@@ -553,7 +553,7 @@ constructor tdynarrayiter.init(d : Pointer;typeInfo : Pointer;_dims: SizeInt;b :
     for i:=0 to Dims-1 do
       begin
         Coords[i]:=0;
-        if i>0 then
+        if (i>0) and Assigned(positions[i-1]) then
           positions[i]:=Pointer(positions[i-1]^);
         { skip kind and name }
         typeInfo:=AlignTypeData(typeInfo+2+Length(PTypeInfo(typeInfo)^.Name));
@@ -582,7 +582,8 @@ function tdynarrayiter.next : Boolean;
           if d>0 then
             begin
               incdim(d-1);
-              positions[d]:=Pointer(positions[d-1]^);
+              if not Finished then
+                positions[d]:=Pointer(positions[d-1]^);
             end
           else
             Finished:=true;
@@ -997,35 +998,6 @@ begin
 end;
 {$endif}
 
-function DynamicArrayIsRectangular(p : Pointer;TypeInfo : Pointer) : Boolean;
-var
-  arraysize,i : sizeint;
-begin
-  Result := False;
-
-  { get TypeInfo of second level }
-  { skip kind and name }
-  TypeInfo:=AlignTypeData(TypeInfo+2+Length(PTypeInfo(TypeInfo)^.Name));
-  TypeInfo:=PTypeData(TypeInfo)^.elType2;
-
-  { check recursively? }
-  if assigned(TypeInfo) and (PTypeInfo(TypeInfo)^.kind=tkDynArray) then
-    begin
-      { set to dimension of first element }
-      arraysize:=psizeint(ppointer(p)^-SizeOf(sizeint))^;
-      { walk through all elements }
-      for i:=1 to psizeint(p-SizeOf(sizeint))^ do
-        begin
-          { ... and check dimension }
-          if psizeint(ppointer(p)^-SizeOf(sizeint))^<>arraysize then
-            exit;
-          if not(DynamicArrayIsRectangular(ppointer(p)^,TypeInfo)) then
-            exit;
-          inc(p,SizeOf(Pointer));
-        end;
-    end;
-    Result:=true;
-end;
 
 procedure sysvartodynarray (var dynarr : Pointer; const v : Variant; TypeInfo : Pointer);
 begin
@@ -3932,19 +3904,20 @@ function VarTypeIsValidElementType(const aVarType: TVarType): Boolean;
     Variant <-> Dynamic arrays support
   ---------------------------------------------------------------------}
 
-function DynArrayGetVariantInfo(p : Pointer; var Dims : sizeint) : sizeint;
-  begin
-    Result:=varNull;
-    { skip kind and name }
-    p:=AlignTypeData(p+2+Length(PTypeInfo(p)^.Name));
-
-    { search recursive? }
-    if PTypeInfo(PTypeData(p)^.elType2)^.kind=tkDynArray then
-      Result:=DynArrayGetVariantInfo(PTypeData(p)^.elType2,Dims)
-    else
-      Result:=PTypeData(p)^.varType;
+function DynArrayGetVariantInfo(Element: PTypeInfo; out Dims: SizeInt; out BoolOrd: TOrdType): LongInt;
+var
+  ArrayData: PTypeData;
+begin
+  Dims:=0;
+  repeat
+    ArrayData:=GetTypeData(Element);
+    Element:=ArrayData^.elType2;
     inc(Dims);
-  end;
+  until Element^.Kind<>tkDynArray;
+  Result:=ArrayData^.varType;
+  if Result=varBoolean then
+    BoolOrd:=GetTypeData(Element)^.OrdType;
+end;
 
 {$push}
 {$r-}
@@ -3955,6 +3928,7 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
     Dims           : sizeint;
     vararrtype,
     dynarrvartype  : LongInt;
+    BoolOrd: TOrdType;
     vararraybounds : PVarArrayBoundArray;
     iter : TVariantArrayIterator;
     dynarriter : tdynarrayiter;
@@ -3966,12 +3940,11 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
   begin
     DoVarClear(TVarData(v));
 
-    Dims:=0;
-    dynarrvartype:=DynArrayGetVariantInfo(TypeInfo,Dims);
+    dynarrvartype:=DynArrayGetVariantInfo(TypeInfo,Dims,BoolOrd);
 
     vararrtype:=dynarrvartype;
 
-    if (Dims>1) and not(DynamicArrayIsRectangular(DynArray,TypeInfo)) then
+    if (Dims>1) and not IsDynArrayRectangular(DynArray,TypeInfo) then
       exit;
 
     { retrieve Bounds array }
@@ -3984,8 +3957,7 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
           vararraybounds^[i].LowBound:=0;
           vararraybounds^[i].ElementCount:=length(TDynArray(p));
           dynarraybounds[i]:=length(TDynArray(p));
-          if dynarraybounds[i]>0 then
-            { we checked that the array is rectangular }
+          if (i<Dims-1) and (dynarraybounds[i]>0) then
             p:=TDynArray(p)[0];
         end;
       { .. create Variant array }
@@ -4019,7 +3991,15 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
             varError:
               temp:=PError(dynarriter.data)^;
             varBoolean:
-              temp:=PBoolean(dynarriter.data)^;
+              begin
+                TVarData(temp).VType:=varBoolean;
+                case BoolOrd of
+                  otUByte,otSByte: TVarData(temp).VBoolean:=PByte(dynarriter.data)^<>0;
+                  otUWord,otSWord: TVarData(temp).VBoolean:=PWord(dynarriter.data)^<>0;
+                  otULong: TVarData(temp).VBoolean:=PCardinal(dynarriter.data)^<>0;
+                  otUQWord: TVarData(temp).VBoolean:=PQWord(dynarriter.data)^<>0;
+                end;
+              end;
             varVariant:
               temp:=PVariant(dynarriter.data)^;
             varUnknown:
@@ -4061,14 +4041,15 @@ procedure DynArrayFromVariant(var DynArray: Pointer; const V: Variant; TypeInfo:
     dynarriter : tdynarrayiter;
     temp : Variant;
     dynarrvartype : LongInt;
+    BoolOrd: TOrdType;
+    Flag: Boolean;
     vararraybounds : PVarArrayBoundArray;
     dynarraybounds : tdynarraybounds;
     i : SizeInt;
   begin
     VarArrayDims:=VarArrayDimCount(V);
 
-    DynArrayDims:=0;
-    dynarrvartype:=DynArrayGetVariantInfo(TypeInfo,DynArrayDims);
+    dynarrvartype:=DynArrayGetVariantInfo(TypeInfo,DynArrayDims,BoolOrd);
 
     if (VarArrayDims=0) or (VarArrayDims<>DynArrayDims) then
       VarResultCheck(VAR_INVALIDARG);
@@ -4113,7 +4094,20 @@ procedure DynArrayFromVariant(var DynArray: Pointer; const V: Variant; TypeInfo:
             varError:
               PError(dynarriter.data)^:=temp;
             varBoolean:
-              PBoolean(dynarriter.data)^:=temp;
+              begin
+                if TVarData(temp).VType=varBoolean then
+                  Flag:=TVarData(temp).VBoolean
+                else
+                  Flag:=temp;
+                case BoolOrd of
+                  otUByte: PBoolean(dynarriter.data)^:=Flag;
+                  otUWord: PBoolean16(dynarriter.data)^:=Flag;
+                  otULong: PBoolean32(dynarriter.data)^:=Flag;
+                  otUQWord: PBoolean64(dynarriter.data)^:=Flag;
+                  otSByte: PByteBool(dynarriter.data)^:=Flag;
+                  otSWord: PWordBool(dynarriter.data)^:=Flag;
+                end;
+              end;
             varVariant:
               PVariant(dynarriter.data)^:=temp;
             varUnknown:
