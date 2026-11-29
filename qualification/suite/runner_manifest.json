@@ -4280,6 +4280,57 @@
             "run": "pass"
           },
           "asm": []
+        },
+        {
+          "id": "custom-variant-simplistic-copy",
+          "state": "active",
+          "source_root": "suite",
+          "source": "fixtures/minimized/custom_variant_simplistic_copy.pas",
+          "profiles": [
+            "O0",
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "pass",
+            "run": "pass"
+          },
+          "asm": []
+        },
+        {
+          "id": "replaced-exception-lifetime",
+          "state": "active",
+          "source_root": "suite",
+          "source": "fixtures/minimized/replaced_exception_lifetime.pas",
+          "profiles": [
+            "O0",
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "pass",
+            "run": "pass"
+          },
+          "asm": []
+        },
+        {
+          "id": "dynarray-variant-wordbool-width",
+          "state": "active",
+          "source_root": "suite",
+          "source": "fixtures/minimized/dynarray_variant_wordbool_width.pas",
+          "profiles": [
+            "O0",
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "pass",
+            "run": "pass"
+          },
+          "asm": []
         }
       ]
     }
