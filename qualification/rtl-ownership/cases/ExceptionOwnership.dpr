@@ -58,6 +58,17 @@ begin
   Result := True;
 end;
 
+procedure ReplaceInCallee(AcquireOriginal: Boolean; out Saved: TObject);
+begin
+  try
+    raise TTrackedError.Create;
+  finally
+    If AcquireOriginal then
+      Saved := TObject(AcquireExceptionObject);
+    raise TTrackedError.Create;
+  end;
+end;
+
 procedure Run(const Mode: string);
 var Saved, Saved2: TObject; Outer: PExceptObject; Worker: TWorker;
 begin
@@ -140,6 +151,18 @@ begin
       end;
     except
       on E: TTrackedError do Check(E.Message = 'ownership','finally replacement');
+    end;
+  end else If (Mode = 'callee-replace') or (Mode = 'callee-acquire') then begin
+    try
+      ReplaceInCallee(Mode = 'callee-acquire', Saved);
+      Check(False, 'callee raises replacement');
+    except
+      on E: TTrackedError do Check(E <> Saved, 'caller receives replacement');
+    end;
+    Check(RaiseList = nil, 'callee replacement detached');
+    If Mode = 'callee-acquire' then begin
+      Check((Created = Destroyed + 1) and (Saved is TTrackedError), 'acquired original survives replacement');
+      Saved.Free;
     end;
   end else If (Mode = 'thread') or (Mode = 'fatal') then begin
     Worker := TWorker.Create(True);
