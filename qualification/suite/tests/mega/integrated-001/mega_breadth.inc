@@ -1150,6 +1150,8 @@ end;
 {$I mega_breadth_callstate.inc}
 {$I mega_breadth_observedstate.inc}
 {$I mega_breadth_resultflow.inc}
+{$I mega_breadth_virtualunwind.inc}
+{$I mega_breadth_valueboundaries.inc}
 
 procedure RunBreadthForms;
 begin
@@ -1322,4 +1324,6 @@ begin
   RunBreadthCallStateForms;
   RunBreadthObservedStateForms;
   RunBreadthResultFlowForms;
+  RunBreadthVirtualUnwindForms;
+  RunBreadthValueBoundaryForms;
 end;
