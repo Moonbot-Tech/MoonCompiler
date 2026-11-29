@@ -110,12 +110,13 @@ Before executing the program, the gate disassembles both routines and checks
 that an address is reloaded from the stack and every `CMPXCHG` and `XADD`
 carries its lock prefix.
 
-The focused compiler-repair gate runs three regressions from Mega at O0, O2
+The focused compiler-repair gate runs four regressions from Mega at O0, O2
 and O3 on Windows and Linux.
 
 - [Custom variant assignment](../fixtures/minimized/custom_variant_simplistic_copy.pas) checks direct descriptor copying, by-reference values and error handling.
 - [Exception replacement](../fixtures/minimized/replaced_exception_lifetime.pas) checks delivery, destruction and restoration of the active exception across stack frames. The RTL ownership gate also covers an application retaining the original object.
 - [Boolean array conversion](../fixtures/minimized/dynarray_variant_wordbool_width.pas) checks the full element width in both conversion directions.
+- [Record array copying](../fixtures/minimized/copyarray_plain_record.pas) checks packed records, fixed arrays of records and records containing managed strings.
 
 Omni checks code forms, but it does not prove completeness of the public Delphi
 RTL API. A missing declaration creates no AST and is therefore invisible to the

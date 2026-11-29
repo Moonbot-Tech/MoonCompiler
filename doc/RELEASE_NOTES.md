@@ -4,6 +4,8 @@
   the caller handles it, the RTL releases the original exception and restores
   the enclosing exception context. Applications that acquired the original
   object retain ownership.
+- `System.CopyArray` copies ordinary records and fixed arrays of records that
+  contain no managed fields.
 - Custom variant types with inline payloads can use `SimplisticCopy` for assignment.
 - Converting dynamic arrays to and from Variant arrays preserves the width
   of supported Boolean element types, including `WordBool`. Empty rectangular arrays retain
