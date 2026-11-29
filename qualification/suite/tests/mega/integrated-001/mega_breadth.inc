@@ -1148,6 +1148,8 @@ end;
 {$I mega_breadth_controlflow.inc}
 {$I mega_breadth_storage.inc}
 {$I mega_breadth_callstate.inc}
+{$I mega_breadth_observedstate.inc}
+{$I mega_breadth_resultflow.inc}
 
 procedure RunBreadthForms;
 begin
@@ -1318,4 +1320,6 @@ begin
   RunBreadthControlFlowForms;
   RunBreadthStorageForms;
   RunBreadthCallStateForms;
+  RunBreadthObservedStateForms;
+  RunBreadthResultFlowForms;
 end;

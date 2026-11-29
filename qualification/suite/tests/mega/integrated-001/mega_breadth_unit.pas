@@ -41,6 +41,7 @@ function BreadthAdvanceSequence(Delta: Integer): Integer;
 function BreadthNextStamp(const Prefix: AnsiString; Delta: Integer): TBreadthUnitStamp; inline;
 function BreadthMapUnitStamp(const Input: TBreadthUnitStamp; Step: Int64; Scale: Double;
   Map: TBreadthUnitMap): TBreadthUnitStamp; inline;
+procedure BreadthReserveUnitCapacity(var Capacity: SmallInt; Needed: Integer; out Prior: SmallInt); inline;
 
 function BreadthReadUnitResource: UnicodeString;
 
@@ -133,5 +134,12 @@ function TBreadthRttiEndpoint.Packet(Left: Int64; Scale: Double; const Text: Uni
 begin
   Mark := Left + Right + Trunc(Scale * 8.0);
   Result := Text + '!';
+end;
+
+{$R+}
+procedure BreadthReserveUnitCapacity(var Capacity: SmallInt; Needed: Integer; out Prior: SmallInt);
+begin
+  Prior := Capacity;
+  Capacity := Needed;
 end;
 end.
