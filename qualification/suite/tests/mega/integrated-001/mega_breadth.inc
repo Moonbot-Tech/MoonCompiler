@@ -1152,6 +1152,8 @@ end;
 {$I mega_breadth_resultflow.inc}
 {$I mega_breadth_virtualunwind.inc}
 {$I mega_breadth_valueboundaries.inc}
+{$I mega_breadth_objectsandarrays.inc}
+{$I mega_breadth_syntaxbranches.inc}
 
 procedure RunBreadthForms;
 begin
@@ -1326,4 +1328,6 @@ begin
   RunBreadthResultFlowForms;
   RunBreadthVirtualUnwindForms;
   RunBreadthValueBoundaryForms;
+  RunBreadthObjectAndArrayForms;
+  RunBreadthSyntaxBranchForms;
 end;
