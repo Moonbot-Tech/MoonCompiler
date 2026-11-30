@@ -74,7 +74,7 @@ In practice, this means:
 
 Download the archive for your platform from
 [GitHub Releases](https://github.com/Moonbot-Tech/MoonCompiler/releases),
-unpack it into a directory named `toolchain`, and clone MoonORMot next to it.
+unpack it into a directory named `toolchain`, and place MoonORMot version 18 or newer next to it.
 No bootstrap compiler, no clone of this repository and no Python are needed.
 Then build a program - this one, or [examples/hello.dpr](examples/hello.dpr):
 
@@ -89,7 +89,7 @@ Linux:
 
 ```bash
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.6.6-linux-x86-64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.6.7-linux-x86-64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/fpc hello.dpr
 toolchain/bin/fpc -dRELEASE hello.dpr
@@ -99,7 +99,7 @@ Win64 PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\Moon | Set-Location
-Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.6.6-win64.zip -DestinationPath toolchain
+Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.6.7-win64.zip -DestinationPath toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain\bin\x86_64-win64\fpc.exe hello.dpr
 toolchain\bin\x86_64-win64\fpc.exe -dRELEASE hello.dpr

@@ -1,3 +1,15 @@
+# MoonCompiler 2.6.7
+
+- Win64 and Linux x86-64 applications can call `mormot.core.fpcx64mm.Compact`
+  once at startup, before creating worker threads. The allocator then uses
+  smaller refill batches and periodically returns unused pages to the OS.
+  Existing allocations keep their addresses. The default allocation and free
+  paths keep their previous machine code. [Memory manager](MEMORY_MANAGER.md#opt-in-compaction-on-win64-and-linux-x86-64)
+- For applications using the mORMot-based runtime units, update MoonORMot to
+  version 18 or newer and rebuild the application and its units.
+
+---
+
 # MoonCompiler 2.6.6
 
 - On Linux x86-64, when a `finally` block raises a replacement exception and
