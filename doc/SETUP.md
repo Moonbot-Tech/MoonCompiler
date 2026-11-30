@@ -29,7 +29,7 @@ repository):
 
 ```bash
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.6.6-linux-x86-64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.6.7-linux-x86-64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/fpc hello.dpr && ./hello
 ```
@@ -38,7 +38,7 @@ Win64 x86-64 PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\Moon | Set-Location
-Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.6.6-win64.zip -DestinationPath toolchain
+Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.6.7-win64.zip -DestinationPath toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain\bin\x86_64-win64\fpc.exe hello.dpr; .\hello.exe
 ```
@@ -67,13 +67,13 @@ driver:
 sudo apt-get install --no-install-recommends git gcc libffi-dev
 git clone https://github.com/Moonbot-Tech/MoonCompiler.git
 cd MoonCompiler
-./build toolchain ~/Downloads/mooncompiler-toolchain-v2.6.6-linux-x86-64.tar.gz
+./build toolchain ~/Downloads/mooncompiler-toolchain-v2.6.7-linux-x86-64.tar.gz
 ```
 
 ```powershell
 git clone https://github.com/Moonbot-Tech/MoonCompiler.git
 Set-Location MoonCompiler
-.\build.ps1 toolchain $HOME\Downloads\mooncompiler-toolchain-v2.6.6-win64.zip
+.\build.ps1 toolchain $HOME\Downloads\mooncompiler-toolchain-v2.6.7-win64.zip
 ```
 
 The driver validates the target platform, extracts into a staging directory
@@ -89,9 +89,9 @@ installing a release archive.
 Replace the complete toolchain, then cleanly rebuild your application and all
 third-party units. Do not copy old PPUs or object files into the new installation,
 and keep the Lazarus/IDE FPC-ABI units separate from the Unicode application units.
-SDK 2.6.6 accepts MoonORMot 17 or newer for the runtime units built over it.
-An existing version 17 checkout used with SDK 2.5.6 also satisfies 2.6.6.
-Update an older checkout in the directory your application actually uses.
+SDK 2.6.7 requires MoonORMot 18 or newer for the runtime units built over it.
+Update the checkout your application uses before rebuilding. The SDK was qualified
+with MoonORMot commit `dd3c61d62031f4b7f2edfb7cff83e232320ffc75`.
 The application build command remains `fpc`. [Release notes](RELEASE_NOTES.md).
 
 ## Build from Source
