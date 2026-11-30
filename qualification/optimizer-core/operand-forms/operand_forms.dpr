@@ -141,6 +141,9 @@ var
   State: TState;
   Cell: Int64;
   G: TPair;
+  MaskFlag: Boolean;
+  MaskBits: QWord;
+  MaskMisses, MaskCalls: Integer;
 
 procedure Check(Got, Want: Int64; const Name: string);
 begin
@@ -149,6 +152,114 @@ begin
     WriteLn('FAIL ', Name, ': ', Got, ' <> ', Want);
     Inc(Fails);
   end;
+end;
+
+function ShapeBranchMask(Spot: Boolean): Boolean; noinline;
+begin
+  if Spot and MaskFlag then Exit(True);
+  Inc(MaskMisses);
+  Result := False;
+end;
+
+function ShapeMask8(X: Byte): Boolean; noinline;
+begin
+  if (X and Byte(MaskBits)) <> 0 then Exit(True);
+  Inc(MaskMisses);
+  Result := False;
+end;
+
+function ShapeMask16(X: Word): Boolean; noinline;
+begin
+  if (Word(MaskBits) and X) <> 0 then Exit(True);
+  Inc(MaskMisses);
+  Result := False;
+end;
+
+function ShapeMask32(X: Cardinal): Boolean; noinline;
+begin
+  if (X and Cardinal(MaskBits)) = 0 then Exit(True);
+  Inc(MaskMisses);
+  Result := False;
+end;
+
+function ShapeMask64(X: QWord): Boolean; noinline;
+begin
+  if (MaskBits and X) <> 0 then Exit(True);
+  Inc(MaskMisses);
+  Result := False;
+end;
+
+function ReadFlag: Boolean; noinline;
+begin
+  Inc(MaskCalls);
+  Result := MaskFlag;
+end;
+
+{$push}{$B-}
+function GuardedFlag(P: PBoolean): Boolean; noinline;
+begin
+  Result := (P <> nil) and P^ and ReadFlag;
+end;
+{$pop}
+
+{$push}{$B+}
+function BothFlags(Spot: Boolean): Boolean; noinline;
+begin
+  Result := Spot and ReadFlag;
+end;
+{$pop}
+
+function MaskAndStore(var Value: QWord; Mask: QWord): QWord; noinline;
+begin
+  Value := Value and Mask;
+  if Value = 0 then Exit(13);
+  Result := Value;
+end;
+
+function LiveBranchMask(X: QWord): QWord; noinline;
+begin
+  Result := MaskBits and X;
+  if Result <> 0 then Inc(MaskMisses) else Dec(MaskMisses);
+end;
+
+procedure CheckBranchMasks;
+var
+  I, J: Integer;
+  V: QWord;
+begin
+  for I := 0 to 1 do
+    for J := 0 to 1 do
+    begin
+      MaskFlag := J = 1;
+      Check(Ord(ShapeBranchMask(I = 1)), I * J, 'register and global flag');
+    end;
+  Check(MaskMisses, 3, 'false edges');
+  MaskBits := $4080208040201080;
+  Check(Ord(ShapeMask8($80)), 1, 'byte high bit');
+  Check(Ord(ShapeMask8($40)), 0, 'byte disjoint');
+  Check(Ord(ShapeMask16($1000)), 1, 'word high byte');
+  Check(Ord(ShapeMask16($0800)), 0, 'word disjoint');
+  Check(Ord(ShapeMask32($40000000)), 0, 'dword high byte');
+  Check(Ord(ShapeMask32($20000000)), 1, 'dword disjoint');
+  Check(Ord(ShapeMask64(QWord(1) shl 62)), 1, 'qword high bit');
+  Check(Ord(ShapeMask64(QWord(1) shl 61)), 0, 'qword disjoint');
+  Check(MaskMisses, 7, 'branch effects at each width');
+  Check(LiveBranchMask($60000000000000C0), $4000000000000080, 'mask still live after branch');
+  Check(LiveBranchMask(1), 0, 'zero mask still live after branch');
+  Check(MaskMisses, 7, 'both live-result edges');
+  Check(Ord(GuardedFlag(nil)), 0, 'guarded pointer');
+  MaskFlag := False;
+  Check(Ord(GuardedFlag(@MaskFlag)), 0, 'false field');
+  Check(MaskCalls, 0, 'short-circuit skipped the call');
+  MaskFlag := True;
+  Check(Ord(GuardedFlag(@MaskFlag)), 1, 'true field');
+  Check(Ord(BothFlags(False)), 0, 'complete evaluation');
+  Check(MaskCalls, 2, 'number of observable calls');
+  V := (QWord(1) shl 57) or 7;
+  Check(MaskAndStore(V, (QWord(1) shl 57) or 2), (QWord(1) shl 57) or 2, 'live mask value');
+  Check(V, (QWord(1) shl 57) or 2, 'mask stored');
+  Check(MaskAndStore(V, 1), 13, 'zero mask branch');
+  Check(V, 0, 'zero stored');
 end;
 
 { --- a subtraction whose operands lie in memory, the subtrahend behind more
@@ -504,6 +615,7 @@ var
   Pair: TPair;
   K: Integer;
 begin
+  CheckBranchMasks;
   V := TView.Create;
   V.Origin.X := 10;
   V.Origin.Y := 27;

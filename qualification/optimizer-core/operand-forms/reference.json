@@ -1,5 +1,10 @@
 {
  "linux": {
+  "SHAPEBRANCHMASK": [
+   8,
+   0,
+   0
+  ],
   "SHAPECOPYFIELD": [
    3,
    0,
@@ -74,6 +79,26 @@
    36,
    1,
    15
+  ],
+  "SHAPEMASK16": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK32": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK64": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK8": [
+   8,
+   0,
+   0
   ],
   "SHAPEOTHERNAME": [
    4,
@@ -152,6 +177,11 @@
   ]
  },
  "win64": {
+  "SHAPEBRANCHMASK": [
+   8,
+   0,
+   0
+  ],
   "SHAPECOPYFIELD": [
    3,
    0,
@@ -226,6 +256,26 @@
    36,
    1,
    14
+  ],
+  "SHAPEMASK16": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK32": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK64": [
+   8,
+   0,
+   0
+  ],
+  "SHAPEMASK8": [
+   8,
+   0,
+   0
   ],
   "SHAPEOTHERNAME": [
    4,
