@@ -11,6 +11,13 @@ python qualification/memory-manager/mm_failure_gate.py --compiler /path/to/ppcx6
 
 Groups:
 
+- `compact` (Win64 and Linux): allocate before activation, reallocate and
+  free from another thread, drain queued small/medium blocks, preserve live
+  payloads between holes, and reuse storage through zeroed allocations.
+  Linux also queries the kernel for the residency of a touched page between
+  two live neighbors. The separate allocator diagnostic fixture verifies the
+  idle release of a queued internal pool through its actual medium owner.
+
 - `oom`: uninstrumented raw/managed contract, then OS-boundary failures on
   product and NOMREMAP. Linux also checks NOSFRAME and RBX/R14 across actual
   exception propagation. Failed realloc must preserve pointer, data, capacity

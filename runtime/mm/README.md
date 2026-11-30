@@ -6,6 +6,9 @@ and Linux x86-64. The toolchain's `moon-base.cfg` pins this source with
 or PPU with the same name from an external mORMot cannot replace the process
 allocator.
 
+Applications can select the [compact startup policy](../../doc/MEMORY_MANAGER.md#opt-in-compaction-on-win64-and-linux-x86-64)
+with `mormot.core.fpcx64mm.Compact` before creating workers.
+
 The product configuration requires:
 
 ```text

@@ -204,6 +204,10 @@ interface
   {$endif CPUX64}
 {$endif FPC}
 
+{$if defined(FPCMM_MOONSHARD) and defined(FPCMM_BOOSTER) and not defined(FPCMM_STANDALONE) and (defined(LINUX) or defined(MSWINDOWS))}
+  {$define FPCMM_COMPACT_AVAILABLE}
+{$ifend}
+
 {$ifdef FPCX64MM_AVAILABLE}
 // this unit is available only for FPC + X86_64 CPU
 // other targets would compile as a void unit
@@ -416,6 +420,13 @@ function CurrentHeapStatus: TMMStatus;
 // while walking physical medium pools, then returns one consistent snapshot
 function CurrentHeapFragmentationStatus: TMMFragmentationStatus;
 
+{$ifdef FPCMM_COMPACT_AVAILABLE}
+/// use smaller refill batches and reclaim unused heap pages in this executable
+// Call from the main thread before starting application workers. Existing
+// allocations keep their address and owner. Once enabled, Compact is idempotent.
+// Returns false in a library or if the maintenance thread cannot be created.
+function Compact: boolean;
+{$endif}
 
 {$ifdef FPCMM_STANDALONE}
 
@@ -2456,7 +2467,7 @@ begin
   {$endif FPCMM_SMALLNOTWITHMEDIUM}
 end;
 
-procedure Fpcx64mmDebugVerifyHeap;
+procedure DiagVerifyHeap;
 var
   i, seg, live, larges, listlarges, smallpending, mediumpending: PtrUInt;
   recordinfo: TDiagRecord;
@@ -2496,6 +2507,25 @@ begin
     ' medium-pending=', mediumpending,
     ' poisoned-free=', DiagFreedPoisoned,
     ' context=', PAnsiChar(@DiagThreadContext[0]));
+end;
+
+{$ifdef FPCMM_COMPACT_AVAILABLE}
+var
+  DiagCompactLock: longint;
+{$endif}
+
+procedure Fpcx64mmDebugVerifyHeap;
+begin
+  {$ifdef FPCMM_COMPACT_AVAILABLE}
+  DiagLockAcquire(DiagCompactLock);
+  try
+    DiagVerifyHeap;
+  finally
+    DiagLockRelease(DiagCompactLock);
+  end;
+  {$else}
+  DiagVerifyHeap;
+  {$endif}
 end;
 
 function Fpcx64mmDebugFreedPoisonCount: QWord;
@@ -2924,6 +2954,11 @@ asm
 @ko:    mov     rax, rdx
 end;
 
+const
+  // An occupied prefetch slot prevents both speculative allocation and caching.
+  // The pool refill and status readers distinguish this tag from an OS mapping.
+  DisabledPrefetch = 1;
+
 function TryAllocMediumPrefetch(var Info: TMediumBlockInfo): pointer;
   nostackframe; assembler;
 asm
@@ -2931,8 +2966,8 @@ asm
         mov     rcx, Info
         {$endif MSWINDOWS}
         xor     eax, eax
-        cmp     qword ptr [rcx].TMediumBlockInfo.Prefetch, rax
-        jz      @ok        // is there a prefetched memory chunk available?
+        cmp     qword ptr [rcx].TMediumBlockInfo.Prefetch, DisabledPrefetch
+        jbe     @ok        // nil or disabled; real mappings are page-aligned
         xor     edx, edx
         mov     eax, $100
   lock  cmpxchg byte ptr [rcx].TMediumBlockInfo.PrefetchLocked, ah
@@ -6186,7 +6221,7 @@ procedure SampleMediumStandby(const Info: TMediumBlockInfo;
   var StandbyBytes: PtrUInt);
 begin
   {$ifdef FPCMM_MEDIUMPREFETCH}
-  if Info.Prefetch <> nil then
+  if PtrUInt(Info.Prefetch) > DisabledPrefetch then
     inc(StandbyBytes, MediumBlockPoolSizeMem);
   {$endif FPCMM_MEDIUMPREFETCH}
 end;
@@ -6302,7 +6337,7 @@ var
   pendingcount, pendinglimit, poolcount, poollimit: PtrUInt;
 begin
   {$ifdef FPCMM_MEDIUMPREFETCH}
-  if Info.Prefetch <> nil then
+  if PtrUInt(Info.Prefetch) > DisabledPrefetch then
   begin
     inc(Status.MediumPrefetches);
     inc(Status.MediumStandbyBytes, MediumBlockPoolSizeMem);
@@ -6533,10 +6568,41 @@ begin
   {$endif FPCMM_MEDIUMPREFETCH}
 end;
 
+procedure ConfigureSmallPool(Small: PSmallBlockType; MinBlocks, TargetBlocks, LowerLimit, UpperLimit: PtrInt);
+var
+  min, poolsize, num, perpool, size: PtrInt;
+begin
+  size := Small^.BlockSize;
+  min := ((size * MinBlocks +
+     (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
+     and -MediumBlockGranularity) + MediumBlockSizeOffset;
+  if min < MinimumMediumBlockSize then
+    min := MinimumMediumBlockSize;
+  num := (min + (- MinimumMediumBlockSize +
+    MediumBlockBinsPerGroup * MediumBlockGranularity div 2)) div
+    (MediumBlockBinsPerGroup * MediumBlockGranularity);
+  if num > 7 then
+    num := 7;
+  small^.AllowedGroupsForBlockPoolBitmap := byte(byte(-1) shl num);
+  small^.MinimumBlockPoolSize := MinimumMediumBlockSize +
+    num * (MediumBlockBinsPerGroup * MediumBlockGranularity);
+  poolsize := ((size * TargetBlocks +
+    (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
+    and -MediumBlockGranularity) + MediumBlockSizeOffset;
+  if poolsize < LowerLimit then
+    poolsize := LowerLimit;
+  if poolsize > UpperLimit then
+    poolsize := UpperLimit;
+  perpool := (poolsize - SmallBlockPoolHeaderSize) div size;
+  small^.OptimalBlockPoolSize := ((perpool * size +
+     (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
+      and -MediumBlockGranularity) + MediumBlockSizeOffset;
+end;
+
 procedure InitializeMemoryManager;
 var
   small: PSmallBlockType;
-  a, i, min, poolsize, num, perpool, size, start, next: PtrInt;
+  a, i, num, size, start, next: PtrInt;
 begin
   {$ifdef FPCMM_ERMS}
   if CpuIsAmd then
@@ -6579,30 +6645,8 @@ begin
       small^.NextPartiallyFreePool := pointer(small);
       small^.MaxSequentialFeedBlockAddress := pointer(0);
       small^.NextSequentialFeedBlockAddress := pointer(1);
-      min := ((size * MinimumSmallBlocksPerPool +
-         (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
-         and -MediumBlockGranularity) + MediumBlockSizeOffset;
-      if min < MinimumMediumBlockSize then
-        min := MinimumMediumBlockSize;
-      num := (min + (- MinimumMediumBlockSize +
-        MediumBlockBinsPerGroup * MediumBlockGranularity div 2)) div
-        (MediumBlockBinsPerGroup * MediumBlockGranularity);
-      if num > 7 then
-        num := 7;
-      small^.AllowedGroupsForBlockPoolBitmap := byte(byte(-1) shl num);
-      small^.MinimumBlockPoolSize := MinimumMediumBlockSize +
-        num * (MediumBlockBinsPerGroup * MediumBlockGranularity);
-      poolsize := ((size * TargetSmallBlocksPerPool +
-        (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
-        and -MediumBlockGranularity) + MediumBlockSizeOffset;
-      if poolsize < OptimalSmallBlockPoolSizeLowerLimit then
-        poolsize := OptimalSmallBlockPoolSizeLowerLimit;
-      if poolsize > OptimalSmallBlockPoolSizeUpperLimit then
-        poolsize := OptimalSmallBlockPoolSizeUpperLimit;
-      perpool := (poolsize - SmallBlockPoolHeaderSize) div size;
-      small^.OptimalBlockPoolSize := ((perpool * size +
-         (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
-          and -MediumBlockGranularity) + MediumBlockSizeOffset;
+      ConfigureSmallPool(small, MinimumSmallBlocksPerPool, TargetSmallBlocksPerPool,
+        OptimalSmallBlockPoolSizeLowerLimit, OptimalSmallBlockPoolSizeUpperLimit);
       inc(small);
     end;
   assert(small = @SmallBlockInfo.GetmemLookup);
@@ -6859,7 +6903,7 @@ begin
   for i := 0 to MediumBlockBinGroupCount - 1 do
     Info.BinBitmaps[i] := 0;
   {$ifdef FPCMM_MEDIUMPREFETCH}
-  if Info.Prefetch <> nil then
+  if PtrUInt(Info.Prefetch) > DisabledPrefetch then
     OsFreeMedium(Info.Prefetch, MediumBlockPoolSizeMem);
   {$endif FPCMM_MEDIUMPREFETCH}
 end;
@@ -7231,6 +7275,309 @@ var
   OldMM: TMemoryManager;
 
 
+{$ifdef FPCMM_COMPACT_AVAILABLE}
+const
+  CompactSweepMs = 8000;
+var
+  CompactEvent: PRTLEvent;
+  CompactThread: TThreadID;
+  CompactStopping: LongInt;
+{$ifdef MSWINDOWS}
+  DiscardPages: function(Address: pointer; Size: PtrUInt): cardinal; stdcall;
+
+function GetModuleHandleA(Name: PAnsiChar): THandle; stdcall; external kernel32;
+function GetProcAddress(Module: THandle; Name: PAnsiChar): pointer; stdcall; external kernel32;
+{$endif}
+
+procedure CompactDiscard(First, Limit: PtrUInt); inline;
+const
+  PageMask = 4095; // Win64 and Linux x86-64 base pages
+begin
+  First := (First + PageMask) and not PtrUInt(PageMask);
+  Limit := Limit and not PtrUInt(PageMask);
+  if First >= Limit then exit;
+  {$ifdef MSWINDOWS}
+  if Assigned(DiscardPages) then
+    DiscardPages(pointer(First), Limit - First)
+  else
+    VirtualAlloc(pointer(First), Limit - First, $80000 {MEM_RESET}, PAGE_READWRITE);
+  {$else}
+  do_syscall(syscall_nr_madvise, TSysParam(First), TSysParam(Limit - First), 4 {MADV_DONTNEED});
+  {$endif}
+end;
+
+procedure CompactUnbin(Block: pointer; Info: PMediumBlockInfo); nostackframe; assembler;
+asm
+        mov     r10, Info
+        mov     rcx, Block
+        jmp     RemoveMediumFreeBlock
+end;
+
+procedure CompactFreeMediumBlock(Block: pointer); nostackframe; assembler;
+asm
+        mov     rcx, Block
+        mov     r10, rcx
+        and     r10, -MediumBlockAlignment
+        mov     r10, [r10].TMediumBlockPoolHeader.Reserved1
+        mov     rdx, [rcx - BlockHeaderSize]
+        jmp     FreeMediumBlock
+end;
+
+// Detached nodes still count as physically in use. Read each next pointer
+// before handing the block to the ordinary physical free routine. Both user
+// medium blocks and retired small pools go through the medium entry directly.
+procedure CompactDrain(Node: PPointer; Medium: boolean);
+var
+  Next: PPointer;
+begin
+  while Node <> nil do
+  begin
+    Next := Node^;
+    if Medium then
+      CompactFreeMediumBlock(Node)
+    else
+      _FreeMem(Node);
+    Node := Next;
+  end;
+end;
+
+procedure CompactSmall(Small: PSmallBlockType; Slot: integer);
+var
+  Pool, Next: PSmallBlockPoolHeader;
+  Pending: PPointer;
+begin
+  // Unused slots need no lock. If one becomes active now, the next pass sees it.
+  if (Small^.NextPartiallyFreePool = pointer(Small)) and
+     (Small^.MaxSequentialFeedBlockAddress = nil) and (Small^.LastFreeCount = 0) then exit;
+  if AtomicCmpExchange(PByte(@Small^.Locked)^, byte(1), byte(0)) <> 0 then exit;
+  Pending := nil;
+  if (Small^.LastFreeCount <> 0) and
+     (AtomicCmpExchange(PByte(@Small^.LastFreeLocked)^, byte(1), byte(0)) = 0) then
+  begin
+    Pending := SmallBlockInfo.SmallLastFree[Slot];
+    SmallBlockInfo.SmallLastFree[Slot] := nil;
+    Small^.LastFreeCount := 0;
+    Small^.LastFreeLocked := false;
+  end;
+  Pool := Small^.NextPartiallyFreePool;
+  while Pool <> pointer(Small) do
+  begin
+    Next := Pool^.NextPartiallyFreePool;
+    if Pool^.BlocksInUse = 0 then
+    begin
+      Pool^.PreviousPartiallyFreePool^.NextPartiallyFreePool := Next;
+      Next^.PreviousPartiallyFreePool := Pool^.PreviousPartiallyFreePool;
+      if Pool = Small^.CurrentSequentialFeedPool then
+      begin
+        Small^.MaxSequentialFeedBlockAddress := nil;
+        Small^.NextSequentialFeedBlockAddress := pointer(1);
+        Small^.CurrentSequentialFeedPool := nil;
+      end;
+      CompactFreeMediumBlock(Pool);
+    end;
+    Pool := Next;
+  end;
+  if (Small^.MaxSequentialFeedBlockAddress <> nil) and
+     (Small^.NextSequentialFeedBlockAddress <= Small^.MaxSequentialFeedBlockAddress) then
+    CompactDiscard(PtrUInt(Small^.NextSequentialFeedBlockAddress),
+      PtrUInt(Small^.MaxSequentialFeedBlockAddress) + Small^.BlockSize - BlockHeaderSize);
+  Small^.Locked := false;
+  CompactDrain(Pending, false);
+end;
+
+procedure CompactMedium(var Info: TMediumBlockInfo);
+var
+  Pool, Empty: PMediumBlockPoolHeader;
+  Node, Bin: PMediumFreeBlock;
+  Pending: PPointer;
+  Group, Index: integer;
+  Bits, Groups: cardinal;
+  Fed, Limit, Size: PtrUInt;
+begin
+  if Info.PoolsCircularList.NextMediumBlockPoolHeader = @Info.PoolsCircularList then exit;
+  if AtomicCmpExchange(PByte(@Info.Locked)^, byte(1), byte(0)) <> 0 then exit;
+  Pending := nil;
+  if (Info.LastFree <> nil) and
+     (AtomicCmpExchange(PByte(@Info.LastFreeLocked)^, byte(1), byte(0)) = 0) then
+  begin
+    Pending := Info.LastFree;
+    Info.LastFree := nil;
+    Info.LastFreeLocked := false;
+  end;
+  Empty := nil;
+  if Info.SequentialFeedBytesLeft <> 0 then
+  begin
+    Fed := PtrUInt(Info.LastSequentiallyFed);
+    Pool := pointer(Fed and not PtrUInt(MediumBlockAlignmentMask));
+    Limit := PtrUInt(Pool) + MediumBlockPoolSize;
+    if Fed = Limit then
+      Empty := Pool
+    else
+    begin
+      // A single coalesced free block up to the end marker makes the
+      // entire feed pool releasable, including its never-issued prefix.
+      Size := PPtrUInt(Fed - BlockHeaderSize)^;
+      if (Size and IsFreeBlockFlag <> 0) and
+         (Size and DropMediumAndLargeFlagsMask = Limit - Fed) then
+      begin
+        if Limit - Fed >= MinimumMediumBlockSize then
+          CompactUnbin(pointer(Fed), @Info);
+        Empty := Pool;
+      end;
+    end;
+    if Empty <> nil then
+    begin
+      Empty^.PreviousMediumBlockPoolHeader^.NextMediumBlockPoolHeader := Empty^.NextMediumBlockPoolHeader;
+      Empty^.NextMediumBlockPoolHeader^.PreviousMediumBlockPoolHeader := Empty^.PreviousMediumBlockPoolHeader;
+      Info.SequentialFeedBytesLeft := 0;
+      Info.LastSequentiallyFed := nil;
+    end
+    else
+      CompactDiscard(PtrUInt(Pool) + MediumBlockPoolHeaderSize, Fed - BlockHeaderSize);
+  end;
+  Groups := Info.BinGroupBitmap;
+  while Groups <> 0 do
+  begin
+    Group := BsfDWord(Groups);
+    Groups := Groups and (Groups - 1);
+    Bits := Info.BinBitmaps[Group];
+    while Bits <> 0 do
+    begin
+      Index := Group * MediumBlockBinsPerGroup + BsfDWord(Bits);
+      Bits := Bits and (Bits - 1);
+      Bin := @Info.Bins[Index];
+      Node := Bin^.NextFreeBlock;
+      while Node <> Bin do
+      begin
+        Size := PPtrUInt(PtrUInt(Node) - BlockHeaderSize)^ and DropMediumAndLargeFlagsMask;
+        // Keep list links, trailing size and the following block's header.
+        CompactDiscard(PtrUInt(Node) + SizeOf(Node^), PtrUInt(Node) + Size - 2 * BlockHeaderSize);
+        Node := Node^.NextFreeBlock;
+      end;
+    end;
+  end;
+  Info.Locked := false;
+  if Empty <> nil then
+    FreeMedium(Empty, Info);
+  CompactDrain(Pending, true);
+end;
+
+procedure CompactSweep;
+var
+  I: integer;
+  Small: PSmallBlockType;
+begin
+  Small := @SmallBlockInfo;
+  for I := 0 to NumSmallInfoBlock - 1 do
+  begin
+    CompactSmall(Small, I);
+    inc(Small);
+  end;
+  CompactMedium(MediumBlockInfo);
+  for I := 1 to high(MediumBlockInfoExtra) do
+    CompactMedium(MediumBlockInfoExtra[I]);
+  for I := 0 to high(SmallMediumBlockInfo) do
+    CompactMedium(SmallMediumBlockInfo[I]);
+end;
+
+procedure StopCompactWorker;
+begin
+  if CompactThread = 0 then exit;
+  InterlockedExchange(CompactStopping, 1);
+  RTLEventSetEvent(CompactEvent);
+  WaitForThreadTerminate(CompactThread, 0);
+  CloseThread(CompactThread);
+  RTLEventDestroy(CompactEvent);
+  CompactThread := 0;
+end;
+
+procedure CompactDisablePrefetch(var Info: TMediumBlockInfo);
+var
+  Old: pointer;
+begin
+  FragmentationLock(Info.Locked);
+  FragmentationLock(Info.PrefetchLocked);
+  Old := Info.Prefetch;
+  Info.Prefetch := pointer(DisabledPrefetch);
+  Info.PrefetchLocked := false;
+  Info.Locked := false;
+  if Old <> nil then
+    OsFreeMedium(Old, MediumBlockPoolSizeMem);
+end;
+
+procedure CompactConfigureSmall;
+var
+  Slot: integer;
+  Small: PSmallBlockType;
+begin
+  Small := @SmallBlockInfo;
+  for Slot := 0 to NumSmallInfoBlock - 1 do
+  begin
+    FragmentationLock(Small^.Locked);
+    ConfigureSmallPool(Small, 6, 24, 8 * 1024, 32 * 1024);
+    Small^.Locked := false;
+    inc(Small);
+  end;
+end;
+
+function CompactWorker(Ready: pointer): PtrInt;
+var
+  I: integer;
+begin
+  CompactConfigureSmall;
+  CompactDisablePrefetch(MediumBlockInfo);
+  for I := 1 to high(MediumBlockInfoExtra) do
+    CompactDisablePrefetch(MediumBlockInfoExtra[I]);
+  for I := 0 to high(SmallMediumBlockInfo) do
+    CompactDisablePrefetch(SmallMediumBlockInfo[I]);
+  RTLEventSetEvent(Ready);
+  while InterlockedExchangeAdd(CompactStopping, 0) = 0 do
+  begin
+    {$ifdef FPCX64MM_DIAGNOSTIC_ACTIVE}
+    DiagLockAcquire(DiagCompactLock);
+    try
+      CompactSweep;
+    finally
+      DiagLockRelease(DiagCompactLock);
+    end;
+    {$else}
+    CompactSweep;
+    {$endif}
+    RTLEventWaitFor(CompactEvent, CompactSweepMs);
+  end;
+  result := 0;
+end;
+
+function Compact: boolean;
+var
+  Ready: PRTLEvent;
+  Tid: TThreadID;
+begin
+  if IsLibrary then exit(false);
+  if CompactThread <> 0 then exit(true);
+  CompactEvent := RTLEventCreate;
+  if CompactEvent = nil then exit(false);
+  try
+    Ready := RTLEventCreate;
+    if Ready = nil then exit(false);
+    try
+      {$ifdef MSWINDOWS}
+      DiscardPages := GetProcAddress(GetModuleHandleA('kernel32.dll'), 'DiscardVirtualMemory');
+      {$endif}
+      CompactThread := BeginThread(@CompactWorker, Ready, Tid, 256 * 1024);
+      result := CompactThread <> 0;
+      if result then
+        RTLEventWaitFor(Ready);
+    finally
+      RTLEventDestroy(Ready);
+    end;
+  finally
+    if CompactThread = 0 then
+      RTLEventDestroy(CompactEvent);
+  end;
+end;
+{$endif FPCMM_COMPACT_AVAILABLE}
+
 procedure FinalizeInstalledMemoryManager;
 begin
   {$ifdef FPCX64MM_DIAGNOSTIC_ACTIVE}
@@ -7256,6 +7603,9 @@ initialization
   {$endif FPCMM_UNINSTALL_AT_EXIT}
 
 finalization
+  {$ifdef FPCMM_COMPACT_AVAILABLE}
+  StopCompactWorker;
+  {$endif}
   { Units pulled in while this MM is initialized finalize after this unit.
     They must keep releasing managed values through the still-live manager;
     production teardown is therefore registered with System and runs only

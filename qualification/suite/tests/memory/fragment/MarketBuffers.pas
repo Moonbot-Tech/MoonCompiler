@@ -49,7 +49,7 @@ begin
   SetLength(Books, Markets);
   Rng := Seed;
   // Load the same fixtures even for Markets=0, keeping preparation memory comparable.
-  var S := TFileStream.Create(DataDir + '\rest-fixtures.bin', fmOpenRead);
+  var S := TFileStream.Create(DataDir + PathDelim + 'rest-fixtures.bin', fmOpenRead);
   try
     S.ReadBuffer(N, 4);
     SetLength(Distribution, N);
