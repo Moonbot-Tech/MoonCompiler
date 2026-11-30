@@ -74,6 +74,15 @@ on a later pass. The maintenance interval is eight seconds. Existing blocks
 retain their addresses and owners. The ordinary allocation and free entry
 points execute the same instructions in both policies.
 
+With Compact off, the executable creates no maintenance thread or event.
+Pool refill uses the existing prefetch-slot comparison. The disabled-slot
+marker can only be written after activation. At process exit the allocator
+checks its worker handle once. Explicit diagnostic heap verification
+and detailed fragmentation snapshots check whether the maintenance event exists
+before acquiring its lock. A snapshot therefore cannot count deferred frees
+as live while the maintenance thread processes them.
+See the [comparison with the pre-Compact allocator](../qualification/memory-manager/FAILURE_GATES.md#compact-off).
+
 Linux returns these pages through `MADV_DONTNEED`. On Windows, releasing a
 whole mapping reduces private commit. Discarding interior pages reduces
 working-set pressure and preserves the commitment for reuse. Pages containing

@@ -5,6 +5,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'performance' / 'tools'))
 import code_placement  # noqa: E402
 
+
+def compact_snapshot(source):
+    """Pause one detached list until the snapshot waits for it or returns."""
+    decl = 'function Compact: boolean;'
+    source = source.replace(decl, 'var SnapshotStage: LongInt; SnapshotMedium: boolean;\n' + decl, 1)
+    start = source.index('procedure CompactDrain(')
+    end = source.index('\nend;', start)
+    drain = source[start:end].replace('  Next: PPointer;\nbegin', '''  Next: PPointer;
+  paused: boolean;
+begin
+  paused := (Node <> nil) and (Medium = SnapshotMedium) and
+    (InterlockedCompareExchange(SnapshotStage, 1, 0) = 0);
+  if paused then
+    while InterlockedExchangeAdd(SnapshotStage, 0) = 1 do ThreadSwitch;''')
+    source = source[:start] + drain + '\n  if paused then InterlockedExchange(SnapshotStage, 3);' + source[end:]
+    wait = 'while AtomicCmpExchange(PByte(@Locked)^, byte(1), byte(0)) <> 0 do\n    FragmentationPause;'
+    assert source.count(wait) == 1
+    return source.replace(wait, wait.replace('    FragmentationPause;', '''  begin
+    InterlockedCompareExchange(SnapshotStage, 2, 1);
+    FragmentationPause;
+  end;'''))
+
 DECL = '''
 procedure OomArm(Mask: Cardinal);
 function OomFailures: Cardinal;
