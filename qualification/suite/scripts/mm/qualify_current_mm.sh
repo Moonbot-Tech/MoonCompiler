@@ -157,6 +157,8 @@ grep -q 'MEMORY_LARGE_BOUNDARY_PASS' \
   "$results/memory-large-boundary/run.log"
 run_one memory-status "$build/memory-status/memory-status"
 grep -q 'MEMORY_STATUS_PASS' "$results/memory-status/run.log"
+run_one memory-warm-heap python3 "$tool_dir/../../../memory-manager/warm_heap/check.py" \
+  --compiler "$fpc" --config "$lab_cfg" --mm "$mm"
 for profile in default server booster product; do
   run_one "memory-small-pool-$profile" \
     "$build/memory-small-pool-$profile/memory-small-pool-$profile"

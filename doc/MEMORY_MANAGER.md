@@ -80,6 +80,11 @@ working-set pressure and preserves the commitment for reuse. Pages containing
 live objects, block links or boundary tags remain accessible.
 See the [replay measurements](../qualification/suite/tests/memory/fragment/README.md#startup-compact-policy).
 
+On the captured heap of a long-running Linux MoonBot, the same allocator
+returned 40.85 MB of RAM plus swap in an isolated replay. Its measured
+overhead fell from 51.68 to 10.83 MB. Savings depend on how much previously
+touched memory the application has freed. [Warm-heap measurement](../qualification/memory-manager/warm_heap/README.md)
+
 ### Arnaud's comparison with libc
 
 In August 2026, Arnaud repeated a comparison of current `fpcx64mm` and glibc

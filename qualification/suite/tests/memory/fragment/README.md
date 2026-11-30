@@ -137,6 +137,8 @@ sampled peak was **137.0 → 136.5 MiB**. Concentrating allocations into four
 front-end arenas in a prototype reduced the unissued medium tails by about
 13 MiB on this scenario, with virtually the same warm physical footprint.
 The separate live N2 observation of 57.8 MB has a different allocation history.
+The [warm-heap check](../../../../memory-manager/warm_heap/README.md) reproduces
+the physical layout of a long-running bot with 51.68 MB of allocator overhead.
 
 ## Provenance
 
