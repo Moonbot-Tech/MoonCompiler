@@ -22,6 +22,43 @@ calls, and the instructions of its innermost loop - against `reference.json`
 of the target: a count which grew is red; one which shrank is reported, and
 `--record` writes the new counts on purpose.
 
+## A mask used only for a branch
+
+`ShapeBranchMask` checks a Boolean parameter against a global flag.
+`ShapeMask8/16/32/64` check variable masks, including bits above the low byte.
+The runtime checks also cover a masked value returned on both branch edges,
+a masked store, a guarded nil pointer and a call with observable side effects
+under both Boolean evaluation modes.
+
+A trial on `f681781ec` folded `mov al,[flag]; and al,arg; je` into
+`test [flag],arg; je`. Both read the same byte. All five shapes shrank from
+eight instructions to seven on Win64 and Linux. The timing experiment ruled
+out enabling this as a general speed optimization.
+
+`MaskBench.dpr` is a standalone timing probe. Compile with the release config
+and `-O3 -CX`. Its argument selects 0 (flag off), 1 (always false with flag
+on), 2 (always true), 3 (mixed), or 4 (rare true). It prints the true and
+false counts, elapsed ticks and ticks per second. Each run makes 67,108,864
+calls. The explicit `noinline` preserves the call in the measured loop.
+
+Median milliseconds over ten paired runs on one pinned core, alternating
+the order of the two binaries after warm-up:
+
+| Target | Input | MOV + AND | TEST |
+| --- | --- | ---: | ---: |
+| Win64, Ryzen 7 5800X | Always false | 86.5 | 86.7 |
+| Win64, Ryzen 7 5800X | Mixed | 102.0 | 101.9 |
+| Linux, Xeon W-2295 (Hel1) | Always false | 135.4 | 177.5 |
+| Linux, Xeon W-2295 (Hel1) | Mixed | 143.4 | 166.6 |
+
+On Hel1 the shorter function moved the caller's loop from `0x4014c0` to
+`0x4014a0`. Running the identical TEST function at `0x401360` with the same
+data addresses took 112.9 ms with the original caller placement and 177.4 ms
+with the new placement on always-false input. Even with the original caller
+and branch destination fixed, the mixed case took 144.0 ms with MOV + AND
+and 150.3 ms with TEST. The register-width and operand-form gates passed for
+the trial. The recorded instruction ceilings use the shipping compiler.
+
 ## A subtraction whose operands lie in memory
 
 `A^.B64 - B^.Inner^.B64`: the subtrahend stands behind more pointers than the
