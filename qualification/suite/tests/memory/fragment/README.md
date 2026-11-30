@@ -81,6 +81,63 @@ The complete workload ran about 1.39 times faster under MoonCompiler than the
 saved Delphi executable, but that number includes compiler, RTL, JSON, gzip,
 and MM effects. It is not an isolated allocator-speed claim.
 
+## Startup Compact policy
+
+Build the current `Fragment` and run the same executable four times in ABBA
+order with the original seed-17 data directory:
+
+```text
+python compare_mm.py <Fragment executable> <capture directory>
+```
+
+The workload is `baseline` in all runs. Only the two middle processes call
+`mormot.core.fpcx64mm.Compact` at startup (`--compact-mm`). The older workload
+argument `compact` selects a different JSON document. The sampler records OS
+memory during replay and at checkpoints. At the warm checkpoint it holds
+891,744 allocations (443,608,322 requested bytes) for nine seconds, then
+releases them and samples again before and after a second nine-second hold.
+The process peak is sampled every 25 ms.
+
+On 30 November 2026, SDK 2.6.6 with the candidate allocator produced 3,692
+symbols, signature `1304581783522889589` and book checksum
+`9854632281623664617` in every run. Figures are medians of two processes per
+policy. Windows ran on a Ryzen 7 5800X and Linux on Hel1 (Xeon W-2295).
+Each pair below reads **default → Compact**. Memory is in MiB.
+
+| State | Linux anonymous RAM + swap | Windows private commit | Windows working set |
+|---|---:|---:|---:|
+| Startup | 1.8 → 1.7 | 64.5 → 32.2 | 10.0 → 10.0 |
+| Peak during replay | 928.1 → 926.4 | 980.3 → 975.7 | 925.8 → 921.7 |
+| Warm, immediately | 876.6 → 870.5 | 910.5 → 905.2 | 873.4 → 867.1 |
+| Warm, nine seconds later | 876.6 → 842.6 | 910.5 → 897.6 | 873.4 → 846.1 |
+| Immediately after drain | 468.4 → 435.2 | 501.3 → 472.1 | 474.1 → 441.4 |
+| Nine seconds after drain | 468.4 → 395.3 | 501.3 → 433.3 | 474.1 → 402.1 |
+
+| Active replay | Linux | Windows |
+|---|---:|---:|
+| Process CPU, seconds | 32.08 → 32.82 | 16.30 → 16.99 |
+| Complete epoch p95, ms | 245.95 → 251.72 | 137.43 → 139.78 |
+| Complete epoch p99, ms | 250.14 → 255.58 | 145.19 → 148.05 |
+
+The eight-thread [contention probe](../../../../memory-manager/compact_contention.dpr)
+times 64 mixed small/medium operations per sample. Run it without arguments
+and with `--compact`. Linux p95 was 7.8–8.2 µs by default and 8.2–8.5 µs with
+Compact. Windows measured 3.1–3.5 and 3.2–3.3 µs respectively. A prototype
+with eight backing owners for small pools reached roughly 15–17 µs on Linux.
+Keeping the existing owners and reducing refill sizes cut small-pool slack
+in a separate 24-worker sparse allocation test from 20–21 MiB to about 7 MiB.
+That figure measures allocator capacity. The OS measurements are in the table.
+
+A separate offline Linux application run used the MoonBot checkout at
+`6293100`, its HyperLiquid application fixture, and the real Binance market
+parser with a captured exchange-info response. Sixteen updates retained 742
+markets. All four runs passed the order and report checks in an isolated
+network namespace. Warm anonymous RAM + swap was **101.0 → 100.4 MiB**;
+sampled peak was **137.0 → 136.5 MiB**. Concentrating allocations into four
+front-end arenas in a prototype reduced the unissued medium tails by about
+13 MiB on this scenario, with virtually the same warm physical footprint.
+The separate live N2 observation of 57.8 MB has a different allocation history.
+
 ## Provenance
 
 The original stand is `MoonBot/src/Test/MemDiag/FragmentationBench`. The checked

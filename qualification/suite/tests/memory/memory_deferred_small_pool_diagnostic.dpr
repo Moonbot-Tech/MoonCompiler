@@ -31,6 +31,7 @@ var
   Flags, Header: PtrUInt;
   Fragmentation: TMMFragmentationStatus;
   Mode: string;
+  Deadline: QWord;
 begin
   Mode := ParamStr(1);
   Count := 0;
@@ -75,6 +76,18 @@ begin
   WriteLn('READY pending-internal-pool count=', Count, ' flags=', Flags,
     ' physical-errors=', Fragmentation.Errors, ' emptybytes=', Fragmentation.EmptySmallPoolBytes);
   Flush(Output);
+  if Mode = 'compact' then begin
+    Require(Compact, 'compact startup');
+    Deadline := GetTickCount64 + 15000;
+    while (Fpcx64mmTestMediumInfoLastFree(Info) <> nil) and (GetTickCount64 < Deadline) do
+      Sleep(50);
+    Require(Fpcx64mmTestMediumInfoLastFree(Info) = nil, 'retired small pool was left queued');
+    Fpcx64mmDebugVerifyHeap;
+    Require(CurrentHeapFragmentationStatus.Errors = 0, 'heap after retiring the queued pool');
+    Worker.Free;
+    WriteLn('COMPACT_DEFERRED_POOL_PASS');
+    exit;
+  end;
   // Deliberate corruption uses the packed allocator layouts: the block header
   // precedes payload by 8 bytes, BlocksInUse is at +32, and Reserved1 at +16
   // of the 2 MiB-aligned physical medium pool. This small pool has no live user payload.

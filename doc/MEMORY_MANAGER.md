@@ -38,7 +38,7 @@ longer owns it, but its pool cannot release that storage until pending frees
 are processed. GetMem checks the pending queue before acquiring a class lock;
 if the queue lock is busy it can continue with another block or pool. Slow
 FreeMem currently processes pending blocks only through the first pool
-retirement. There is no background or idle-time drain.
+retirement. The default policy leaves queued blocks for later allocator calls.
 
 Consequently, a small fixed number of simultaneously live application objects
 does not bound queued storage under sustained class contention. Memory can
@@ -48,6 +48,37 @@ retention policy and from the backing medium-owner mapping. It is also present
 before the Win64 empty-pool handoff; that handoff does not claim to repair it.
 A partial drain budget was tested and did not establish a memory bound or
 idle cleanup. The remaining work is recorded in [Backlog](BACKLOG.md#deferred-small-free-backlog).
+
+### Opt-in compaction on Win64 and Linux x86-64
+
+Call `mormot.core.fpcx64mm.Compact` once from the main program before
+starting application workers. It returns `True` after the policy is active.
+Repeated calls succeed. A library or failure to create the maintenance
+thread returns `False`. The choice lasts for the life of the process.
+
+```pascal
+uses mormot.core.fpcx64mm;
+
+begin
+  if not mormot.core.fpcx64mm.Compact then
+    Writeln('Continuing with the default allocator');
+  { Start the application workers here. }
+end.
+```
+
+The allocator fills small pools in smaller batches and releases outstanding
+standby mappings at startup. A maintenance thread drains deferred frees,
+releases empty pools and discards whole pages inside free medium blocks and
+unused allocation tails. It tries each arena lock and revisits busy arenas
+on a later pass. The maintenance interval is eight seconds. Existing blocks
+retain their addresses and owners. The ordinary allocation and free entry
+points execute the same instructions in both policies.
+
+Linux returns these pages through `MADV_DONTNEED`. On Windows, releasing a
+whole mapping reduces private commit. Discarding interior pages reduces
+working-set pressure and preserves the commitment for reuse. Pages containing
+live objects, block links or boundary tags remain accessible.
+See the [replay measurements](../qualification/suite/tests/memory/fragment/README.md#startup-compact-policy).
 
 ### Arnaud's comparison with libc
 

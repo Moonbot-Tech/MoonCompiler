@@ -173,6 +173,8 @@ pooldiag=$build/memory-small-pool-diagnostic/memory-small-pool-diagnostic
 run_one diagnostic-small-pool-healthy "$pooldiag" healthy
 grep -q 'DEFERRED_SMALL_POOL_DIAGNOSTIC_PASS' \
   "$results/diagnostic-small-pool-healthy/run.log"
+run_one diagnostic-small-pool-compact "$pooldiag" compact
+grep -q 'COMPACT_DEFERRED_POOL_PASS' "$results/diagnostic-small-pool-compact/run.log"
 for mode in owner header size nonempty chain cycle interior; do
   if run_one "diagnostic-small-pool-$mode" "$pooldiag" "$mode"; then
     echo "small-pool diagnostic accepted corruption: $mode" >&2

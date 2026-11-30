@@ -4,7 +4,7 @@ program Fragment;
 uses
   mormot.core.fpcx64mm,
   mormot.core.base, mormot.core.data, mormot.core.text, mormot.core.variants, FragmentJsonHelpers,
-  Winapi.Windows, System.SysUtils, System.Classes, System.Variants, System.SyncObjs,
+  {$ifdef MSWINDOWS}Winapi.Windows,{$else}Linux, BaseUnix,{$endif} System.SysUtils, System.Classes, System.Variants, System.SyncObjs,
   System.Diagnostics, System.Math, BenchSchedule, BenchCompression, MarketBuffers;
 
 const
@@ -66,8 +66,18 @@ var
   CpuStart: UInt64;
   Stride: Int64;
   ParseMS, FreeMS: Double;
+  SampleProcessMemory: Boolean;
   CrossEvery, RestMarkets, QueryCount: Integer;
   FinalBookBytes, FinalBookChecksum: UInt64;
+
+procedure MemoryCheckpoint(const Phase: string);
+begin
+  If SampleProcessMemory then begin
+    Writeln('MM_PHASE ', Phase);
+    Flush(Output);
+    ReadLn; // The external sampler resumes this process after taking its readings.
+  end;
+end;
 
 procedure Check(OK: Boolean; const Message: string);
 begin
@@ -86,12 +96,20 @@ begin
 end;
 
 function CPUTime: UInt64;
+{$ifdef MSWINDOWS}
 var
   Created, Ended, Kernel, User: TFileTime;
 begin
   Check(GetProcessTimes(GetCurrentProcess, Created, Ended, Kernel, User), 'GetProcessTimes');
   Result := (UInt64(Kernel.dwHighDateTime) shl 32) + Kernel.dwLowDateTime +
     (UInt64(User.dwHighDateTime) shl 32) + User.dwLowDateTime;
+{$else}
+var
+  T: TTimespec;
+begin
+  Check(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, @T) = 0, 'clock_gettime');
+  Result := UInt64(T.tv_sec) * 10000000 + UInt64(T.tv_nsec) div 100;
+{$endif}
 end;
 
 procedure Capture(Phase: Integer);
@@ -293,7 +311,7 @@ procedure SaveResults;
 var
   F: TextFile;
 begin
-  AssignFile(F, OutputDir + '\samples.csv');
+  AssignFile(F, OutputDir + PathDelim + 'samples.csv');
   Rewrite(F);
   try
     Writeln(F, 'epoch,phase,pools,prefetches,live_small,live_medium,medium_free,',
@@ -326,21 +344,25 @@ begin
   FormatSettings.DecimalSeparator := '.';
   Mode := ParamStr(1);
   Seed := ParamStr(2);
-  Check(ParamCount >= 3, 'Usage: Fragment MODE SEED OUTPUT [EPOCHS=137] [CROSS_EVERY=1] [REST_MARKETS=64]');
+  Check((ParamCount >= 3) and (ParamCount <= 7), 'Usage: Fragment MODE SEED OUTPUT [EPOCHS=137] [CROSS_EVERY=1] [REST_MARKETS=64] [--compact-mm]');
+  If ParamCount = 7 then begin
+    Check(ParamStr(7) = '--compact-mm', 'Unknown allocator option');
+    Check(mormot.core.fpcx64mm.Compact, 'Compact');
+  end;
   OutputDir := ExpandFileName(ParamStr(3));
   Limit := StrToIntDef(ParamStr(4), MaxInt);
   CrossEvery := StrToIntDef(ParamStr(5), 1);
   RestMarkets := StrToIntDef(ParamStr(6), 64);
   Check((CrossEvery > 0) and (RestMarkets >= 0) and (RestMarkets <= 2048), 'Invalid cadence/books');
   Check((Mode = 'baseline') or (Mode = 'compact') or (Mode = 'serial') or (Mode = 'no-bursts'), 'Unknown mode');
-  {$IFDEF DEBUG}
-  DataDir := ExtractFilePath(ParamStr(0)) + '..\data';
-  {$ELSE}
-  DataDir := ExtractFilePath(ParamStr(0)) + 'data';
-  {$ENDIF}
+  SampleProcessMemory := GetEnvironmentVariable('FRAGMENT_SAMPLE_PROCESS') = '1';
+  MemoryCheckpoint('startup');
+  DataDir := GetEnvironmentVariable('FRAGMENT_DATA_DIR');
+  If DataDir = '' then
+    DataDir := ExtractFilePath(ParamStr(0)) + {$IFDEF DEBUG}'..' + PathDelim + {$ENDIF}'data';
   InitBooks(StrToInt(Seed), RestMarkets, DataDir);
   ForceDirectories(OutputDir);
-  Stream := TFileStream.Create(DataDir + '\epochs-' + Seed + '.bin', fmOpenRead);
+  Stream := TFileStream.Create(DataDir + PathDelim + 'epochs-' + Seed + '.bin', fmOpenRead);
   try
     Stream.ReadBuffer(Header, SizeOf(Header));
     Check((Header.Magic = $31425246) and (Header.EpochCount <= 200), 'Invalid replay header');
@@ -349,7 +371,7 @@ begin
   finally
     Stream.Free;
   end;
-  Stream := TFileStream.Create(DataDir + '\events-' + Seed + '.bin', fmOpenRead);
+  Stream := TFileStream.Create(DataDir + PathDelim + 'events-' + Seed + '.bin', fmOpenRead);
   try
     Check(Stream.Size = UInt64(Header.EventCount) * SizeOf(TAction), 'Invalid event file size');
     SetLength(Actions, Header.EventCount);
@@ -358,10 +380,10 @@ begin
     Stream.Free;
   end;
   SetLength(Slots, Header.Slots);
-  FullZip := ReadBytes(DataDir + '\binance-spot.gz');
-  CompactZip := ReadBytes(DataDir + '\binance-spot-compact.gz');
-  FuturesZip := ReadBytes(DataDir + '\binance-futures.gz');
-  TickerZip := ReadBytes(DataDir + '\binance-single-ticker.gz');
+  FullZip := ReadBytes(DataDir + PathDelim + 'binance-spot.gz');
+  CompactZip := ReadBytes(DataDir + PathDelim + 'binance-spot-compact.gz');
+  FuturesZip := ReadBytes(DataDir + PathDelim + 'binance-futures.gz');
+  TickerZip := ReadBytes(DataDir + PathDelim + 'binance-single-ticker.gz');
   FullBody := ZInflate(Pointer(FullZip), Length(FullZip), 31);
   Doc := _Json(FullBody, FastMem);
   Oracle := Consume(Doc, ExpectedSymbols);
@@ -426,10 +448,12 @@ begin
       FinalBookBytes := BookBytes;
       FinalBookChecksum := BookChecksum;
       Capture(3);
+      MemoryCheckpoint('warm');
       Drain := true;
       ApplyRange(0, 0);
       Check((LiveCount = 0) and (LiveBytes = 0) and (BookBytes = 0), 'Replay drain failed');
       Capture(4);
+      MemoryCheckpoint('drained');
     finally
       Stopping := true;
       Request.SetEvent;
