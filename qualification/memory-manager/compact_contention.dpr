@@ -18,6 +18,18 @@ type
   end;
 var
   Ready, StartWork: LongInt;
+  {$ifdef MM_CAPTURE_REPLAY}
+  WorkUntil: QWord;
+  {$endif}
+
+procedure ReleaseSlot(P: PByte); inline;
+begin
+  {$ifdef MM_CAPTURE_REPLAY}
+  mormot.core.fpcx64mm._FreeMem(P);
+  {$else}
+  FreeMem(P);
+  {$endif}
+end;
 
 procedure TWorker.Execute;
 var
@@ -30,8 +42,8 @@ begin
   Seed := 12345 + Id;
   InterlockedIncrement(Ready);
   while InterlockedExchangeAdd(StartWork, 0) = 0 do Sleep(1);
-  for Batch := 1 to Batches do
-  begin
+  Batch := 0;
+  repeat
     Before := TStopwatch.GetTimeStamp;
     for I := 1 to Operations do
     begin
@@ -41,14 +53,18 @@ begin
       begin
         Size := 16 + ((Seed shr 8) and 2047);
         if (Seed and 15) = 0 then Inc(Size, 8192);
+        {$ifdef MM_CAPTURE_REPLAY}
+        Slots[Slot] := mormot.core.fpcx64mm._GetMem(Size);
+        {$else}
         GetMem(Slots[Slot], Size);
+        {$endif}
         Slots[Slot]^ := Slot;
         Slots[Slot][Size - 1] := 1;
       end
       else
       begin
         if Slots[Slot]^ <> Slot then Halt(1);
-        FreeMem(Slots[Slot]);
+        ReleaseSlot(Slots[Slot]);
         Slots[Slot] := nil;
       end;
     end;
@@ -56,11 +72,13 @@ begin
     Bucket := Ticks * 10000000 div TStopwatch.Frequency;
     if Bucket > LastBucket then Bucket := LastBucket;
     Inc(Histogram[Bucket]);
-  end;
-  for Slot := Low(Slots) to High(Slots) do FreeMem(Slots[Slot]);
+    Inc(Batch);
+  until (Batch >= Batches)
+    {$ifdef MM_CAPTURE_REPLAY}and ((Batch and 255) = 0) and (GetTickCount64 >= WorkUntil){$endif};
+  for Slot := Low(Slots) to High(Slots) do ReleaseSlot(Slots[Slot]);
 end;
 
-function Percentile(const Histogram: THistogram; Percent: integer): double;
+function Percentile(const Histogram: THistogram; Samples: Int64; Percent: integer): double;
 var
   I, Seen: integer;
 begin
@@ -68,7 +86,7 @@ begin
   for I := Low(Histogram) to High(Histogram) do
   begin
     Inc(Seen, Histogram[I]);
-    if Seen * 100 >= Threads * Batches * Percent then exit(I / 10);
+    if Int64(Seen) * 100 >= Samples * Percent then exit(I / 10);
   end;
   Halt(1);
 end;
@@ -77,10 +95,21 @@ var
   Workers: array[1..Threads] of TWorker;
   Histogram: THistogram;
   I, Bin: integer;
+  Samples: Int64;
 begin
+  {$ifdef MM_CAPTURE_REPLAY}
+  if (ParamCount <> 2) or ((ParamStr(2) <> 'normal') and (ParamStr(2) <> 'compact')) then Halt(2);
+  SeedCapturedHeap;
+  SampleCapturedHeap('baseline');
+  if ParamStr(2) = 'compact' then
+    if not Compact then Halt(1);
+  Sleep(8500);
+  SampleCapturedHeap('idle');
+  {$else}
   if (ParamCount > 1) or ((ParamCount = 1) and (ParamStr(1) <> '--compact')) then Halt(2);
   if ParamCount = 1 then
     if not Compact then Halt(1);
+  {$endif}
   for I := Low(Workers) to High(Workers) do
   begin
     Workers[I] := TWorker.Create(true);
@@ -88,6 +117,9 @@ begin
     Workers[I].Start;
   end;
   while InterlockedExchangeAdd(Ready, 0) <> Threads do Sleep(1);
+  {$ifdef MM_CAPTURE_REPLAY}
+  WorkUntil := GetTickCount64 + 10000; // overlap the allocator's eight-second maintenance interval
+  {$endif}
   InterlockedExchange(StartWork, 1);
   for I := Low(Workers) to High(Workers) do
   begin
@@ -96,6 +128,13 @@ begin
     for Bin := Low(Histogram) to High(Histogram) do Inc(Histogram[Bin], Workers[I].Histogram[Bin]);
     Workers[I].Free;
   end;
-  Writeln('batch_ops=', Operations, ' p50_us=', Percentile(Histogram, 50):0:1,
-    ' p95_us=', Percentile(Histogram, 95):0:1, ' p99_us=', Percentile(Histogram, 99):0:1);
+  for Bin := Low(Histogram) to High(Histogram) do Inc(Samples, Histogram[Bin]);
+  Writeln('batch_ops=', Operations, ' p50_us=', Percentile(Histogram, Samples, 50):0:1,
+    ' p95_us=', Percentile(Histogram, Samples, 95):0:1, ' p99_us=', Percentile(Histogram, Samples, 99):0:1);
+  {$ifdef MM_CAPTURE_REPLAY}
+  Writeln('OPERATIONS ', Samples * Operations);
+  SampleCapturedHeap('work_done');
+  CheckCapturedPayload;
+  Writeln('LIVE_PAYLOAD_PASS');
+  {$endif}
 end.
