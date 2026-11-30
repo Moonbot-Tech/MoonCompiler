@@ -94,6 +94,23 @@ begin
   FreeMem(Medium);
   Require(Fpcx64mmTestMediumLastFree(Medium) = Medium, 'medium block must enter the deferred list');
   Fpcx64mmTestLockMedium(Medium, false);
+  if ParamStr(1) = 'off' then
+  begin
+    Status := CurrentHeapFragmentationStatus;
+    Require((Status.Errors = 0) and (Status.MediumPrefetches > 0), 'missing default standby pools');
+    Sleep(9000); // one maintenance interval; both lists are unlocked and eligible
+    Require(Fpcx64mmTestSmallLastFreeCount(Small) <> 0, 'inactive Compact drained small blocks');
+    Require(Fpcx64mmTestMediumLastFree(Medium) = Medium, 'inactive Compact drained medium blocks');
+    Require(CurrentHeapFragmentationStatus.MediumPrefetches = Status.MediumPrefetches, 'inactive Compact changed standby pools');
+    for I := Low(Sizes) to High(Sizes) do
+      for J := 0 to High(Old[I]) do
+      begin
+        Verify(Old[I, J], Sizes[I], I + J);
+        FreeMem(Old[I, J]);
+      end;
+    Writeln('COMPACT_INACTIVE_PASS');
+    exit;
+  end;
   Require(Compact, 'first Compact failed');
   Require(Compact, 'repeated Compact failed');
   Worker := TReleaseWorker.Create(false);

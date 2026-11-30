@@ -2509,25 +2509,6 @@ begin
     ' context=', PAnsiChar(@DiagThreadContext[0]));
 end;
 
-{$ifdef FPCMM_COMPACT_AVAILABLE}
-var
-  DiagCompactLock: longint;
-{$endif}
-
-procedure Fpcx64mmDebugVerifyHeap;
-begin
-  {$ifdef FPCMM_COMPACT_AVAILABLE}
-  DiagLockAcquire(DiagCompactLock);
-  try
-    DiagVerifyHeap;
-  finally
-    DiagLockRelease(DiagCompactLock);
-  end;
-  {$else}
-  DiagVerifyHeap;
-  {$endif}
-end;
-
 function Fpcx64mmDebugFreedPoisonCount: QWord;
 begin
   result := QWord(DiagFreedPoisoned); // aligned 8-byte read is atomic on x86-64
@@ -6272,6 +6253,12 @@ begin
     result.Large.CurrentBytes + standby;
 end;
 
+{$ifdef FPCMM_COMPACT_AVAILABLE}
+var
+  CompactEvent: PRTLEvent;
+  CompactScanLocked: boolean; // excludes explicit heap scans while the worker drains detached free lists
+{$endif}
+
 procedure FragmentationPause; nostackframe; assembler;
 asm
         pause
@@ -6457,7 +6444,14 @@ var
   i: PtrInt;
   p: PSmallBlockType;
   pending: PtrUInt;
+  {$ifdef FPCMM_COMPACT_AVAILABLE}
+  guardSweep: boolean;
+  {$endif}
 begin
+  {$ifdef FPCMM_COMPACT_AVAILABLE}
+  guardSweep := CompactEvent <> nil;
+  if guardSweep then FragmentationLock(CompactScanLocked);
+  {$endif}
   FillChar(result, SizeOf(result), 0);
   p := @SmallBlockInfo;
   for i := 1 to NumSmallInfoBlock do
@@ -6522,6 +6516,9 @@ begin
       p^.Locked := false;
       dec(p);
     end;
+    {$ifdef FPCMM_COMPACT_AVAILABLE}
+    if guardSweep then CompactScanLocked := false;
+    {$endif}
   end;
 end;
 
@@ -6568,11 +6565,10 @@ begin
   {$endif FPCMM_MEDIUMPREFETCH}
 end;
 
-procedure ConfigureSmallPool(Small: PSmallBlockType; MinBlocks, TargetBlocks, LowerLimit, UpperLimit: PtrInt);
+procedure ConfigureSmallPool(Small: PSmallBlockType; Size, MinBlocks, TargetBlocks, LowerLimit, UpperLimit: PtrInt); inline;
 var
-  min, poolsize, num, perpool, size: PtrInt;
+  min, poolsize, num, perpool: PtrInt;
 begin
-  size := Small^.BlockSize;
   min := ((size * MinBlocks +
      (SmallBlockPoolHeaderSize + MediumBlockGranularity - 1 - MediumBlockSizeOffset))
      and -MediumBlockGranularity) + MediumBlockSizeOffset;
@@ -6645,7 +6641,7 @@ begin
       small^.NextPartiallyFreePool := pointer(small);
       small^.MaxSequentialFeedBlockAddress := pointer(0);
       small^.NextSequentialFeedBlockAddress := pointer(1);
-      ConfigureSmallPool(small, MinimumSmallBlocksPerPool, TargetSmallBlocksPerPool,
+      ConfigureSmallPool(small, size, MinimumSmallBlocksPerPool, TargetSmallBlocksPerPool,
         OptimalSmallBlockPoolSizeLowerLimit, OptimalSmallBlockPoolSizeUpperLimit);
       inc(small);
     end;
@@ -7279,7 +7275,6 @@ var
 const
   CompactSweepMs = 8000;
 var
-  CompactEvent: PRTLEvent;
   CompactThread: TThreadID;
   CompactStopping: LongInt;
 {$ifdef MSWINDOWS}
@@ -7480,7 +7475,7 @@ begin
     CompactMedium(SmallMediumBlockInfo[I]);
 end;
 
-procedure StopCompactWorker;
+procedure StopCompactWorker; inline;
 begin
   if CompactThread = 0 then exit;
   InterlockedExchange(CompactStopping, 1);
@@ -7488,6 +7483,7 @@ begin
   WaitForThreadTerminate(CompactThread, 0);
   CloseThread(CompactThread);
   RTLEventDestroy(CompactEvent);
+  CompactEvent := nil;
   CompactThread := 0;
 end;
 
@@ -7514,7 +7510,7 @@ begin
   for Slot := 0 to NumSmallInfoBlock - 1 do
   begin
     FragmentationLock(Small^.Locked);
-    ConfigureSmallPool(Small, 6, 24, 8 * 1024, 32 * 1024);
+    ConfigureSmallPool(Small, Small^.BlockSize, 6, 24, 8 * 1024, 32 * 1024);
     Small^.Locked := false;
     inc(Small);
   end;
@@ -7533,16 +7529,13 @@ begin
   RTLEventSetEvent(Ready);
   while InterlockedExchangeAdd(CompactStopping, 0) = 0 do
   begin
-    {$ifdef FPCX64MM_DIAGNOSTIC_ACTIVE}
-    DiagLockAcquire(DiagCompactLock);
-    try
-      CompactSweep;
-    finally
-      DiagLockRelease(DiagCompactLock);
-    end;
-    {$else}
-    CompactSweep;
-    {$endif}
+    // A busy diagnostic reader takes precedence; revisit the arenas next interval.
+    if AtomicCmpExchange(PByte(@CompactScanLocked)^, byte(1), byte(0)) = 0 then
+      try
+        CompactSweep;
+      finally
+        CompactScanLocked := false;
+      end;
     RTLEventWaitFor(CompactEvent, CompactSweepMs);
   end;
   result := 0;
@@ -7573,10 +7566,32 @@ begin
     end;
   finally
     if CompactThread = 0 then
+    begin
       RTLEventDestroy(CompactEvent);
+      CompactEvent := nil;
+    end;
   end;
 end;
 {$endif FPCMM_COMPACT_AVAILABLE}
+
+{$ifdef FPCX64MM_DIAGNOSTIC_ACTIVE}
+procedure Fpcx64mmDebugVerifyHeap;
+begin
+  {$ifdef FPCMM_COMPACT_AVAILABLE}
+  if CompactEvent <> nil then
+  begin
+    FragmentationLock(CompactScanLocked);
+    try
+      DiagVerifyHeap;
+    finally
+      CompactScanLocked := false;
+    end;
+    exit;
+  end;
+  {$endif}
+  DiagVerifyHeap;
+end;
+{$endif}
 
 procedure FinalizeInstalledMemoryManager;
 begin
