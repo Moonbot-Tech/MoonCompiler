@@ -73,6 +73,9 @@ jobs:
           echo "value=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$product_version" >> "$GITHUB_OUTPUT"
           echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check MoonORMot records before building the SDK
+        if: steps.signed.outputs.run_id == ''
+        run: python3 scripts/sync-moonormot.py --check
 
   qualification-proof:
     needs: validate-tag
