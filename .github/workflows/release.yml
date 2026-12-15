@@ -11,7 +11,7 @@ on:
       release_tag:
         description: Version used in dry-run artifact names
         required: true
-        default: v2.6.7
+        default: v2.6.8
 
 permissions:
   contents: read
@@ -158,6 +158,7 @@ jobs:
           cp RTL-test/semantic/json_navigation_contract_semantic.dpr "$smoke/app/"
           cp RTL-test/semantic/filesystem_operations_contract_semantic.dpr "$smoke/app/"
           cp qualification/suite/tests/rtl-api/rtl_api_release231_contracts.dpr "$smoke/app/"
+          cp qualification/suite/tests/rtl-api/rtl_api_regex_contracts.dpr "$smoke/app/"
           cp qualification/suite/tests/smoke/http_error_privacy.dpr "$smoke/app/"
           cp tests/test/units/system/tres4.res "$smoke/app/"
           sed -i 's|{\$R \.\./\.\./tests/test/units/system/tres4\.res}|{$R tres4.res}|' \
@@ -178,6 +179,9 @@ jobs:
             "$fpc" $profile rtl_api_release231_contracts.dpr
             output=$(timeout 30 ./rtl_api_release231_contracts)
             [[ "$output" == RTL_API_RELEASE231_CONTRACTS_OK ]]
+            "$fpc" $profile rtl_api_regex_contracts.dpr
+            output=$(timeout 30 ./rtl_api_regex_contracts)
+            [[ "$output" == RTL_API_REGEX_CONTRACTS_OK ]]
             "$fpc" $profile http_error_privacy.dpr
             output=$(timeout 30 ./http_error_privacy)
             [[ "$output" == HTTP_ERROR_PRIVACY_PASS ]]
@@ -325,6 +329,7 @@ jobs:
             RTL-test\semantic\json_navigation_contract_semantic.dpr, `
             RTL-test\semantic\filesystem_operations_contract_semantic.dpr, `
             qualification\suite\tests\rtl-api\rtl_api_release231_contracts.dpr, `
+            qualification\suite\tests\rtl-api\rtl_api_regex_contracts.dpr, `
             qualification\suite\tests\smoke\http_error_privacy.dpr, `
             tests\test\units\system\tres4.res "$Smoke\app"
           $Resource = "$Smoke\app\file_resource_semantic.dpr"
@@ -370,6 +375,12 @@ jobs:
               $Output = & .\rtl_api_release231_contracts.exe
               If ($LASTEXITCODE -ne 0 -or $Output -ne 'RTL_API_RELEASE231_CONTRACTS_OK') {
                 throw "RTL compatibility smoke returned: $Output"
+              }
+              & $Fpc @Profile rtl_api_regex_contracts.dpr
+              If ($LASTEXITCODE -ne 0) { throw 'Regex smoke did not compile' }
+              $Output = & .\rtl_api_regex_contracts.exe
+              If ($LASTEXITCODE -ne 0 -or $Output -ne 'RTL_API_REGEX_CONTRACTS_OK') {
+                throw "Regex smoke returned: $Output"
               }
               & $Fpc @Profile http_error_privacy.dpr
               If ($LASTEXITCODE -ne 0) { throw 'HTTP privacy smoke did not compile' }

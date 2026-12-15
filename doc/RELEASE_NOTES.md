@@ -1,3 +1,19 @@
+# MoonCompiler 2.6.8
+
+- `TRegEx.Replace` preserves literal backslashes in replacement text. For
+  example, `TRegEx.Replace('A'#10'B', '\r\n?|\n', '\n')` returns `A\nB`
+  with the four bytes `41 5C 6E 42` in UTF-8. Use `#10` for a line feed.
+- Numbered and named captures, case conversion and adjacent substitutions
+  follow Delphi 12.2 replacement syntax. Use `${1}` and `$_` to insert
+  capture 1 and the subject. The old spellings `\{1}` and `\_` now stay
+  literal. [Replacement syntax and limits](PLATFORM_API.md)
+- An absent trailing named capture no longer causes an out-of-bounds write.
+  Evaluators can call `Match.Result(Template)` to expand a template explicitly.
+- For applications using the mORMot-based runtime units, update MoonORMot
+  to version 19 or newer and rebuild the application and its units.
+
+---
+
 # MoonCompiler 2.6.7
 
 - Win64 and Linux x86-64 applications can call `mormot.core.fpcx64mm.Compact`
