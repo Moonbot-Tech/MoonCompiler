@@ -145,10 +145,11 @@ type
   {$ENDIF}
     Procedure CheckMatch; inline;
     function DoMatch(Opts: CUInt32): TMatchResult;
-    function GetBackRefIndex(const Ref: TREString; var I: Integer): Integer;
+    function ExpandReplacement(I: SizeInt): TREString;
     function GetCompiled: Boolean;
     function GetFoundMatch: Boolean; inline;
     function GetGroupCount: Integer;
+    procedure CheckGroupIndex(aIndex: Integer); inline;
     function GetGroupLengths(aIndex: Integer): Integer;
     function GetGroupOffsets(aIndex: Integer): Integer;
     function GetGroups(aIndex: Integer): TREString;
@@ -165,6 +166,7 @@ type
     function GetStop: Integer;
     function GetSubject: TREString;
     function GetSubjectLeft: TREString;
+    function ModifiedPrefixLength: SizeInt;
     function GetSubjectRight: TREString;
     function MakeOptions(aOptions: TPerlRegExOptions): Integer;
     procedure SetOptions(aValue: TPerlRegExOptions);
@@ -409,42 +411,6 @@ begin
 end;
 {$ENDIF}
 
-Function InitialCaps(const S : TREString) : TREString;
-
-const
-  NonWord = [#0..'&', '(', '*', '+', ',', '-', '.', '?', '<', '[', '{', #$B7];
-
-var
-  L : TREString;
-  Len,Last,I : Integer;
-  Upper : Boolean;
-
-begin
-  L:=LowerCase(S);
-  Len:=Length(L);
-  Last:=1;
-  I:=1;
-  Upper:=True;
-  Result:='';
-  While I<=Len do
-    begin
-    if L[i] in NonWord then
-      Upper:=True
-    else if Upper then
-      begin
-      if I>Last then
-        Result:=Result+Copy(L,Last,I-Last);
-      Result:=Result+UpperCase(L[i]);
-      inc(I);
-      Last:=I;
-      Upper:=False;
-      end;
-    Inc(i);
-    end;
-  Result:=Result+Copy(L,Last,I-Last);
-end;
-
-
 { TPerlRegEx }
 
 
@@ -470,16 +436,25 @@ begin
   Result:=FResultCount-1;
 end;
 
-function TPerlRegEx.GetGroupLengths(aIndex: Integer): Integer;
-
+procedure TPerlRegEx.CheckGroupIndex(aIndex: Integer);
 begin
   CheckMatch;
+  if (aIndex<0) or (aIndex>=Integer(FResultCount)) then
+    raise ERegularExpressionError.CreateFmt(SRegExIndexOutOfBounds,[aIndex]);
+end;
+
+function TPerlRegEx.GetGroupLengths(aIndex: Integer): Integer;
+begin
+  CheckGroupIndex(aIndex);
   Result:=FResultVector[2*aIndex+1]-FResultVector[2*aIndex];
 end;
 
 function TPerlRegEx.GetGroupOffsets(aIndex: Integer): Integer;
 begin
-  CheckMatch;
+  CheckGroupIndex(aIndex);
+  { PCRE2_UNSET is not an offset. Delphi exposes an empty group at index 1. }
+  if FResultVector[2*aIndex]=High(SizeUInt) then
+    Exit(1);
   Result:=FResultVector[2*aIndex]+1;
 end;
 
@@ -492,6 +467,8 @@ begin
   CheckMatch;
   if (aIndex<0) or (aIndex>=Integer(FResultCount)) then
     Exit('');
+  if FResultVector[2*aIndex]=High(SizeUInt) then
+    Exit('');
   aStart:=FResultVector[2*aIndex];
   aLength:=FResultVector[2*aIndex+1]-aStart;
   inc(aStart); // 1-based
@@ -501,11 +478,12 @@ end;
 function TPerlRegEx.GetGroups(aIndex: Integer): TREString;
 
 begin
+  if Length(FStoredGroups)=0 then
+    Exit(GetResultString(aIndex));
   CheckMatch;
-  if Length(FStoredGroups)>0 then
-    Result:=FStoredGroups[aIndex]
-  else
-    Result:=GetResultString(aIndex);
+  if (aIndex<0) or (aIndex>=Length(FStoredGroups)) then
+    Exit('');
+  Result:=FStoredGroups[aIndex];
 end;
 
 function TPerlRegEx.GetMatchedLength: Integer;
@@ -559,7 +537,8 @@ end;
 
 function TPerlRegEx.GetSubjectLeft: TREString;
 begin
-  // Resultvector is 0 based
+  if not FoundMatch then
+    Exit('');
   Result:=Copy(FSubject,1,FResultVector[0]);
 end;
 
@@ -567,6 +546,8 @@ function TPerlRegEx.GetSubjectRight: TREString;
 var
   SPos : Integer;
 begin
+  if not FoundMatch then
+    Exit(FModifiedSubject);
   SPos:=FResultVector[1]; // 0-based
   Result:=Copy(FSubject,SPos+1,FSubjectLength-SPos);
 end;
@@ -830,6 +811,8 @@ begin
   if (FCode=Nil) then
     exit;
   Data:=FCode;
+  FNameCount:=0;
+  FNameTable:=nil;
   FCode:=Nil;
   pcre2_code_free(Data);
 end;
@@ -998,6 +981,8 @@ begin
   Result:=False;
   if FResultVector=nil then
     Exit;
+  if Length(FStoredGroups)>0 then
+    ClearStoredGroups;
   Opts:=0;
   // Special case, empty TREString.
   if (FResultVector[0]=FResultVector[1]) then
@@ -1114,6 +1099,15 @@ begin
 end;
 
 
+function TPerlRegEx.ModifiedPrefixLength: SizeInt;
+begin
+  if not FoundMatch then
+    Exit(0);
+  { The match still indexes the original subject. Earlier substitutions
+    have shifted the start of the match in the modified subject. }
+  Result:=FirstOffset+Length(FModifiedSubject)-FSubjectLength;
+end;
+
 function TPerlRegEx.Replace: TREString;
 begin
   CheckMatch;
@@ -1124,10 +1118,7 @@ begin
     end
   else
     Result:=ComputeReplacement;
-  // Match offsets refer to the original subject. Previous replacements shift
-  // the corresponding prefix in the modified subject by its length delta.
-  FModifiedSubject:=Copy(FModifiedSubject,1,GetMatchedOffset-1+Length(FModifiedSubject)-FSubjectLength)
-    +Result+GetSubjectRight;
+  FModifiedSubject:=Copy(FModifiedSubject,1,ModifiedPrefixLength)+Result+GetSubjectRight;
   ClearStoredGroups;
 end;
 
@@ -1141,253 +1132,238 @@ begin
   until not MatchAgain;
 end;
 
-function IsAlphaAndUnderline(const C: Char): Boolean;
-
-Const
-  allowed = ['A'..'Z', 'a'..'z', '_'];
-
-begin
-  Result:=CharInSet(C,Allowed);
-end;
-
-function IsNumeric(const C: Char): Boolean;
-
-Const
-  allowed = ['0'..'9'];
-
-begin
-  Result:=CharInSet(C,Allowed);
-end;
-
-
-{ Return values:
-  >=0 : group number.
-  -1 : whole subject.
-  -2 : Left of match.
-  -3 : Right of match.
-  -99  : invalid.
-  On return, I is the index of the next character to process.
-}
-
-function TPerlRegEx.GetBackRefIndex(const Ref: TREString; var I: Integer): Integer;
-
-var
-  Len,P,N,Group : Integer;
-
-begin
-  Len:=Length(Ref);
-  Group:=-99;
-  Case Ref[I] of
-  '0'..'9':
-    begin
-    Group:=Ord(Ref[i])-Ord('0');
-    Inc(I);
-    // Only consume as much integers as there are groups.
-    // So if there are 15 groups then $16 -> $1 + literal 6.
-    While (I<=Len) and (Ref[i] in ['0'..'9']) do
-      begin
-      N:=(Group*10)+Ord(Ref[i])-Ord('0');
-      if N>GroupCount then
-        Break;
-      Group:=N;
-      Inc(I);
-      end;
-    end;
-  '{':
-    begin
-    Inc(I);
-    if (Ref[I] in ['0'..'9']) then
-      // \{123}
-      begin
-      Group:=0;
-      while (I<Len) and IsNumeric(Ref[I]) do
-        begin
-        Group:=(Group*10)+Ord(Ref[i])-Ord('0');
-        Inc(I);
-        end;
-      if (I>Len) or (Ref[I]<>'}') then
-        Group:=-99
-      else
-        Inc(I);
-      end
-    else
-      // \{named}
-      begin
-      P:=I;
-      while (I<Len) and IsAlphaAndUnderline(Ref[I]) do
-        Inc(I);
-      if (I>Len) or (Ref[I]<>'}') then
-        Group:=-99
-      else
-        begin
-        Group:=NamedGroup(Copy(Ref,P,I-P));
-        if Group=-1 then
-          group:=-99;
-        Inc(I);
-        end
-      end;
-    end;
-  '_': // Whole subject
-    begin
-    Group:=-1;
-    Inc(I);
-    end;
-  '&': // \& or $& (whole regex match)
-    begin
-    Group:=0;
-    Inc(I);
-    end;
-  '+': // Last group
-    begin
-    Group:=GroupCount;
-    Inc(I);
-    end;
-  '`': // Subject to left of match.
-    begin
-    Group:=-2;
-    inc(I);
-    end;
-  #39:  // Subject to right of match.
-    begin
-    Group:=-3;
-    inc(I);
-    end
+{$IFDEF USEWIDESTRING}
+type
+  TRegexCaseRange = record
+    First, Last, Target, Step: Cardinal;
   end;
-  Result:=Group;
+
+{$i regexcase.inc}
+{$ENDIF}
+
+function MapCase(Code: Cardinal; Upper: Boolean): Cardinal;
+{$IFDEF USEWIDESTRING}
+var
+  L, H, M: Integer;
+{$ENDIF}
+begin
+  Result:=Code;
+  if Code<128 then
+    begin
+      if Upper and (Code>=Ord('a')) and (Code<=Ord('z')) then
+        Dec(Result,32)
+      else if not Upper and (Code>=Ord('A')) and (Code<=Ord('Z')) then
+        Inc(Result,32);
+      Exit;
+    end;
+{$IFDEF USEWIDESTRING}
+  L:=Low(RegexCaseMap[Upper]);
+  H:=High(RegexCaseMap[Upper]);
+  while L<=H do
+    begin
+      M:=(L+H) div 2;
+      with RegexCaseMap[Upper,M] do
+        if Code<First then
+          H:=M-1
+        else if Code>Last then
+          L:=M+1
+        else
+          begin
+            if (Step=1) or not Odd(Code-First) then
+              Result:=Target+(Code-First);
+            Exit;
+          end;
+    end;
+{$ENDIF}
 end;
 
 class function TPerlRegEx.TransForm(aTransform: TTransformation; const S: TREString): TREString;
-
+const
+  NonWord = [#0..'&', '(', '*', '+', ',', '-', '.', '?', '<', '[', '{', #$B7];
+var
+  I: SizeInt;
+  Upper: Boolean;
+  Code: Cardinal;
 begin
-  Case aTransform of
-    tFirstCap : Result:=UpperCase(Copy(S,1,1))+LowerCase(Copy(S,2,Length(S)-1));
-    tInitialCap : Result:=InitialCaps(S);
-    tUpperCase : Result:=UpperCase(S);
-    tLowerCase : Result:=LowerCase(S);
-  else
-    Result:=S;
-  end;
+  Result:=S;
+  I:=1;
+  while I<=Length(S) do
+    begin
+      Code:=Ord(S[I]);
+      { First-cap uppercases only ASCII at the start and folds the tail. }
+      if (aTransform=tFirstCap) and (I=1) and (Code>=128) then
+        begin
+          Inc(I);
+          Continue;
+        end;
+      Upper:=(aTransform=tUpperCase) or ((aTransform=tFirstCap) and (I=1)) or
+        ((aTransform=tInitialCap) and ((I=1) or CharInSet(S[I-1],NonWord)));
+{$IFDEF USEWIDESTRING}
+      if (Code>=$D800) and (Code<=$DBFF) and (I<Length(S)) and
+         (Ord(S[I+1])>=$DC00) and (Ord(S[I+1])<=$DFFF) then
+        begin
+          Inc(I);
+          Code:=$10000+((Code-$D800) shl 10)+(Ord(S[I])-$DC00);
+          { All supplementary pairs in this map share their high surrogate. }
+          Code:=$DC00+(MapCase(Code,aTransform=tUpperCase) and $3FF);
+        end
+      else
+{$ENDIF}
+        Code:=MapCase(Code,Upper);
+      if Code<>Ord(S[I]) then
+        Result[I]:={$IFDEF USEWIDESTRING}WideChar{$ELSE}AnsiChar{$ENDIF}(Code);
+      Inc(I);
+    end;
+end;
+
+function InitialCaps(const S: TREString): TREString;
+begin
+  Result:=TPerlRegEx.TransForm(TPerlRegEx.TTransformation.tInitialCap,S);
 end;
 
 function TPerlRegEx.ComputeReplacement: TREString;
-
 var
-  Res : TREString;
-  Len : Integer;
+  I: SizeInt;
+begin
+  for I:=1 to Length(FReplacement)-1 do
+    if (FReplacement[I]='$') or (FReplacement[I]='\') then
+      Exit(ExpandReplacement(I));
+  Result:=FReplacement;
+end;
 
-  Procedure AddToResult(aStart,aNext : Integer); inline;
+function TPerlRegEx.ExpandReplacement(I: SizeInt): TREString;
+const
+  Letters = ['A'..'Z','a'..'z','_'];
+  Digits = ['0'..'9'];
+var
+  S, Value: TREString;
+  First, Next, Len: SizeInt;
 
-  begin
-    Res:=Res+Copy(FReplacement,aStart,aNext-aStart);
-  end;
-
-  Procedure AddNamedGroup(const aName : TREString); inline;
-
-  begin
-    Res:=Res+NamedGroups[aName];
-  end;
-
-  Function AddBackRef(aTransform : TTransformation; I : Integer) : Integer;
-
+  { Commit a token only after recognizing the entire reference. An invalid
+    marker stays in the literal span and does not hide the next marker. }
+  function ReadValue(out Next: SizeInt; out Value: TREString): Boolean;
   var
-    P,N,Group : Integer;
-
+    P: SizeInt;
+    Group, N: Integer;
+    Slash: Boolean;
+    Mode: TTransformation;
   begin
-    Group:=GetBackRefIndex(FReplacement,I);
-    Case Group of
-      -99 : ; // invalid
-      -1 : Res:=Res+TransForm(aTransform,FSubject);
-      -2 : Res:=Res+TransForm(aTransform,SubjectLeft);
-      -3 : Res:=Res+TransForm(aTransform,SubjectRight);
+    Result:=False;
+    Slash:=S[I]='\';
+    Next:=I+2;
+    case S[I+1] of
+      '$': Value:='$';
+      '\': if Slash then Value:='\' else Exit;
+      '_': if Slash then Exit else Value:=FModifiedSubject;
+      '&': Value:=MatchedText;
+      '+': Value:=Groups[GroupCount];
+      #39: Value:=SubjectRight;
+      '`': Value:=Copy(FModifiedSubject,1,ModifiedPrefixLength);
+      'g':
+        begin
+          if not Slash or (Next>Len) or (S[Next]<>'<') then Exit;
+          Inc(Next);
+          P:=Next;
+          while (Next<=Len) and CharInSet(S[Next],Letters) do Inc(Next);
+          if (Next=P) or (Next>Len) or (S[Next]<>'>') then Exit;
+          Value:=NamedGroups[Copy(S,P,Next-P)];
+          Inc(Next);
+        end;
+      '{':
+        begin
+          if Slash or (Next>Len) then Exit;
+          P:=Next;
+          if CharInSet(S[P],Digits) then
+            begin
+              Group:=0;
+              repeat
+                N:=Ord(S[Next])-Ord('0');
+                if Group>(High(Integer)-N) div 10 then Exit;
+                Group:=Group*10+N;
+                Inc(Next);
+              until (Next>Len) or not CharInSet(S[Next],Digits);
+            end
+          else
+            begin
+              while (Next<=Len) and CharInSet(S[Next],Letters+Digits) do Inc(Next);
+              if Next=P then Exit;
+              Group:=-1;
+            end;
+          if (Next>Len) or (S[Next]<>'}') then Exit;
+          if Group=-1 then
+            begin
+              Group:=NamedGroup(Copy(S,P,Next-P));
+              if Group<0 then Exit;
+            end;
+          Value:=Groups[Group];
+          Inc(Next);
+        end;
+      '0'..'9','u','U','l','L','f','F','i','I':
+        begin
+          Mode:=tNone;
+          if CharInSet(S[I+1],Digits) then
+            Dec(Next)
+          else
+            begin
+              if not Slash or (Next>Len) or not CharInSet(S[Next],Digits) then Exit;
+              case S[I+1] of
+                'u','U': Mode:=tUpperCase;
+                'l','L': Mode:=tLowerCase;
+                'f','F': Mode:=tFirstCap;
+                'i','I': Mode:=tInitialCap;
+              end;
+            end;
+          Group:=Ord(S[Next])-Ord('0');
+          Inc(Next);
+          { Consume a second digit only if the resulting group exists. }
+          if (Next<=Len) and CharInSet(S[Next],Digits) then
+            begin
+              N:=Group*10+Ord(S[Next])-Ord('0');
+              if N<=GroupCount then
+                begin
+                  Group:=N;
+                  Inc(Next);
+                end;
+            end;
+          Value:=Groups[Group];
+          if Mode<>tNone then Value:=TransForm(Mode,Value);
+        end;
     else
-      if Group<=GroupCount then
-        Res:=Res+TransForm(aTransform,Groups[Group]);
+      Exit;
     end;
-    Result:=I;
+    Result:=True;
   end;
-
-var
-  I, P, Last : Integer;
-  updatelast : boolean;
 
 begin
-  Len:=Length(FReplacement);
-  if Len=0 then
-    Exit('');
-  I:=1;
-  Last:=1;
-  while I<=Len do
-    begin
-    case FReplacement[I] of
-    '\':
-        begin
-        if (I=Len) then
-          raise ERegularExpressionError.CreateFmt(SRegExIndexOutOfBounds,[I]);
-        AddToResult(Last,I);
-        Inc(I);
-        UpdateLast:=True;
-        case FReplacement[I] of
-          '$', '\':
-            begin
-            Inc(I);
-            AddToResult(I-1,I);
-            end;
-          'g':
-            begin
-            if (I+2<Len) and (FReplacement[I+1] = '<') then
-              begin
-              Inc(I,2); // First char
-              P:=I;
-              while (I<Len) and IsAlphaAndUnderline(FReplacement[I]) do
-                Inc(I);
-              // We should now be on closing >
-              if (I<=Len) and (FReplacement[I]='>') then
-                begin
-                AddNamedGroup(Copy(FReplaceMent,P,I-P));
-                Inc(I);
-                Last:=I;
-                end
-              else
-                begin
-                I:=I+2; // Skip everything.
-                UpdateLast:=False
-                end;
-              end
-            else
-              UpdateLast:=False;
-            end;
-          'l','L' : I:=AddBackRef(tLowerCase,I);
-          'u','U' : I:=AddBackRef(tLowerCase,I);
-          'f','F' : I:=AddBackRef(tFirstCap,I);
-          'i','I' : I:=AddBackRef(tInitialCap,I);
-        else
-          I:=AddBackRef(tNone,I);
-        end;
-        if UpdateLast then
-          Last:=I;
-      end;
-    '$':
+  S:=FReplacement;
+  Len:=Length(S);
+  First:=1;
+  Result:='';
+  repeat
+    if ((S[I]='\') or (S[I]='$')) and ReadValue(Next,Value) then
       begin
-      if I=Len then
-        raise ERegularExpressionError.CreateFmt(SRegExIndexOutOfBounds,[I]);
-      AddToResult(Last,I);
+        if I>First then
+          Result:=Result+Copy(S,First,I-First)+Value
+        else
+          Result:=Result+Value;
+        { After a left-context reference Delphi resumes on the last character
+          emitted, including the preceding text when the prefix was empty. }
+        if (S[I+1]='`') and (Next<=Len) and (Result<>'') and CharInSet(Result[Length(Result)],['$','\']) then
+          begin
+            Dec(Next);
+            S[Next]:=Result[Length(Result)];
+            SetLength(Result,Length(Result)-1);
+          end;
+        I:=Next;
+        First:=I;
+      end
+    else
       Inc(I);
-      if FReplacement[I]='$' then
-        begin
-        AddToResult(Last,I);
-        Inc(I);
-        end
-      else
-        I:=AddBackRef(tNone,I);
-       Last:=I;
-       end;
-    else // Case
-      Inc(I);
-    end;
-    end;
-  if I>Last then
-    AddToResult(Last,I);
-  Result:=Res;
+  until I>=Len;
+  if First=1 then
+    Result:=S
+  else if First<=Len then
+    Result:=Result+Copy(S,First,Len-First+1);
 end;
 
 procedure TPerlRegEx.StoreGroups;
@@ -1406,22 +1382,20 @@ function TPerlRegEx.NamedGroup(const aName: TREString): Integer;
 
 var
   Ptr : PCRE2_SPTR;
-  N,I : Integer;
-  tblName : TREString;
+  I : Integer;
 
 begin
   Ptr:=FNameTable;
   for i:=0 to FNameCount-1 do
     begin
 {$IFDEF USE_PCRE2_16}
-    n:=ord(ptr[0]);
-    tblName:=GetStrLen((Ptr+1),FNameEntrySize-2);
+    if (StrLen(Ptr+1)=Length(aName)) and
+       CompareMem(Ptr+1,Pointer(aName),Length(aName)*SizeOf(WideChar)) then
+      Exit(Ord(Ptr[0]));
 {$ELSE}
-    n:=(ord(ptr[0]) shl 8) or ord(ptr[1]);
-    tblName:=GetStrLen((Ptr+2),FNameEntrySize-3);
+    if GetStrLen(Ptr+2,FNameEntrySize-3)=aName then
+      Exit((Ord(Ptr[0]) shl 8) or Ord(Ptr[1]));
 {$ENDIF}
-    if SameText(TblName,aName) then
-      Exit(n);
     Inc(Ptr,FNameEntrySize);
     end ;
   Result:=-1;
