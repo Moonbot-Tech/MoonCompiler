@@ -12,6 +12,31 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 COMMAND = re.compile(r'(?m)^(?:python |\.\\)(?:[^\n]*`\n)*[^\n]*\n')
 
+RELEASE_MARKERS = {
+    'hello': '3 prices, sum = 42',
+    'zip': 'ZIP_EXAMPLE_OK',
+    'file_resource_semantic': 'FILE_RESOURCE_PASS',
+    'rtl_api_release231_contracts': 'RTL_API_RELEASE231_CONTRACTS_OK',
+    'rtl_api_regex_contracts': 'RTL_API_REGEX_CONTRACTS_OK',
+    'http_error_privacy': 'HTTP_ERROR_PRIVACY_PASS',
+    'monitor_wait_contract_semantic': 'MONITOR_WAIT_CONTRACT_PASS',
+    'filesystem_unicode_contract_semantic': 'FILESYSTEM_UNICODE_CONTRACT_PASS',
+    'classes_text_io_contract_semantic': 'CLASSES_TEXT_IO_CONTRACT_PASS',
+    'text_stream_type_identity_semantic': 'TEXT_STREAM_TYPE_IDENTITY_PASS',
+    'url_components_contract_semantic': 'URL_COMPONENTS_CONTRACT_PASS',
+    'iso8601_validation_semantic': 'ISO8601_VALIDATION_PASS',
+    'json_navigation_contract_semantic': 'JSON_NAVIGATION_CONTRACT_PASS',
+    'filesystem_operations_contract_semantic': 'FILESYSTEM_OPERATIONS_CONTRACT_PASS',
+}
+HELPER_MARKERS = {
+    'rtl_boundaries': 'RTL_BOUNDARIES_ARCHIVE_PASS',
+    'resource_paths': 'FPCRES_PATHS PASS',
+    'diagnostics_expected': 'DIAGNOSTICS_EXPECTED_ARCHIVE_PASS',
+    'dwarf_sections': 'DWARF_SECTIONS_GATE_PASS'
+}
+PROGRAM_MARKERS = {'build_smoke': 'MOONBOT_BUILD_OK', **RELEASE_MARKERS}
+PROGRAM_PATTERN = '(' + '|'.join(map(re.escape, PROGRAM_MARKERS)) + ')'
+
 
 class SmokeExitCodes(unittest.TestCase):
     def test_smoke_checks_require_output_and_normal_exit(self):
@@ -20,10 +45,12 @@ class SmokeExitCodes(unittest.TestCase):
         if not windows and not shutil.which('bash'):
             self.skipTest('bash is required')
         platform = 'Win64' if windows else 'Linux'
+        # Each archive program runs in Debug and Release. Each helper runs once.
+        release_calls = 2 * len(RELEASE_MARKERS) + len(HELPER_MARKERS)
         for workflow, step, calls in (
             ('qualification', 'Run product smoke', 3),
             ('moonormot-sync', f'Run the mORMot and memory-manager gates ({platform})', 2),
-            ('release', 'Smoke-test the archive as a user installs it', 30),
+            ('release', 'Smoke-test the archive as a user installs it', release_calls),
         ):
             source = (ROOT / f'.github/workflows/{workflow}.yml').read_text(encoding='utf-8')
             blocks = re.findall(r'      - name: ' + re.escape(step) +
@@ -60,25 +87,10 @@ class SmokeExitCodes(unittest.TestCase):
                 prior = trace.read_text() if trace.exists() else ''
                 trace.write_text(prior + sys.argv[1] + '\\n')
                 failed = len(prior.splitlines()) + 1 == {failing}
-                markers = {{'build_smoke': 'MOONBOT_BUILD_OK', 'zip': 'ZIP_EXAMPLE_OK',
-                            'hello': '3 prices, sum = 42', 'file_resource_semantic': 'FILE_RESOURCE_PASS',
-                            'rtl_api_release231_contracts': 'RTL_API_RELEASE231_CONTRACTS_OK',
-                            'http_error_privacy': 'HTTP_ERROR_PRIVACY_PASS',
-                            'monitor_wait_contract_semantic': 'MONITOR_WAIT_CONTRACT_PASS',
-                            'filesystem_unicode_contract_semantic': 'FILESYSTEM_UNICODE_CONTRACT_PASS',
-                            'classes_text_io_contract_semantic': 'CLASSES_TEXT_IO_CONTRACT_PASS',
-                            'text_stream_type_identity_semantic': 'TEXT_STREAM_TYPE_IDENTITY_PASS',
-                            'url_components_contract_semantic': 'URL_COMPONENTS_CONTRACT_PASS',
-                            'iso8601_validation_semantic': 'ISO8601_VALIDATION_PASS',
-                            'json_navigation_contract_semantic': 'JSON_NAVIGATION_CONTRACT_PASS',
-                            'filesystem_operations_contract_semantic': 'FILESYSTEM_OPERATIONS_CONTRACT_PASS',
-                            'rtl_boundaries': 'RTL_BOUNDARIES_ARCHIVE_PASS',
-                            'resource_paths': 'FPCRES_PATHS PASS',
-                            'diagnostics_expected': 'DIAGNOSTICS_EXPECTED_ARCHIVE_PASS',
-                            'dwarf_sections': 'DWARF_SECTIONS_GATE_PASS'}}
+                markers = {dict(PROGRAM_MARKERS, **HELPER_MARKERS)!r}
                 print('WRONG' if failed and {bad_output} else markers[sys.argv[1]])
                 # The helper validates its own consumer markers before returning.
-                sys.exit(73 if failed and (not {bad_output} or sys.argv[1] in ('rtl_boundaries', 'resource_paths', 'diagnostics_expected', 'dwarf_sections')) else 0)
+                sys.exit(73 if failed and (not {bad_output} or sys.argv[1] in {tuple(HELPER_MARKERS)!r}) else 0)
                 '''), encoding='utf-8')
             if windows:
                 compiler = work / 'toolchain/bin/x86_64-win64/fpc.cmd'
@@ -89,7 +101,7 @@ class SmokeExitCodes(unittest.TestCase):
                 body = body.replace(r'qualification\compiler-resource-paths\run_gate.py', f'"{probe}" resource_paths')
                 body = body.replace(r'qualification\release\diagnostics_expected_smoke.py', f'"{probe}" diagnostics_expected')
                 body = body.replace(r'qualification\suite\scripts\run_dwarf_sections_gate.py', f'"{probe}" dwarf_sections')
-                body = re.sub(r'\.\\(build_smoke|zip|hello|file_resource_semantic|rtl_api_release231_contracts|http_error_privacy|monitor_wait_contract_semantic|filesystem_unicode_contract_semantic|classes_text_io_contract_semantic|text_stream_type_identity_semantic|url_components_contract_semantic|iso8601_validation_semantic|json_navigation_contract_semantic|filesystem_operations_contract_semantic)\.exe',
+                body = re.sub(r'\.\\' + PROGRAM_PATTERN + r'\.exe',
                               lambda m: f"'{sys.executable}' '{probe}' {m[1]}", body)
                 prefix = f"$ErrorActionPreference = 'Stop'\n$Smoke = '{work}'\n"
                 suffix = "\nWrite-Output 'SMOKE_STEP_COMPLETE'\nexit $LASTEXITCODE\n"
@@ -109,7 +121,7 @@ class SmokeExitCodes(unittest.TestCase):
                 body = body.replace('"$GITHUB_WORKSPACE/qualification/suite/scripts/run_dwarf_sections_gate.py"',
                                     f'"{probe}" dwarf_sections')
                 body = re.sub(r'\./(?:qualification/suite/tests/smoke/|examples/)?'
-                              r'(build_smoke|zip|hello|file_resource_semantic|rtl_api_release231_contracts|http_error_privacy|monitor_wait_contract_semantic|filesystem_unicode_contract_semantic|classes_text_io_contract_semantic|text_stream_type_identity_semantic|url_components_contract_semantic|iso8601_validation_semantic|json_navigation_contract_semantic|filesystem_operations_contract_semantic)\b',
+                              + PROGRAM_PATTERN + r'\b',
                               lambda m: f'"{sys.executable}" "{probe}" {m[1]}', body)
                 prefix = f'smoke="{work}"\n'
                 suffix = "\nprintf '%s\\n' SMOKE_STEP_COMPLETE\n"
