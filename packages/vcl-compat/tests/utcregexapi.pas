@@ -282,7 +282,7 @@ begin
   M:=MS[1];
   AssertTrue('Match 1 result: ',M.Success);
   AssertEquals('Match 1 value: ','abbba',M.Value);
-  AssertEquals('NextMatch value: ','abbba',M2.Value);
+  AssertFalse('Matches already enumerated the last match',M2.Success);
   AssertEquals('Match 1 index: ',10,M.Index);
   AssertEquals('Match 1 length: ',5,M.Length);
   M:=MS[2];
@@ -292,6 +292,10 @@ begin
   AssertEquals('Match 2 length: ',6,M.Length);
   M:=M.NextMatch;
   AssertFalse('Match value: ',M.Success);
+  M:=RegEx.Match(TestStr);
+  M2:=M.NextMatch;
+  AssertEquals('NextMatch value: ','abbba',M2.Value);
+  AssertEquals('NextMatch substitution','<bbb>',M2.Result('<$1>'));
 end;
 
 procedure TTestRegExp.TestMatchesStartPos;

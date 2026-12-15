@@ -16,6 +16,7 @@ unit System.RegularExpressions;
 
 {$mode objfpc}
 {$modeswitch advancedrecords}
+{$modeswitch duplicatelocals} // TMatch.Result shares the name of the implicit return variable.
 
 interface
 
@@ -117,6 +118,7 @@ type
   public
     constructor Create(const aRegex: IObjectReference; const aValue: TREString; aIndex, aLength: Integer; aSuccess: Boolean);
     function NextMatch: TMatch;
+    function Result(const Pattern: TREString): TREString;
     function Result_(const Pattern: TREString): TREString;
     property Groups: TGroupCollection read FGroups;
     property Index: Integer read GetIndex;
@@ -375,7 +377,9 @@ begin
       begin
       GN:=RE.Names[i];
       Idx:=RE.NamedGroup(GN);
-      if Idx<>-1 then
+      { The name table covers the entire pattern. Trailing optional
+        captures may be absent from this particular match. }
+      if (Idx>=0) and (Idx<=High(N)) then
         N[Idx]:=GN;
       end;
     SetLength(G,RE.GroupCount+1);
@@ -403,12 +407,19 @@ begin
     Result:=TMatch.Create(FRegex,'',0,0,False);
 end;
 
+function TMatch.Result(const Pattern: TREString): TREString;
+begin
+  Exit(Result_(Pattern));
+end;
+
 function TMatch.Result_(const Pattern: TREString): TREString;
 
 var
   RE: TPerlRegEx;
 
 begin
+  if not Assigned(FRegex) then
+    raise ERegularExpressionError.Create(SRegExMatchRequired);
   RE:=GetRegEx(FRegex);
   RE.Replacement:=Pattern;
   Result:=RE.ComputeReplacement;

@@ -209,45 +209,45 @@ begin
 end;
 
 procedure TTestRegExpCore.TestReplaceGroupQuoted;
-// \{N}
+// ${N}
 begin
   Regex.subject:='*abba*';
   Regex.RegEx:=TestExpr;
-  Regex.Replacement:='\{1}';
+  Regex.Replacement:='${1}';
   AssertTrue('Match',Regex.Match);
   AssertEquals('ReplaceText','bb',Regex.Replace);
   AssertEquals('Result','*bb*',Regex.Subject);
 end;
 
 procedure TTestRegExpCore.TestReplaceGroupNamed;
-// \{name}
+// ${name}
 
 begin
   Regex.subject:='*abba*';
   Regex.RegEx:='a(?<Name>b*?)a';
-  Regex.Replacement:='\{Name}';
+  Regex.Replacement:='${Name}';
   AssertTrue('Match',Regex.Match);
   AssertEquals('ReplaceText','bb',Regex.Replace);
   AssertEquals('Result','*bb*',Regex.Subject);
 end;
 
 procedure TTestRegExpCore.TestReplaceGroupNamed2;
-// \{name}
+// \g<name>
 begin
   Regex.subject:='*abba*';
   Regex.RegEx:='a(?<Name>b*?)a';
-  Regex.Replacement:='<\{Name}>';
+  Regex.Replacement:='<\g<Name>>';
   AssertTrue('Match',Regex.Match);
   AssertEquals('ReplaceText','<bb>',Regex.Replace);
   AssertEquals('Result','*<bb>*',Regex.Subject);
 end;
 
 procedure TTestRegExpCore.TestReplaceGroupNamedInvalidName;
-// \{name} with invalid name
+// \g<name> with invalid name
 begin
   Regex.subject:='*abba*';
   Regex.RegEx:='a(?<Name>b*?)a';
-  Regex.Replacement:='<\{NameX}>';
+  Regex.Replacement:='<\g<NameX>>';
   AssertTrue('Match',Regex.Match);
   AssertEquals('ReplaceText','<>',Regex.Replace);
   AssertEquals('Result','*<>*',Regex.Subject);
@@ -257,7 +257,7 @@ procedure TTestRegExpCore.TestReplaceWholeSubject;
 begin
   Regex.subject:='*abba*';
   Regex.RegEx:=TestExpr;
-  Regex.Replacement:='<\_>';
+  Regex.Replacement:='<$_>';
   AssertTrue('Match',Regex.Match);
   AssertEquals('ReplaceText','<*abba*>',Regex.Replace);
   AssertEquals('Result','*<*abba*>*',Regex.Subject);

@@ -195,6 +195,27 @@ option set the iterator advances even after a zero-length match. Multiline
 handling accepts CR, LF and CRLF. Tests cover invalid patterns, NULs, capture
 groups, lookaround, replacements, collection lifetimes and allocation balance.
 
+In a replacement template, `\n` inserts the two characters backslash and
+`n`. Use `#10` for a line feed. Unrecognized sequences and trailing
+`\` or `$` stay literal. Use `$$` or `\$` for a dollar and `\\` for a
+backslash before a group number.
+
+- `$1`, `\1` and `${1}` insert capture 1. An unbraced second digit joins
+  the number only when that group exists. Braced numbers above 2147483647
+  remain literal to prevent overflow from selecting another group.
+- `${name}` looks up the exact group name. Unknown names stay literal.
+  `\g<name>` accepts ASCII letters and underscores and expands an unknown
+  name to an empty string. A missing optional capture expands to empty.
+- `$&` inserts the match, `$+` the last participating group and `$_` the
+  subject with earlier replacements applied. `\{1}` and `\_` stay literal.
+- `\U1`, `\L1`, `\F1` and `\I1` change the case of capture 1 to uppercase,
+  lowercase, first capital or initial capitals. The replacement case map
+  uses reversible Unicode 5.1 pairs on both targets.
+
+An evaluator returns literal text. Call `Match.Result(Template)` inside the
+evaluator to expand references explicitly. The Moon spelling `Result_`
+is also available.
+
 The source archive, native build recipe, binary manifests and notices are in
 [`packages/libpcre/native`](../packages/libpcre/native). See [Licensing](LICENSING.md).
 
