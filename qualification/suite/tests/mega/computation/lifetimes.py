@@ -348,7 +348,78 @@ end;
 {{$Q-}}{{$R-}}""", rows
 
 
+def signflags(t, types, vectors):
+    """A narrow operation can have the right bits and still give the next branch the wrong sign."""
+    for x, y in ((types[1], types[2]), (types[2], types[1]), (types[0], types[1]), (types[3], types[3])):
+        for mask in (None, 511, 32767, -128, -32768):
+            other = "Y" if mask is None else f"({mask})"
+            decl = f"\n  Y: {y.name};" if mask is None else ""
+            init = f"\n  Y := {y.name}(B);" if mask is None else ""
+            for op, calc in (("and", operator.and_), ("or", operator.or_), ("xor", operator.xor)):
+                rows = []
+                for a, b, k in vectors:
+                    value = calc(x.cast(a), y.cast(b) if mask is None else mask)
+                    rows.append((1 if value < 0 else 2 if value == 0 else 4, value))
+                yield f"""procedure Form(A, B: {t.name}; K: Integer);
+var
+  X: {x.name};{decl}
+  Flags: Integer;
+begin
+  X := {x.name}(A);{init}
+  Flags := Ord((X {op} {other}) < 0);
+  If ({other} {op} X) = 0 then Inc(Flags, 2);
+  If (X {op} {other}) > 0 then Inc(Flags, 4);
+  Emit(Flags, X {op} {other});
+end;""", rows
+
+
+def typednot(t, types, vectors):
+    """Type and value of NOT after arithmetic, comparisons and nested casts fold to constants."""
+    for item in types[:6]:
+        for expr, result in (("X xor X", 0), ("Ord(X = X)", 1), ("(X xor X) + 3", 3),
+                             ("not Byte(X xor X)", 255), ("Succ(X - X)", 1), ("Abs(X - X)", 0)):
+            value = f"not {item.name}({expr})"
+            rows = [(item.cast(~result), item.bits // 8) for _ in vectors]
+            yield f"""procedure Form(A, B: {t.name}; K: Integer);
+var
+  X: {t.name};
+begin
+  X := A;
+  Emit(Int64({value}), SizeOf({value}));
+end;""", rows
+
+
+def fullcounts(t, types, vectors):
+    """Both halves of a full-width shift count must reach the same compiled callee."""
+    if t.bits == 64:
+        return
+    for op in ("shl", "shr"):
+        rows = []
+        for a, b, k in vectors:
+            v = types[-1].cast(a)
+            rows.append([t.cast(v << i if op == "shl" else v >> i) for i in range(64)])
+        yield f"""procedure Shift_ID(var V: {t.name}; Count: Integer);
+begin
+  V := UInt64(V) {op} Count;
+end;
+
+procedure Form(A, B: {t.name}; K: Integer);
+var
+  V: {t.name};
+  I: Integer;
+begin
+  for I := 0 to 63 do begin
+    V := A;
+    Shift_ID(V, I);
+    If I > 0 then Write(' ');
+    Write(Int64(V));
+  end;
+  WriteLn;
+end;""", rows
+
+
 LIFETIMES = {
+    signflags: 480, typednot: 288, fullcounts: 12,
     shifted: 224, counts: 192, complements: 192, boundaries: 256, decisions: 768, widen: 1152,
     residues: 512, forks: 384, stores: 768, moduli: 30,
 }

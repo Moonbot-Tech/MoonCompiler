@@ -18,7 +18,7 @@ python3 tests/mega/computation/run.py /path/to/fpc /path/to/moon-base.cfg /tmp/m
 python tests/mega/computation/run.py $Compiler $Config $NewOutputDir
 ```
 
-The default runs all 59 programs at O2 and O3. Repeat `--option` to select modes,
+The default runs all 62 programs at O2 and O3. Repeat `--option` to select modes,
 for example `--option O- --option O2`. Passing `--seed 4` runs only the mixed
 program for seed 4. Additional `--seed` arguments select more such programs.
 Use the same Python version to regenerate a specific random sequence.
@@ -39,8 +39,8 @@ map. A successful retry never turns a failed build into a pass.
 
 ## Coverage and independent checks
 
-The default generates 34,168 procedures, each exercised with 18 input triples.
-That is 615,024 result rows per mode. The generator rejects repeated bodies
+The default generates 34,948 procedures, each exercised with 19 input triples.
+That is 664,012 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |
@@ -56,6 +56,7 @@ inside a program and checks its procedure count before compiling it.
 | `replays` | Revisit four type and seed combinations that exposed lost truncations and stale copies. Keep all 128 procedures for each combination. |
 | `shifted`, `counts`, `stores`, `widen`, `complements`, `moduli` | [lifetimes.py](lifetimes.py) separates the width used for arithmetic from the width used to store the result. Vary counts across bit 31, signedness, neighbouring bytes, folded expressions and overflow checks. |
 | `forks`, `boundaries`, `residues`, `decisions` | Retain several versions of the same input across branches and calls. Observe both extrema, characters derived from successive remainders, and loop exits. |
+| `signflags`, `typednot`, `fullcounts` | Check a mask's numeric result and the branches that consume it. Check the value and size of a complement after nested folding. Run every shift count from 0 through 63 through the same routine before narrowing the result. |
 | `membership`, `shiftedsets`, `overlaps`, `handoffs`, `guards` | [compositions.py](compositions.py) models sets, overlapping writes, packed and unpacked results, and side effects across short-circuit evaluation, exceptions and nonlocal exits. |
 | `limbs`, `prefixes`, `rounding`, `elimination` | Check carries against arbitrary-precision integers, parallel prefixes against serial evaluation, rounded values against exact fractions and linear systems against determinants. |
 | `zones`, `endpoints`, `subviews`, `relays`, `bindings`, `editions`, `varargs`, `visits` | [horizons.py](horizons.py) varies case labels, loop limits, overlapping open arrays, recursion, virtual calls, managed temporaries, argument lifetimes and observable side effects. |
