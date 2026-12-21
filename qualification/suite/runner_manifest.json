@@ -5092,6 +5092,13 @@
           "Security:",
           "Service oriented architecture PASSED"
         ],
+        "runtime_inputs": [
+          {
+            "name": "data/discogs.json",
+            "path": "fixtures/mormot-static/discogs.json",
+            "sha256": "6817c7126f8010427c1d8d2d72cc9a50ad9992239e28454414ff517bb89926b8"
+          }
+        ],
         "runtime_version": "../../runtime/moonormot.need.inc",
         "source_dir": ".",
         "static_dir": "../../.qualification/deps/moonormot/static/x86_64-linux",

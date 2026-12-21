@@ -69,6 +69,11 @@ cd "$mormot/lib"
 run_dir=$(mktemp -d /tmp/moonbot-mormot-mm.XXXXXX)
 trap 'rm -rf "$run_dir"' EXIT
 cp "$out/mormot2tests" "$run_dir/"
+# Use the same synthetic release page as the main suite. The public
+# Discogs endpoint now requires authentication.
+mkdir "$run_dir/data"
+cp "$tests_root/fixtures/mormot-static/discogs.json" "$run_dir/data/"
+sha256sum "$tests_root/fixtures/mormot-static/discogs.json" >>"$out/INPUTS.sha256"
 
 classes=(
   TTestCoreBase

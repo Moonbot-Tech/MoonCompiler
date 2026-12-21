@@ -52,7 +52,10 @@ python3 runner.py benchmark --compiler moonbot-compiler-beta --option O3
 
 - `fixtures` — minimal repros with independent oracles;
 - `mega` — the original Mega with intertwined runtime/lifetime/thread forms;
-- `mormot` — established product mORMot and the new public mORMot compiler corpus;
+- `mormot` — established product mORMot and the new public mORMot compiler corpus.
+  The product suite and the MM gate use the same synthetic [Discogs page](fixtures/mormot-static/discogs.json)
+  in the test program's data directory. It exercises 100 records, Unicode, escaped
+  strings and nested fields without requiring Discogs credentials.
 - `upstream` — core tests within the Delphi application-contract boundary;
 - `benchmark` — only after correctness.
 
