@@ -1,3 +1,24 @@
+# MoonCompiler 2.6.9
+
+- Rebuild applications and all their units from source. Earlier optimized
+  binaries can silently use a stale register value in place of an assigned
+  floating-point or integer value. Installing the SDK alone cannot repair them.
+- The x86-64 optimizer keeps live copies across arithmetic and branches,
+  preserves load widths and tests the correct bits after sign extension.
+  Narrow shifts preserve the original count and fill bits.
+- Integer identities now fold after the enclosing operation has a type.
+  This preserves the width of a bitwise NOT and runtime overflow checks.
+  Mixed UInt64 and signed div/mod expressions keep unsigned arithmetic
+  and the declared result type.
+- Compiling another unit no longer changes the caller's language or Unicode
+  conditionals. Single-character resource strings retain their character
+  in both the Unicode and byte RTL profiles.
+- The Mega computation suite now exercises 35,527 procedures per optimization
+  level on Win64 and Linux x86-64.
+- The minimum MoonORMot version remains 19.
+
+---
+
 # MoonCompiler 2.6.8
 
 - `TRegEx.Replace` preserves literal backslashes in replacement text. For
