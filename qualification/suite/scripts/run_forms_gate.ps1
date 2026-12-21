@@ -138,17 +138,20 @@ function Invoke-PublicRttiKnownRepro {
 Invoke-FormsProgram 'omni_forms' 'tests\mega\omni\omni_forms.dpr'
 Invoke-FormsProgram 'mega_forms' 'tests\mega\integrated-001\mega_forms.dpr'
 Invoke-PublicRttiKnownRepro
+$Computation = Join-Path $Root 'tests\mega\computation'
+python -B (Join-Path $Computation 'run.py') $Compiler $Config (Join-Path $Run 'computation')
+If ($LASTEXITCODE -ne 0) { throw 'Mega computation checks failed' }
 
 $Inputs = @($Compiler, $Config, $SummaryOracle,
   (Join-Path $PSScriptRoot 'check_atomic_forms.py'),
   (Join-Path $Root 'tests\known\rtti_public_method_code_address.pas'))
 $Inputs += Get-ChildItem -File -Recurse -Path `
   (Join-Path $Root 'tests\mega\omni'), `
-  (Join-Path $Root 'tests\mega\integrated-001') `
-  -Include *.pas,*.pp,*.inc,*.dpr | ForEach-Object FullName
+  (Join-Path $Root 'tests\mega\integrated-001'), $Computation `
+  -Include *.pas,*.pp,*.inc,*.dpr,*.py | ForEach-Object FullName
 $Inputs += Get-ChildItem -File -Recurse -LiteralPath $Run | ForEach-Object FullName
 $Inputs | Sort-Object -Unique | ForEach-Object {
   $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash.ToLowerInvariant()
   "$Hash *$([IO.Path]::GetFullPath($_))"
 } | Set-Content -LiteralPath (Join-Path $Run 'SHA256SUMS') -Encoding ascii
-Write-Output "FORMS_GATE_OK common=$($ExpectedCommon.Count) omni_extra=$($ExpectedOmni.Count) modes=2 seeds=$($Seeds.Count) programs=2 standalone=2"
+Write-Output "FORMS_GATE_OK common=$($ExpectedCommon.Count) omni_extra=$($ExpectedOmni.Count) modes=2 seeds=$($Seeds.Count) programs=2 standalone=2 computation=1"

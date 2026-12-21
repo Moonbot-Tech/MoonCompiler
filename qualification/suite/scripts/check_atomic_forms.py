@@ -1,5 +1,6 @@
 """Check that the two Mega cascades actually exercise an atomic on a spilled address."""
 
+import os
 import re
 import subprocess
 import sys
@@ -8,14 +9,24 @@ from pathlib import Path
 
 def check(objdump, obj):
     def dump(*options):
-        return subprocess.check_output([objdump, *options, obj], text=True, errors="replace")
+        return subprocess.check_output([objdump, *options, obj], text=True, errors="replace",
+                                       env={**os.environ, "LC_ALL": "C"})
 
+    # Opening the large Win64 object dominates the check. Disassemble both
+    # sections together, but verify each cascade against its own instructions.
     headers = dump("-h")
+    targets = {}
     for name, opcode in (("cascadecompare", "cmpxchg"), ("cascadeadd", "xadd")):
         section = re.search(r"^\s*\d+\s+(\.text\S*\$\$_" + name + r"\$\S+)\s", headers, re.I | re.M)
         if not section:
             sys.exit(f"{obj}: missing Mega function {name}")
-        body = dump("-d", "-Mintel", "--no-show-raw-insn", "-j", section[1]).lower()
+        targets[section[1]] = (name, opcode)
+    options = [arg for section in targets for arg in ("-j", section)]
+    listing = dump("-d", "-Mintel", "--no-show-raw-insn", *options)
+    parts = re.split(r"^Disassembly of section (\S+):$", listing, flags=re.M)
+    bodies = dict(zip(parts[1::2], parts[2::2]))
+    for section, (name, opcode) in targets.items():
+        body = bodies.get(section, "").lower()
         instructions = re.findall(r"^\s*[0-9a-f]+:\s+(.+)$", body, re.M)
         locked = [op for op in instructions if op.split()[0] == "lock"]
         for op in locked:

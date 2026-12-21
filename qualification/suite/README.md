@@ -111,9 +111,11 @@ python .\qualification\suite\scripts\run_dwarf_format_interop_gate.py `
   . dwarf-interop-win64-001
 ```
 
-The Forms gate executes both central programs (`Omni` and integrated Mega), O2/O3,
-and all six seeds with the exact-set oracle. Selected repairs do not
-replace it. The repair gate runs its inventory (`win64-repairs`) on both
+The Forms gate runs Omni and integrated Mega at O2 and O3 with all six seeds.
+It also runs [Mega computation tests](tests/mega/computation/) at both levels.
+The generator writes Pascal programs and computes the expected results in Python.
+Each program must compile, run to completion and match every result.
+The repair gate runs its inventory (`win64-repairs`) on both
 targets with the product configuration: a case that names `targets` runs
 only there, and the assembly bindings read Win64 listings.
 
