@@ -3,6 +3,7 @@
 import argparse
 import math
 import operator
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,9 @@ from itertools import product
 from pathlib import Path
 from random import Random
 
+from compositions import COMPOSITIONS
+from horizons import HORIZONS
+from lifetimes import LIFETIMES
 from programs import generated
 
 
@@ -1212,9 +1216,18 @@ begin
 end;""", results
 
 
+def replays(t):
+    # Keep each reproducing type and seed together with its 127 neighbouring bodies.
+    seeds = {U32: 7, I32: 10, I64: 14, U16: 15}
+    if t in seeds:
+        yield from generated(t, TYPES, samples(t), seeds[t])
+
+
 # Pin the number of distinct procedure bodies before assigning their generated names.
+EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS}
 FAMILIES = {
-    generated: 1024, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,
+    **EXTENSIONS,
+    generated: 1024, replays: 512, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,
     split: 630, snapshots: 512, stream: 448, mixed: 448, paths: 128,
     meters: 288, packets: 256, pricing: 240, blend: 192, rolling: 128,
     orders: 128, precision: 56, checked: 56, transforms: 108, totals: 240,
@@ -1237,6 +1250,7 @@ begin
 end;
 """]
     unique = set()
+    owners = {}
     calls = []
     expected = []
     for t in TYPES:
@@ -1263,21 +1277,45 @@ begin
   for I := Low(A) to High(A) do Op({name}(A[I]), {name}(B[I]), Integer(K[I]));
 end;
 """)
-        cases = generated(t, TYPES, samples(t), seed) if family is generated else family(t)
+        if family is generated:
+            cases = generated(t, TYPES, samples(t), seed)
+        elif family in EXTENSIONS:
+            cases = family(t, TYPES, samples(t))
+        else:
+            cases = family(t)
         for code, results in cases:
             tag = f"{family.__name__}_{name}_{len(calls)+1}"
             if code in unique or len(results) != len(a):
                 raise ValueError(f"duplicate or incomplete form {tag}")
             unique.add(code)
+            owners[len(parts)] = tag
             parts.append(code.replace("procedure Form(", f"procedure {tag}(").replace("_ID", "_" + tag))
-            calls.append(f"  Run{name}({tag});")
+            calls.append((tag, f"  Run{name}({tag});"))
             for inputs, row in zip(samples(t), results):
                 values = " ".join(x if isinstance(x, str) else str(I64.cast(x)) for x in row)
                 expected.append((tag, inputs, values))
     if len(unique) != FAMILIES[family]:
         raise ValueError(f"{family.__name__}: generated {len(unique)} forms, expected {FAMILIES[family]}")
-    parts += ["begin", *calls, "end.\n"]
-    return "\n".join(parts), expected, len(calls)
+
+    def render(omit):
+        body = [part if owners.get(i) not in omit else "\n" * part.count("\n") for i, part in enumerate(parts)]
+        body += ["begin", *(call for tag, call in calls if tag not in omit), "end.\n"]
+        return "\n".join(body)
+
+    def rejected(log, filename):
+        # Use only diagnostics on the generated file, never a line in an RTL unit.
+        errors = re.findall(r"(?im)^" + re.escape(filename) + r"\((\d+),\d+\) (?:Error|Fatal):",
+                            log.read_text(encoding="utf-8", errors="replace"))
+        lines = set(map(int, errors))
+        start = 1
+        for i, part in enumerate(parts):
+            tag = owners.get(i)
+            end = start + part.count("\n") + 1
+            if tag and any(start <= line < end for line in lines):
+                yield tag
+            start = end
+
+    return render, rejected, expected, len(calls)
 
 
 def invoke(cmd, log, timeout):
@@ -1292,34 +1330,56 @@ def test(args, family, seed=None):
     name = family.__name__ if seed is None else f"generated_{seed}"
     out = args.output.resolve() / name
     out.mkdir()
-    source, expected, count = generate(family, seed)
+    render, rejected, expected, count = generate(family, seed)
     path = out / f"{name}.dpr"
-    path.write_text(source, encoding="ascii")
+    path.write_text(render(set()), encoding="ascii")
     (out / "expected.txt").write_text("".join(f"{v}\n" for _, _, v in expected), encoding="ascii")
     failed = False
     for option in dict.fromkeys(args.option or ["O2", "O3"]):
-        dest = out / option
-        dest.mkdir()
-        program = dest / (name + ".exe" if sys.platform == "win32" else name)
-        cmd = [str(args.compiler.resolve()), "-n", f"@{args.config.resolve()}", "-Mdelphi",
-               f"-{option}", f"-FU{dest}", f"-FE{dest}", f"-o{program}", str(path)]
-        status = invoke(cmd, dest / "compile.log", 120)
-        if status:
+        omitted = set()
+        # One compiler error must not hide unrelated wrong results. The original
+        # failure stays fatal, even when every remaining procedure passes.
+        for attempt in range(16):
+            dest = out / option
+            if attempt:
+                dest /= f"retry-{attempt}"
+            dest.mkdir()
+            source = path
+            if omitted:
+                source = dest / path.name
+                source.write_text(render(omitted), encoding="ascii")
+            program = dest / (name + ".exe" if sys.platform == "win32" else name)
+            cmd = [str(args.compiler.resolve()), "-n", f"@{args.config.resolve()}", "-Mdelphi",
+                   f"-{option}", f"-FU{dest}", f"-FE{dest}", f"-o{program}", str(source)]
+            status = invoke(cmd, dest / "compile.log", 120)
+            if not status:
+                break
             print(f"{name} {option} compile failed ({status}): {dest / 'compile.log'}")
             failed = True
+            if status == "timeout":
+                break
+            missing = set(rejected(dest / "compile.log", path.name)) - omitted
+            if not missing:
+                break
+            print(f"{name} {option} rejected: {', '.join(sorted(missing))}")
+            omitted.update(missing)
+            if len(omitted) == count:
+                break
+        if status:
             continue
 
         log = dest / "run.log"
         status = invoke([program], log, 30)
         lines = log.read_text(encoding="ascii", errors="backslashreplace").splitlines()
+        wanted = [row for row in expected if row[0] not in omitted] if omitted else expected
         errors = [f"{tag}{inputs}: expected {want}, got {got}"
-                  for got, (tag, inputs, want) in zip(lines, expected) if got != want]
+                  for got, (tag, inputs, want) in zip(lines, wanted) if got != want]
         if errors:
             (dest / "errors.txt").write_text("\n".join(errors) + "\n", encoding="utf-8")
             print(f"{option} {errors[0]} (details in {dest / 'errors.txt'})")
-        print(f"{name} {option} forms={count} results={len(lines)}/{len(expected)} "
+        print(f"{name} {option} forms={count-len(omitted)} results={len(lines)}/{len(wanted)} "
               f"mismatches={len(errors)} exit={status}")
-        if errors or status or len(lines) != len(expected):
+        if errors or status or len(lines) != len(wanted):
             failed = True
     return failed
 
@@ -1339,6 +1399,8 @@ def main():
         jobs.extend((family, None) for family in FAMILIES if family is not generated)
     with ThreadPoolExecutor(max_workers=4) as pool:
         failures = list(pool.map(lambda job: test(args, *job), jobs))
+    print(f"Mega computations: {len(jobs)} programs, {sum(FAMILIES[f] for f, _ in jobs)} forms, "
+          f"{sum(failures)} failed programs")
     return any(failures)
 
 

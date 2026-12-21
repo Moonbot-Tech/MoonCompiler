@@ -18,7 +18,7 @@ python3 tests/mega/computation/run.py /path/to/fpc /path/to/moon-base.cfg /tmp/m
 python tests/mega/computation/run.py $Compiler $Config $NewOutputDir
 ```
 
-The default runs all 25 programs at O2 and O3. Repeat `--option` to select modes,
+The default runs all 59 programs at O2 and O3. Repeat `--option` to select modes,
 for example `--option O- --option O2`. Passing `--seed 4` runs only the mixed
 program for seed 4. Additional `--seed` arguments select more such programs.
 Use the same Python version to regenerate a specific random sequence.
@@ -30,10 +30,17 @@ and actual rows. A missing or extra row, timeout, compiler failure, runtime
 failure or wrong value makes the command fail. The remaining programs still
 run, with at most four builds in parallel. No discrepancies are allowed.
 
+When the compiler reports errors on specific generated procedures, the driver
+keeps the original failure and tries the rest in a separate `retry-N` directory.
+It removes only those procedures and their calls, keeping the line numbers of
+the other bodies. The console lists each rejected name. The driver stops after
+16 attempts per program and mode, or sooner on a timeout or an error it cannot
+map. A successful retry never turns a failed build into a pass.
+
 ## Coverage and independent checks
 
-The default generates 17,684 procedures, each exercised with 18 input triples.
-That is 318,312 result rows per mode. The generator rejects repeated bodies
+The default generates 34,168 procedures, each exercised with 18 input triples.
+That is 615,024 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |
@@ -46,9 +53,16 @@ inside a program and checks its procedure count before compiling it.
 | `precision`, `thresholds`, `pricing`, `blend` | Check integer conversion to Single and Double by exact integer rounding to IEEE bits. Compare finite thresholds, scaled prices, pixel channels and squared error. |
 | `rolling`, `orders`, `paths`, `packets` | Compare circular histories to rebuilt windows, partial fills to sorted individual units, dynamic programming to route enumeration and variable-length encodings to repeated division. |
 | `generated_1` through `generated_4` | [programs.py](programs.py) builds typed expression trees and statements with 1–16 outputs in locals, packed records or nested calls. It models each update independently in Python. Real-valued state uses exact eighths. Every generated loop executes at most five iterations. |
+| `replays` | Revisit four type and seed combinations that exposed lost truncations and stale copies. Keep all 128 procedures for each combination. |
+| `shifted`, `counts`, `stores`, `widen`, `complements`, `moduli` | [lifetimes.py](lifetimes.py) separates the width used for arithmetic from the width used to store the result. Vary counts across bit 31, signedness, neighbouring bytes, folded expressions and overflow checks. |
+| `forks`, `boundaries`, `residues`, `decisions` | Retain several versions of the same input across branches and calls. Observe both extrema, characters derived from successive remainders, and loop exits. |
+| `membership`, `shiftedsets`, `overlaps`, `handoffs`, `guards` | [compositions.py](compositions.py) models sets, overlapping writes, packed and unpacked results, and side effects across short-circuit evaluation, exceptions and nonlocal exits. |
+| `limbs`, `prefixes`, `rounding`, `elimination` | Check carries against arbitrary-precision integers, parallel prefixes against serial evaluation, rounded values against exact fractions and linear systems against determinants. |
+| `zones`, `endpoints`, `subviews`, `relays`, `bindings`, `editions`, `varargs`, `visits` | [horizons.py](horizons.py) varies case labels, loop limits, overlapping open arrays, recursion, virtual calls, managed temporaries, argument lifetimes and observable side effects. |
+| `fixedpoint`, `polarities`, `masks`, `radicals`, `divisors`, `stencils` | Check Currency in scaled integers, IEEE signs and infinities, wide masks on narrow fields, rounding at square roots, large constant divisors and periodic grids. |
 
 The reference uses fixed-width wrapping for unchecked integer arithmetic.
 Unsigned 64-bit bit patterns are printed as signed decimal values. The real
-tests target specific conversions, exact scaled calculations and finite
-comparisons. They do not cover arbitrary rounding modes or numerical stability
+tests target specific conversions, exact scaled calculations, comparisons
+and bit patterns. They do not cover arbitrary rounding modes or numerical stability
 of general floating-point algorithms.
