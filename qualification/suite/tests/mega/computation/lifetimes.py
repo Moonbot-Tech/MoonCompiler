@@ -346,12 +346,41 @@ begin
   WriteLn(A div Int64({d}), ' ', R, ' ', A mod D, ' ', A mod UInt64({d}), ' ', Calls);
 end;
 {{$Q-}}{{$R-}}""", rows
+    for d, checks in product((-2, -1, 1), ("+", "-")):
+        rows = []
+        for a, _, _ in vectors:
+            q, r = divmod(a, t.cast(d))
+            rows.append((types[-2].cast(q), types[-2].cast(r)) * 2)
+        yield f"""{{$Q{checks}}}{{$R{checks}}}
+procedure Form(A, B: UInt64; K: Integer);
+var
+  D: Int64;
+begin
+  D := {d};
+  WriteLn(A div Int64({d}), ' ', A mod Int64({d}), ' ', A div D, ' ', A mod D);
+end;
+{{$Q-}}{{$R-}}""", rows
+    for expr, divisor in (("A mod Int64(-2)", -2), ("A mod D", -2), ("A div Int64(1)", 1), ("A div D", 1)):
+        rows = []
+        for a, _, _ in vectors:
+            v = a if divisor == 1 else a % t.cast(divisor)
+            signed = types[-2].cast(v)
+            half = abs(signed) // 2
+            rows.append((signed, 0, v // 2, v % 3, int(signed < 0), -half if signed < 0 else half, v // 2))
+        yield f"""procedure Form(A, B: UInt64; K: Integer);
+var
+  D: Int64;
+begin
+  D := {divisor};
+  WriteLn({expr}, ' ', Ord(({expr}) < 0), ' ', ({expr}) div 2, ' ', ({expr}) mod 3,
+    ' ', Ord(Int64({expr}) < 0), ' ', Int64({expr}) div 2, ' ', (({expr}) * 1) div 2);
+end;""", rows
 
 
 def signflags(t, types, vectors):
     """A narrow operation can have the right bits and still give the next branch the wrong sign."""
     for x, y in ((types[1], types[2]), (types[2], types[1]), (types[0], types[1]), (types[3], types[3])):
-        for mask in (None, 511, 32767, -128, -32768):
+        for mask in (None, 511, 32767, -128, -255, -256, -32768, -65535, -65536):
             other = "Y" if mask is None else f"({mask})"
             decl = f"\n  Y: {y.name};" if mask is None else ""
             init = f"\n  Y := {y.name}(B);" if mask is None else ""
@@ -371,13 +400,47 @@ begin
   If (X {op} {other}) > 0 then Inc(Flags, 4);
   Emit(Flags, X {op} {other});
 end;""", rows
+    if t.name in ("Byte", "Word"):
+        high = 1 << t.bits
+        for op in ("+", "or", "xor"):
+            for shift in (1, t.bits - 1, t.bits, t.bits + 1):
+                yield f"""function Restore_ID(var V: {t.name}): Integer;
+begin
+  Result := {t.name}((V {op} {high}) shr {shift});
+end;
+
+procedure Form(A, B: {t.name}; K: Integer);
+begin
+  Emit(Restore_ID(A), Ord(SarLongInt(Integer(A), 1) < {high // 4 - 1}));
+end;""", [(t.cast((a + high) >> shift), int((a >> 1) < high // 4 - 1)) for a, _, _ in vectors]
+    if t.name == "Byte":
+        rows = []
+        for a, _, _ in vectors:
+            values = [(((x >> 1) + 1) & 127) + 129 for x in (a, 252)]
+            rows.append(tuple(int((x >> 1) < 63) for x in values for _ in range(2)))
+        yield """procedure Test_ID(var V: Byte);
+begin
+  Write(Ord((((((Integer(V) shr 1) + 1) and 127) + 129) shr 1) < 63), ' ',
+    Ord(SarLongInt((((Integer(V) shr 1) + 1) and 127) + 129, 1) < 63));
+end;
+
+procedure Form(A, B: Byte; K: Integer);
+begin
+  Test_ID(A);
+  Write(' ');
+  B := 252;
+  Test_ID(B);
+  WriteLn;
+end;""", rows
 
 
 def typednot(t, types, vectors):
     """Type and value of NOT after arithmetic, comparisons and nested casts fold to constants."""
     for item in types[:6]:
         for expr, result in (("X xor X", 0), ("Ord(X = X)", 1), ("(X xor X) + 3", 3),
-                             ("not Byte(X xor X)", 255), ("Succ(X - X)", 1), ("Abs(X - X)", 0)):
+                             ("not Byte(X xor X)", 255), ("Succ(X - X)", 1), ("Abs(X - X)", 0),
+                             ("Round((X xor X) / 2)", 0), ("Trunc((X - X) * 0.1)", 0),
+                             ("Ord(Byte(X) > 255)", 0)):
             value = f"not {item.name}({expr})"
             rows = [(item.cast(~result), item.bits // 8) for _ in vectors]
             yield f"""procedure Form(A, B: {t.name}; K: Integer);
@@ -387,6 +450,43 @@ begin
   X := A;
   Emit(Int64({value}), SizeOf({value}));
 end;""", rows
+    if t.name != "Integer":
+        return
+    # An outer cast would hide a wrong choice of type inside the expression.
+    for expr in ("(A xor A) + 255", "(A - A) or 255", "((A xor A) + 511) mod 256",
+                 "((A xor A) + 511) div 2", "-((A - A) - 255)", "Succ((A xor A) + 254)"):
+        yield f"""procedure Form(A, B: Integer; K: Integer);
+var
+  M: Integer;
+begin
+  M := not ({expr});
+  WriteLn(M, ' ', SizeOf(not ({expr})), ' ', M and B);
+end;""", [(-256, 4, b & -256) for _, b, _ in vectors]
+    for checks, expr in product(("-", "+"), ("A xor A", "A and 0", "A * 0", "A mod 1")):
+        yield f"""{{$Q{checks}}}{{$R{checks}}}
+procedure Form(A, B: Integer; K: Integer);
+var
+  M: Cardinal;
+begin
+  try
+    M := (not Cardinal({expr})) + 1;
+    WriteLn(M);
+  except
+    on EIntOverflow do WriteLn(-1);
+  end;
+end;
+{{$Q-}}{{$R-}}""", [(-1 if checks == "+" else 0,) for _ in vectors]
+    for target in ("Integer", "Int64"):
+        yield f"""{{$Q+}}{{$R+}}
+procedure Form(A, B: Integer; K: Integer);
+begin
+  try
+    WriteLn(-({target}(A xor A) + Low({target})));
+  except
+    on EIntOverflow do WriteLn(1);
+  end;
+end;
+{{$Q-}}{{$R-}}""", [(1,) for _ in vectors]
 
 
 def fullcounts(t, types, vectors):
@@ -419,7 +519,7 @@ end;""", rows
 
 
 LIFETIMES = {
-    signflags: 480, typednot: 288, fullcounts: 12,
+    signflags: 889, typednot: 448, fullcounts: 12,
     shifted: 224, counts: 192, complements: 192, boundaries: 256, decisions: 768, widen: 1152,
-    residues: 512, forks: 384, stores: 768, moduli: 30,
+    residues: 512, forks: 384, stores: 768, moduli: 40,
 }

@@ -3147,8 +3147,7 @@ unit aoptx86;
                         DebugMsg(SPeepholeOptimization + '(V)MOVA*(V)MOVA*2(V)MOVA* 1',p);
                         taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
 
-                        TransferUsedRegs(TmpUsedRegs);
-                        AllocRegBetween(taicpu(hp1).oper[1]^.reg, p, hp1, TmpUsedRegs);
+                        AllocRegBetween(taicpu(hp1).oper[1]^.reg, p, hp1, UsedRegs);
 
                         RemoveInstruction(hp1);
                         result:=true;
@@ -3314,11 +3313,14 @@ unit aoptx86;
                     ((taicpu(hp1).opcode=A_ADDSD) or (taicpu(hp1).opcode=A_SUBSD) or
                      (taicpu(hp1).opcode=A_MULSD) or (taicpu(hp1).opcode=A_DIVSD)))
                   ) and
+                  MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[1]^) and
                   GetNextInstructionUsingReg(hp1, hp2, taicpu(hp1).oper[1]^.reg) and
                   MatchInstruction(hp2,taicpu(p).opcode,[]) and
-                  OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
                   MatchOpType(taicpu(hp2),top_reg,top_reg) and
-                  MatchOperand(taicpu(hp2).oper[0]^,taicpu(p).oper[1]^) then
+                  OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
+                  MatchOperand(taicpu(hp2).oper[0]^,taicpu(p).oper[1]^) and
+                  not RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1) and
+                  not RegUsedBetween(taicpu(p).oper[0]^.reg,hp1,hp2) then
                   { change
                              movapX    reg,reg2
                              addsX/subsX/... reg3, reg2
@@ -3739,6 +3741,7 @@ unit aoptx86;
         Scan: tai;
         Count: Integer;
         PreviousCopy: TRegister;
+        Ended: tcpuregisterset;
 {$endif}
       begin
         Result := False;
@@ -3762,12 +3765,16 @@ unit aoptx86;
           begin
             { Two 32-bit copies of one unchanged value have identical
               64-bit contents, even when the original upper half is dirty. }
+            Ended:=[];
             Scan:=tai(p_mov.Previous);
             Count:=0;
             while assigned(Scan) and (Count<16) do
               begin
                 case Scan.typ of
-                  ait_comment,ait_force_line,ait_regalloc,ait_tempalloc,ait_varloc: ;
+                  ait_comment,ait_force_line,ait_tempalloc,ait_varloc: ;
+                  ait_regalloc:
+                    if (tai_regalloc(Scan).ratype=ra_dealloc) and (getregtype(tai_regalloc(Scan).reg)=R_INTREGISTER) then
+                      Include(Ended,getsupreg(tai_regalloc(Scan).reg));
                   ait_instruction:
                     begin
                       if is_calljmp(taicpu(Scan).opcode) or (taicpu(Scan).opcode=A_RET) or
@@ -3780,6 +3787,7 @@ unit aoptx86;
                           PreviousCopy:=taicpu(Scan).oper[1]^.reg;
                           setsubreg(PreviousCopy,R_SUBQ);
                           if not SuperRegistersEqual(PreviousCopy,CurrentReg) and
+                             not (getsupreg(PreviousCopy) in Ended) and
                              RegInUsedRegs(PreviousCopy,UsedRegs) and
                              not RegModifiedBetween(PreviousCopy,Scan,p_mov) and
                              not RegModifiedBetween(PreviousCopy,p_mov,hp) then
@@ -5727,6 +5735,13 @@ unit aoptx86;
                                         AllocRegBetween(taicpu(p).oper[0]^.ref^.index, p, hp1, UsedRegs);
 
                                       taicpu(hp1).loadref(0, taicpu(p).oper[0]^.ref^);
+{$ifdef x86_64}
+                                      if taicpu(hp1).opsize<>taicpu(p).opsize then
+                                        begin
+                                          taicpu(hp1).changeopsize(taicpu(p).opsize);
+                                          setsubreg(taicpu(hp1).oper[1]^.reg,getsubreg(p_TargetReg));
+                                        end;
+{$endif}
 
                                       if Assigned(taicpu(p).oper[0]^.ref^.symbol) then
                                         taicpu(p).oper[0]^.ref^.symbol.decrefs;
@@ -6971,7 +6986,13 @@ unit aoptx86;
           ) then
           begin
             if OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
-              (taicpu(hp2).oper[0]^.typ=top_reg) then
+              (taicpu(hp2).oper[0]^.typ=top_reg) and
+              ((taicpu(hp1).opsize=taicpu(hp2).opsize) or not MatchInstruction(hp1,A_SHL,A_SHR,A_SAR,[])
+{$ifdef x86_64}
+               or ((taicpu(p).opsize=S_L) and (taicpu(hp2).opsize=S_L) and (taicpu(hp1).opcode<>A_SAR) and
+                   (taicpu(hp1).oper[0]^.typ=top_const) and ((taicpu(hp1).oper[0]^.val and 32)=0))
+{$endif}
+              ) then
               { change   movsX/movzX    reg/ref, reg2
                          add/sub/or/... reg3/$const, reg2
                          mov            reg2 reg/ref
@@ -13174,6 +13195,7 @@ unit aoptx86;
             }
             if (cs_opt_level3 in current_settings.optimizerswitches) and
               MatchOpType(taicpu(p), top_reg, top_reg) and
+              not SuperRegistersEqual(taicpu(p).oper[0]^.reg,taicpu(p).oper[1]^.reg) and
               RegInInstruction(taicpu(p).oper[0]^.reg, taicpu(hp1)) and
               GetNextInstruction(hp1, hp2) and
               MatchInstruction(hp2, A_MOV, []) and
@@ -14167,7 +14189,7 @@ unit aoptx86;
                       RegLoadedWithNewValue(ThisReg, hp2)
                     );
 
-                if not RegInUse then
+                if not RegInUse and not LowerUnsignedOverflow then
                   begin
                     { Force the register size to the same as this instruction so it can be removed}
                     if (taicpu(hp1).opsize in [S_L, S_BL, S_WL]) then
@@ -14187,8 +14209,7 @@ unit aoptx86;
 
                     DebugMsg(SPeepholeOptimization + 'Simplified register usage so ' + debug_regname(ThisReg) + ' = ' + debug_regname(taicpu(p).oper[1]^.reg), p);
 
-                    TransferUsedRegs(TmpUsedRegs);
-                    AllocRegBetween(ThisReg, p, hp1, TmpUsedRegs);
+                    AllocRegBetween(ThisReg, p, hp1, UsedRegs);
 
                     DebugMsg(SPeepholeOptimization + 'Movzx2Nop 3', hp1);
                     if p = hp1 then
@@ -14267,7 +14288,7 @@ unit aoptx86;
                       InstrList[LocalIndex].oper[0]^.reg := ThisReg;
 
                     InstrList[LocalIndex].oper[InstrList[LocalIndex].ops - 1]^.reg := ThisReg;
-                    InstrList[LocalIndex].opsize := TargetSize;
+                    ChangeArithmeticOpSize(InstrList[LocalIndex], TargetSize);
                   end;
 
                 Result := True;
@@ -14472,9 +14493,10 @@ unit aoptx86;
               A_INC,A_DEC:
                 begin
                   { Has to be an exact match on the register }
-                  if not MatchOperand(taicpu(hp1).oper[0]^, ThisReg) then
+                  if OrXorUsed or not MatchOperand(taicpu(hp1).oper[0]^, ThisReg) then
                     Break;
 
+                  BitwiseOnly := False;
                   if taicpu(hp1).opcode = A_INC then
                     begin
                       Inc(TestValMin);
@@ -14597,7 +14619,7 @@ unit aoptx86;
                                     InstrList[Index].oper[0]^.reg := ThisReg;
 
                                   InstrList[Index].oper[InstrList[Index].ops - 1]^.reg := ThisReg;
-                                  InstrList[Index].opsize := MinSize;
+                                  ChangeArithmeticOpSize(InstrList[Index], MinSize);
                                 end;
                             end;
 
@@ -14737,9 +14759,23 @@ unit aoptx86;
                             end;
 
                           WorkingValue := taicpu(hp1).oper[0]^.val;
-                          TestValMin := TestValMin and WorkingValue;
-                          TestValMax := TestValMax and WorkingValue;
-                          TestValSignedMax := TestValSignedMax and WorkingValue;
+                          if BitwiseOnly then
+                            begin
+                              TestValMin := TestValMin and WorkingValue;
+                              TestValMax := TestValMax and WorkingValue;
+                              TestValSignedMax := TestValSignedMax and WorkingValue;
+                            end
+                          else
+                            begin
+                              { AND is not monotone. Masking the ends of 1..128
+                                with 127 misses every result from 2 to 127. }
+                              if TestValMin < 0 then
+                                Break;
+                              TestValMin := 0;
+                              if (WorkingValue>=0) and (WorkingValue<TestValMax) then
+                                TestValMax := WorkingValue;
+                              TestValSignedMax := TestValMax;
+                            end;
                         end;
                     A_OR:
                       begin
@@ -14787,6 +14823,10 @@ unit aoptx86;
                     { The first instruction was MOVZX, so the value won't be negative }
                     A_SAR:
                       begin
+                        { SHR can bring lost bits back. SAR can also copy a new sign bit. }
+                        if LowerUnsignedOverflow or
+                           ((taicpu(hp1).opcode=A_SAR) and (OrXorUsed or (TestValMax>SignedLowerLimit))) then
+                          Break;
                         if InstrMax <> -1 then
                           BitwiseOnly := False
                         else
@@ -17150,6 +17190,9 @@ unit aoptx86;
             )
           ) and
           IsFoldableArithOp(taicpu(hp1),taicpu(p).oper[1]^.reg) and
+          { A narrower right shift must fill from the same bits as the extension. }
+          ((taicpu(hp1).opcode<>A_SHR) or (taicpu(p).opcode=A_MOVZX)) and
+          ((taicpu(hp1).opcode<>A_SAR) or (taicpu(p).opcode=A_MOVSX)) and
           GetNextInstruction(hp1,hp2) and
           MatchInstruction(hp2,A_MOV,[]) and
           (taicpu(hp2).oper[0]^.typ = top_reg) and
@@ -17193,7 +17236,7 @@ unit aoptx86;
               2:
                 begin
                   taicpu(hp1).loadoper(1,taicpu(hp2).oper[1]^);
-                  if (taicpu(hp1).oper[0]^.typ = top_reg) then
+                  if (taicpu(hp1).oper[0]^.typ = top_reg) and not MatchInstruction(hp1,A_SHL,A_SHR,A_SAR,[]) then
                     setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
                 end;
               else
@@ -17298,7 +17341,7 @@ unit aoptx86;
 
               test    $x,(oper)
 
-              if the second op accesses only the bits stored in (oper)
+              if the narrowed test preserves all observed flags
             }
             if ((taicpu(p).oper[0]^.typ=top_reg) or
               ((taicpu(p).oper[0]^.typ=top_ref) and (taicpu(p).oper[0]^.ref^.refaddr<>addr_full))) and
@@ -17336,7 +17379,7 @@ unit aoptx86;
                   ) and
                   GetNextInstruction(hp2,hp3) and
                   MatchInstruction(hp3,A_Jcc,A_Setcc,A_CMOVcc,[]) and
-                  (taicpu(hp3).condition in [C_E,C_NE]) then
+                  (taicpu(hp3).condition in [C_E,C_NE]) and FlagsOnlyReadByEqualCondition(p,hp2) then
                   begin
                     TransferUsedRegs(TmpUsedRegs);
                     UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
@@ -17344,6 +17387,10 @@ unit aoptx86;
                     if not(RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp2, TmpUsedRegs)) then
                       begin
                         DebugMsg(SPeepholeOptimization + 'MovxAndTest2Test done',p);
+                        { After sign extension every discarded bit tests the original sign. }
+                        if (taicpu(p).opcode<>A_MOVZX) and ((taicpu(hp1).oper[0]^.val and not Limit)<>0) then
+                          taicpu(hp1).oper[0]^.val:=taicpu(hp1).oper[0]^.val or ((Limit shr 1)+1);
+                        taicpu(hp1).oper[0]^.val:=taicpu(hp1).oper[0]^.val and Limit;
                         taicpu(hp1).loadoper(1, taicpu(p).oper[0]^);
                         if taicpu(p).oper[0]^.typ=top_reg then
                           AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,UsedRegs)
@@ -17370,7 +17417,10 @@ unit aoptx86;
                 (taicpu(hp1).opsize=S_L))
 {$endif x86_64}
               ) and
-              SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[0]^.reg) then
+              SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[0]^.reg) and
+              (not SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^.reg) or
+               ((taicpu(hp1).opcode=A_CMP) and (taicpu(p).oper[0]^.typ=top_reg) and
+                (taicpu(hp1).oper[0]^.reg=taicpu(hp1).oper[1]^.reg))) then
               begin
                 { change
                   movx   %reg1,%reg2
@@ -17430,6 +17480,8 @@ unit aoptx86;
                               else
                                 Internalerror(2020102301);
                             end;
+                            if SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^.reg) then
+                              taicpu(hp1).loadreg(1,taicpu(hp1).oper[0]^.reg);
                             AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
                           end
                         else
@@ -17532,13 +17584,12 @@ unit aoptx86;
                     not RegUsed
                   ) or
                   (
-                    (
-                      SuperRegistersEqual(taicpu(p).oper[0]^.reg, taicpu(p).oper[1]^.reg) or
-                      not RegUsed
-                    ) and
                     (taicpu(p).oper[0]^.typ = top_reg) and
                     SuperRegistersEqual(taicpu(p).oper[0]^.reg, taicpu(p).oper[1]^.reg) and
                     (taicpu(hp1).oper[0]^.typ = top_const) and
+                    { Moving MOVSX past an operation which flips its sign bit
+                      changes every higher bit. }
+                    ((taicpu(p).opcode=A_MOVZX) or ((taicpu(hp1).oper[0]^.val and ((Limit shr 1)+1))=0)) and
                     ((taicpu(hp1).oper[0]^.val and Limit) = taicpu(hp1).oper[0]^.val)
                   ) then
                   begin
@@ -17547,6 +17598,13 @@ unit aoptx86;
                     if (NewRegSize = R_SUBL) and (taicpu(hp1).oper[0]^.typ = top_reg) and not (GetSupReg(taicpu(hp1).oper[0]^.reg) in [RS_EAX,RS_EBX,RS_ECX,RS_EDX]) then
                       Exit;
 {$endif i386 or i8086}
+
+                    { The narrowed result can be identical, yet its sign bit is not. }
+                    if AndTest then
+                      begin
+                        if FlagsReadBySignedCondition(p,hp2) then Exit;
+                      end
+                    else if FlagsReadBySignedCondition(p,hp1) then Exit;
 
                     DebugMsg(SPeepholeOptimization + 'MovxOp2Op 2',p);
 
@@ -17779,6 +17837,8 @@ unit aoptx86;
               not RegInInstruction(taicpu(p).oper[1]^.reg, hp1) and
               GetNextInstruction(hp1, hp2) and
               MatchInstruction(hp2, [A_AND, A_OR, A_XOR, A_TEST], []) and
+              ((taicpu(hp1).opcode=taicpu(p).opcode) or
+               ((taicpu(hp2).opcode=A_AND) and (taicpu(p).opcode=A_MOVZX))) and
               (
                 ((taicpu(hp2).opsize = S_W) and (taicpu(p).opsize = S_BW)) or
                 ((taicpu(hp2).opsize = S_L) and (taicpu(p).opsize in [S_BL, S_WL]))
@@ -17838,6 +17898,7 @@ unit aoptx86;
                         InternalError(2021120301);
                     end;
 
+                    if (taicpu(p).opcode=A_MOVZX) and FlagsReadBySignedCondition(p,hp2) then Exit;
                     taicpu(hp2).loadoper(0, taicpu(hp1).oper[0]^);
                     taicpu(hp2).loadreg(1, taicpu(p).oper[0]^.reg);
                     taicpu(hp2).opsize := NewSize;

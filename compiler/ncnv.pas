@@ -1320,6 +1320,11 @@ implementation
       begin
          result:=nil;
          sa:='';
+         { The character expression is typed. Fold it before lowering the
+           conversion to a call that allocates a temporary string. }
+         if (cs_opt_level3 in current_settings.optimizerswitches) and
+            (left.nodetype=typeconvn) and (ttypeconvnode(left).convtype=tc_int_2_int) then
+           doinlinesimplify(left);
          if (left.nodetype=ordconstn) and
             ((tstringdef(resultdef).stringtype in [st_widestring,st_unicodestring,st_ansistring]) or
              (torddef(left.resultdef).ordtype in [uchar,uwidechar])) then
@@ -4107,6 +4112,16 @@ implementation
 
           ordconstn :
             begin
+              { Every integer in this interval is exact even in Single,
+                independently of the active rounding mode. }
+              if forinline and (convtype=tc_int_2_real) and is_integer(left.resultdef) and
+                 (is_single(resultdef) or is_double(resultdef)) and
+                 (tordconstnode(left).value>=-16777216) and (tordconstnode(left).value<=16777216) then
+                begin
+                  result:=typecheck_int_to_real;
+                  include(result.transientflags,tnf_runtime_expression);
+                  exit;
+                end;
               { ordinal constants can be directly converted }
               { but not char to char because it is a widechar to char or via versa }
               { which needs extra code to do the code page transistion             }

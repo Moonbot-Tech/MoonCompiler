@@ -39,8 +39,8 @@ map. A successful retry never turns a failed build into a pass.
 
 ## Coverage and independent checks
 
-The default generates 34,948 procedures, each exercised with 19 input triples.
-That is 664,012 result rows per mode. The generator rejects repeated bodies
+The default generates 35,527 procedures, each exercised with 19 input triples.
+That is 675,013 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |

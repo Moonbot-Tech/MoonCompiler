@@ -53,6 +53,35 @@ unit optloadmodifystore;
 
     function try_opt_assignmentnode(assignmentnode: tassignmentnode): tnode;
 {$ifndef llvm}
+{$ifdef x86_64}
+      function can_shift_in_place(op: tshlshrnode; dest: tnode): boolean;
+        var
+          n: tnode;
+        function ignores_bit_5(x: tnode): boolean;
+          begin
+            result:=is_constintnode(x) and ((tordconstnode(x).value.uvalue and 32)=0);
+          end;
+        begin
+          if dest.resultdef.size>=op.resultdef.size then
+            exit(dest.resultdef.size=op.resultdef.size);
+          n:=op.right;
+          while (n.nodetype=typeconvn) and (ttypeconvnode(n).convtype=tc_int_2_int) do
+            n:=ttypeconvnode(n).left;
+          { SHR cannot discard the sign fill, except when extracting the
+            sign itself: logical shift by 63 becomes logical shift by 31. }
+          if (op.nodetype=shrn) and is_signed(dest.resultdef) then
+            exit((dest.resultdef.size=4) and (op.resultdef.size=8) and is_constintnode(n) and
+              ((tordconstnode(n).value.uvalue and 63)=63));
+          if op.resultdef.size<=4 then
+            exit(true);
+          { 64-bit shifts mask counts by 63. The others mask by 31. Both
+            low parts are also zero when the smaller count clears dest. }
+          result:=(op.resultdef.size=8) and
+            (ignores_bit_5(n) or
+             (is_constintnode(n) and ((tordconstnode(n).value.uvalue and 31)>=8*dest.resultdef.size)) or
+             ((n.nodetype=andn) and (ignores_bit_5(taddnode(n).right) or ignores_bit_5(taddnode(n).left))));
+        end;
+{$endif x86_64}
       var
         newinlinenodetype: tinlinenumber;
 {$endif llvm}
@@ -402,7 +431,11 @@ unit optloadmodifystore;
 {$if not defined(cpu64bitalu) and not defined(cpucg64shiftsupport)}
                not(is_64bitint(ttypeconvnode(right).left.resultdef)) and
 {$endif}
+{$ifdef x86_64}
+               can_shift_in_place(tshlshrnode(ttypeconvnode(right).left),right) and
+{$else}
                (right.resultdef.size<=ttypeconvnode(right).left.resultdef.size) and
+{$endif}
                (tshlshrnode(ttypeconvnode(right).left).left.nodetype=typeconvn) and
                (ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).convtype=tc_int_2_int) and
                are_equal_ints(right.resultdef,ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left.resultdef) and

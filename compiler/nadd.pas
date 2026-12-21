@@ -1275,7 +1275,7 @@ const
              result:=t;
              exit;
           end
-        else if cmp_of_disjunct_ranges(res) then
+        else if forinline and cmp_of_disjunct_ranges(res) then
           begin
             if res then
               t:=Cordconstnode.create(1,pasbool1type,true)
@@ -1312,7 +1312,8 @@ const
                         call, an atomic operation, a volatile access or an
                         exception the program asked for carried by the other
                         operand; a read whose value is not needed goes. }
-                      if not might_have_sideeffects(left,[mhs_exceptions]) then
+                      if (forinline or not (cs_check_overflow in localswitches)) and
+                         not might_have_sideeffects(left,[mhs_exceptions]) then
                         result:=cordconstnode.create(0,resultdef,true);
                     end
                   else
@@ -1321,10 +1322,11 @@ const
               end
 
             else if (tordconstnode(right).value = 1) and (nodetype=muln) then
-              { insert type conversion in case it is a 32*32 to 64 bit multiplication optimization,
-                the type conversion does not hurt because it is normally removed later on
-              }
-              result := ctypeconvnode.create_internal(PruneKeepLeft(),resultdef)
+              { Only a widening multiplication needs a conversion. }
+              if left.resultdef=resultdef then
+                result:=PruneKeepLeft()
+              else
+                result:=ctypeconvnode.create_internal(PruneKeepLeft(),resultdef)
 
             { try to fold
                           op                         op
@@ -2299,7 +2301,8 @@ const
 
             if is_integer(ld) and is_integer(rd) then
               begin
-                if (cs_opt_level3 in current_settings.optimizerswitches) and
+                { Fold identities only after the enclosing expression is typed. }
+                if forinline and (cs_opt_level3 in current_settings.optimizerswitches) and
                    left.isequal(right) and
                    { x and x, x or x keep one of the two evaluations of x,
                      the other identities keep none }
@@ -3224,6 +3227,14 @@ const
             inserttypeconv(left,cwidestringtype);
           end;
 
+        if (m_delphi in current_settings.modeswitches) and
+           (nodetype in [equaln,unequaln,gtn,gten,ltn,lten]) then
+          begin
+            if is_unsigned_divmod_value(left) and is_delphi_uint64_adopting_const(right) then
+              inserttypeconv_explicit(left,u64inttype)
+            else if is_unsigned_divmod_value(right) and is_delphi_uint64_adopting_const(left) then
+              inserttypeconv_explicit(right,u64inttype);
+          end;
         { load easier access variables }
         rd:=right.resultdef;
         ld:=left.resultdef;

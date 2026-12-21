@@ -6741,7 +6741,7 @@ implementation
        differs in sign or underflows between their implementations; an
        underflow inside a routine whose result is ordinary - genmath's Sin
        squares a tiny argument - belongs to the routine and is not kept); Min
-       and Max select as minsd and maxsd do; Round, FMA and float128 stay at
+       and Max select as minsd and maxsd do; Fractional Round, FMA and float128 stay at
        run time. }
      function tinlinenode.fold_runtime_real_const: tnode;
        var
@@ -6774,7 +6774,7 @@ implementation
              include(result.transientflags,tnf_runtime_expression);
              exit;
            end;
-         if not(inlinenumber in [in_sqr_real,in_sqrt_real,in_trunc_real,in_exp_real,in_ln_real,
+         if not(inlinenumber in [in_sqr_real,in_sqrt_real,in_trunc_real,in_round_real,in_exp_real,in_ln_real,
               in_sin_real,in_cos_real,in_arctan_real,in_frac_real,in_int_real]) or
             (left.nodetype<>realconstn) then
            exit;
@@ -6810,10 +6810,12 @@ implementation
                    value:=sqrt(value);
                end;
              end;
-           in_trunc_real:
+           in_trunc_real,in_round_real:
              begin
                { cvttsd2si and fistp give the integer indefinite outside Int64 }
                if not((value>=-9223372036854775808.0) and (value<9223372036854775808.0)) then
+                 exit;
+               if (inlinenumber=in_round_real) and (frac(value)<>0) then
                  exit;
                result:=cordconstnode.create(trunc(value),s64inttype,true);
                exit;

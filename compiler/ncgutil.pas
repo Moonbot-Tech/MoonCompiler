@@ -248,9 +248,9 @@ implementation
          current_filepos:=p.fileinfo;
          if is_boolean(p.resultdef) then
            begin
-              if is_constboolnode(p) then
+              if p.location.loc=LOC_CONSTANT then
                 begin
-                   if Tordconstnode(p).value.uvalue<>0 then
+                   if p.location.value64<>0 then
                      cg.a_jmp_always(list,truelabel)
                    else
                      cg.a_jmp_always(list,falselabel)

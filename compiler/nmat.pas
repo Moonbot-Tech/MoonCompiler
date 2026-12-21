@@ -122,6 +122,11 @@ interface
        cunaryplusnode : tunaryplusnodeclass = tunaryplusnode;
        cnotnode : tnotnodeclass = tnotnode;
 
+    { Mixed Delphi div/mod has an Int64 expression type for overloads
+      and output. The next division or comparison with an untyped constant
+      still sees the unsigned arithmetic value until an explicit cast. }
+    function is_unsigned_divmod_value(n: tnode): boolean;
+
 implementation
 
     uses
@@ -139,6 +144,12 @@ implementation
                               TMODDIVNODE
  ****************************************************************************}
 
+
+    function is_unsigned_divmod_value(n: tnode): boolean;
+      begin
+        result:=(n.nodetype in [modn,divn]) and is_s64bitint(n.resultdef) and
+          not (nf_explicit in n.flags) and is_u64bitint(tmoddivnode(n).left.resultdef);
+      end;
 
     constructor tmoddivnode.create(t:tnodetype;l,r : tnode);
       begin
@@ -181,9 +192,9 @@ implementation
                   exit;
                 { Delphi chooses the promoted operation type below. Keep the
                   live identity node until that type has been selected. }
-                if (m_delphi in current_settings.modeswitches) and
-                   not assigned(resultdef) and
-                   not is_constintnode(left) then
+                if (m_delphi in current_settings.modeswitches) and not forinline and not is_constintnode(left) and
+                   (not assigned(resultdef) or (is_u64bitint(left.resultdef) and is_s64bitint(resultdef)) or
+                    ((nodetype=modn) and (cs_check_overflow in localswitches))) then
                   exit;
                 case nodetype of
                   modn:
@@ -197,6 +208,8 @@ implementation
                   else
                     internalerror(2019050518);
                 end;
+                if assigned(resultdef) and (result.resultdef<>resultdef) then
+                  inserttypeconv_explicit(result,resultdef);
                 exit;
               end;
             if rv = 0 then
@@ -208,6 +221,11 @@ implementation
                 { recover }
                 tordconstnode(right).value := 1;
               end;
+            { For a live UInt64 dividend Delphi interprets -1 as High(UInt64).
+              Leave literal expressions to the source constant evaluator. }
+            if (rv=-1) and (m_delphi in current_settings.modeswitches) and not assigned(resultdef) and
+               (is_u64bitint(left.resultdef) or is_unsigned_divmod_value(left)) and not is_constintnode(left) then
+              exit;
             { the following simplification is also required for correctness
               on x86, as its transformation of divisions by constants to
               multiplications and shifts does not handle -1 correctly }
@@ -236,7 +254,8 @@ implementation
             if (nodetype=divn) and (left.nodetype=divn) and is_constintnode(tmoddivnode(left).right) and
               { we need a type and the types must be consistent }
               assigned(resultdef) and
-              (compare_defs(resultdef,left.resultdef,nothingn)=te_exact) then
+              (compare_defs(resultdef,left.resultdef,nothingn)=te_exact) and
+              (is_signed(tmoddivnode(left).left.resultdef)=is_signed(left.resultdef)) then
               begin
                 { Combining nested constant divisors is valid only when their
                   product is representable in the division domain.  Building
@@ -392,7 +411,8 @@ implementation
          { Delphi evaluates div/mod with a UInt64 operand in the UInt64
            domain, even when the other ordinary integer operand is signed. }
          if (m_delphi in current_settings.modeswitches) and
-            ((ld.ordtype=u64bit) or (rd.ordtype=u64bit)) and
+            ((ld.ordtype=u64bit) or (rd.ordtype=u64bit) or
+             is_unsigned_divmod_value(left) or is_unsigned_divmod_value(right)) and
             not is_128bitint(left.resultdef) and
             not is_128bitint(right.resultdef) then
            begin
@@ -409,8 +429,9 @@ implementation
                 resultdef:=s64inttype
               else
                 resultdef:=u64inttype;
-              inserttypeconv(left,u64inttype);
-              inserttypeconv(right,u64inttype);
+              { This conversion reinterprets the operand bits, also under R+. }
+              inserttypeconv_explicit(left,u64inttype);
+              inserttypeconv_explicit(right,u64inttype);
            end
          else if (rd.ordtype in [u8bit,u16bit,u32bit,u64bit,u128bit]) and
             ((is_constintnode(left) and
@@ -876,7 +897,7 @@ implementation
                     result:=cshlshrnode.create(shrn,left,right)
                   end;
               end
-            else if is_signed(resultdef) then    { signed modulus }
+            else if is_signed(left.resultdef) then    { signed modulus }
               begin
                 if (cs_opt_size in current_settings.optimizerswitches) then
                   exit;
@@ -928,6 +949,8 @@ implementation
               begin
                 tordconstnode(right).value.uvalue:=qword((qword(1) shl power)-1);
                 result := caddnode.create(andn,left,right);
+                if is_signed(resultdef) then
+                  result:=ctypeconvnode.create_internal(result,resultdef);
               end;
             { left and right are reused }
             left := nil;
@@ -943,7 +966,7 @@ implementation
           already folded by simplify. }
         if (right.nodetype = ordconstn) and
           (nodetype=modn) and
-          is_signed(resultdef) and
+          is_signed(left.resultdef) and
           not(mdnf_isomod in moddivnodeflags) and
           not is_128bit(resultdef) and
           not use_moddiv64bitint_helper and
@@ -1399,6 +1422,8 @@ implementation
              wrapped:=v.overflow or (v<folddef.low) or (v>folddef.high);
              if wrapped and (cs_check_overflow in localswitches) then
                begin
+                 if forinline then
+                   exit;
                  Message(parser_e_arithmetic_operation_overflow);
                  { Recover }
                  result:=genintconstnode(0);
@@ -1411,7 +1436,7 @@ implementation
                  v.overflow:=false;
                  result:=cordconstnode.create(v,folddef,false);
                end
-             else if (m_delphi in current_settings.modeswitches) and
+             else if not forinline and (m_delphi in current_settings.modeswitches) and
                      not is_128bitint(folddef) then
                begin
                  range_to_type(v,v,foldbasedef);
@@ -1841,7 +1866,6 @@ implementation
     function tnotnode.simplify(forinline : boolean):tnode;
       var
         v : tconstexprint;
-        t : tnode;
         def : tdef;
       begin
         result:=nil;
@@ -1877,22 +1901,11 @@ implementation
              def:=left.resultdef;
              if not calc_not_ordvalue(v,def) then
                CGMessage(type_e_mismatch);
-             { not-nodes are not range checked by the code generator -> also
-               don't range check while inlining; the resultdef is a bit tricky
-               though: the node's resultdef gets changed in most cases compared
-               to left, but the not-operation itself is carried out in the code
-               generator using the size of left
-               }
-             if not(forinline) then
-               t:=cordconstnode.create(v,def,false)
-             else
-               begin
-                 { cut off the value if necessary }
-                 t:=cordconstnode.create(v,left.resultdef,false);
-                 { now convert to node's resultdef }
-                 inserttypeconv_explicit(t,def);
-               end;
-             result:=t;
+             { Keep the type already selected for a runtime NOT. A source
+               constant still follows calc_not_ordvalue's promotion rules. }
+             if forinline then
+               def:=resultdef;
+             result:=cordconstnode.create(v,def,false);
              exit;
           end;
       end;
