@@ -24,3 +24,10 @@ multiple units and reversal to the original sources. Runtime values must match
 each phase; an immediate unchanged rebuild must reuse the fixture PPUs. Initial
 PPUs and per-phase compiler/runtime logs remain in the output directory. Each
 process has a 60-second timeout.
+
+The mode checks compile each caller once with a dependency's source and
+again with only its PPU. Both executables must report the caller's own
+language and Unicode markers. MacPas also checks that explicit interface
+macros reach the caller while compiler-generated mode changes stay local.
+Rebuild old PPUs from source when upgrading. A PPU may already contain
+code selected by a wrong conditional or an unwanted exported macro.

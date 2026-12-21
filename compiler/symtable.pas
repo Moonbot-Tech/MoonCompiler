@@ -327,6 +327,7 @@ interface
        tmacrosymtable = class(tstoredsymtable)
        public
           constructor create(exported: boolean);
+          destructor destroy; override;
        end;
 
        { tenumsymtable }
@@ -3243,6 +3244,16 @@ implementation
         symtablelevel:=main_program_level;
       end;
 
+    destructor tmacrosymtable.destroy;
+      begin
+        { Linking can still query macros after the imported MacPas units
+          have been unloaded. The search stack only borrows these tables. }
+        if (symtabletype=exportedmacrosymtable) and assigned(macrosymtablestack) then
+          macrosymtablestack.remove(self);
+        inherited destroy;
+      end;
+
+
 {****************************************************************************
                           TEnumSymtable
 ****************************************************************************}
@@ -5535,6 +5546,7 @@ implementation
            begin
              Message1(parser_c_macro_undefined,mac.name);
              mac.defined:=false;
+             mac.is_c_macro:=false;
              mac.is_compiler_var:=false;
              { delete old definition }
              mac.free_buftext;

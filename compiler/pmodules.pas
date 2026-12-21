@@ -1437,7 +1437,8 @@ implementation
 
     procedure copy_macro(p:TObject; arg:pointer);
       begin
-        TModule(arg).globalmacrosymtable.insertsym(tmacro(p).getcopy);
+        if not (sp_internal in tmacro(p).symoptions) then
+          TModule(arg).globalmacrosymtable.insertsym(tmacro(p).getcopy);
       end;
 
     function try_consume_hintdirective(var moduleopt:tmoduleoptions; var deprecatedmsg:pshortstring):boolean;

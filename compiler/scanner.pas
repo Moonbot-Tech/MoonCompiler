@@ -444,6 +444,56 @@ implementation
       end;
 
 
+    procedure SetModeMacro(const name:string; enabled:boolean);
+      var
+        mac : tmacro;
+      begin
+        { Command-line macros are shared by all modules. A directive may
+          shadow them locally, but must not modify them or export a mode
+          change to MacPas clients. }
+        if assigned(current_module) then
+          begin
+            mac:=tmacro(search_macro(name));
+            if (assigned(mac) and mac.defined)=enabled then
+              exit;
+            if not assigned(mac) or (mac.owner<>current_module.localmacrosymtable) then
+              begin
+                mac:=tmacro.create(name);
+                current_module.localmacrosymtable.insertsym(mac);
+              end;
+            include(mac.symoptions,sp_internal);
+          end;
+        if enabled then
+          def_system_macro(name)
+        else
+          undef_system_macro(name);
+      end;
+
+
+    procedure SetLanguageMacro(const switches:tmodeswitches; enabled:boolean);
+      begin
+        { The Unleashed set includes m_objfpc. }
+        if m_unleashed in switches then
+          SetModeMacro('FPC_UNLEASHED',enabled)
+        else if m_delphi in switches then
+          SetModeMacro('FPC_DELPHI',enabled)
+        else if m_tp7 in switches then
+          SetModeMacro('FPC_TP',enabled)
+        else if m_objfpc in switches then
+          SetModeMacro('FPC_OBJFPC',enabled)
+{$ifdef gpc_mode}
+        else if m_gpc in switches then
+          SetModeMacro('FPC_GPC',enabled)
+{$endif}
+        else if m_mac in switches then
+          SetModeMacro('FPC_MACPAS',enabled)
+        else if m_iso in switches then
+          SetModeMacro('FPC_ISO',enabled)
+        else if m_extpas in switches then
+          SetModeMacro('FPC_EXTENDEDPASCAL',enabled);
+      end;
+
+
     Procedure HandleModeSwitches(switch: tmodeswitch; changeInit: boolean);
       begin
         { turn ansi/unicodestrings on by default ? (only change when this
@@ -470,25 +520,15 @@ implementation
                 include(current_settings.localswitches,cs_refcountedstrings);
                 if changeinit then
                   include(init_settings.localswitches,cs_refcountedstrings);
-                if m_default_unicodestring in current_settings.modeswitches then
-                  begin
-                    def_system_macro('FPC_UNICODESTRINGS');
-                    def_system_macro('UNICODE');
-                  end
-                else
-                  begin
-                    undef_system_macro('FPC_UNICODESTRINGS');
-                    undef_system_macro('UNICODE');
-                  end;
               end
             else
               begin
                 exclude(current_settings.localswitches,cs_refcountedstrings);
                 if changeinit then
                   exclude(init_settings.localswitches,cs_refcountedstrings);
-                undef_system_macro('FPC_UNICODESTRINGS');
-                undef_system_macro('UNICODE');
               end;
+            SetModeMacro('FPC_UNICODESTRINGS',m_default_unicodestring in current_settings.modeswitches);
+            SetModeMacro('UNICODE',m_default_unicodestring in current_settings.modeswitches);
           end;
 
         { turn inline on by default ? }
@@ -843,46 +883,8 @@ implementation
              end;
 {$endif i8086}
 
-            { Undefine old symbol }
-            if (m_unleashed in oldmodeswitches) then
-              undef_system_macro('FPC_UNLEASHED')
-            else if (m_delphi in oldmodeswitches) then
-              undef_system_macro('FPC_DELPHI')
-            else if (m_tp7 in oldmodeswitches) then
-              undef_system_macro('FPC_TP')
-            else if (m_objfpc in oldmodeswitches) then
-              undef_system_macro('FPC_OBJFPC')
-{$ifdef gpc_mode}
-            else if (m_gpc in oldmodeswitches) then
-              undef_system_macro('FPC_GPC')
-{$endif}
-            else if (m_mac in oldmodeswitches) then
-              undef_system_macro('FPC_MACPAS')
-            else if (m_iso in oldmodeswitches) then
-              undef_system_macro('FPC_ISO')
-            else if (m_extpas in oldmodeswitches) then
-              undef_system_macro('FPC_EXTENDEDPASCAL');
-
-            { define new symbol in unleashed,delphi,objfpc,tp,gpc,macpas mode }
-            { m_unleashed first: the unleashed set includes m_objfpc }
-            if (m_unleashed in current_settings.modeswitches) then
-              def_system_macro('FPC_UNLEASHED')
-            else if (m_delphi in current_settings.modeswitches) then
-              def_system_macro('FPC_DELPHI')
-            else if (m_tp7 in current_settings.modeswitches) then
-              def_system_macro('FPC_TP')
-            else if (m_objfpc in current_settings.modeswitches) then
-              def_system_macro('FPC_OBJFPC')
-{$ifdef gpc_mode}
-            else if (m_gpc in current_settings.modeswitches) then
-              def_system_macro('FPC_GPC')
-{$endif}
-            else if (m_mac in current_settings.modeswitches) then
-              def_system_macro('FPC_MACPAS')
-            else if (m_iso in current_settings.modeswitches) then
-              def_system_macro('FPC_ISO')
-            else if (m_extpas in current_settings.modeswitches) then
-              def_system_macro('FPC_EXTENDEDPASCAL');
+           SetLanguageMacro(oldmodeswitches,false);
+           SetLanguageMacro(current_settings.modeswitches,true);
          end;
 
         SetCompileMode:=b;
@@ -2887,6 +2889,7 @@ type
             mac.free_buftext;
           end;
         Message1(parser_c_macro_defined,mac.name);
+        exclude(mac.symoptions,sp_internal);
         mac.is_used:=true;
         if (cs_support_macro in current_settings.moduleswitches) then
           begin
@@ -2990,6 +2993,7 @@ type
             mac.free_buftext;
           end;
         Message1(parser_c_macro_defined,mac.name);
+        exclude(mac.symoptions,sp_internal);
         mac.is_used:=true;
 
         { key words are never substituted }
@@ -3058,6 +3062,7 @@ type
              mac.free_buftext;
           end;
         Message1(parser_c_macro_undefined,mac.name);
+        exclude(mac.symoptions,sp_internal);
         mac.is_used:=true;
       end;
 
