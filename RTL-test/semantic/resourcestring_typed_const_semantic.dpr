@@ -1,4 +1,4 @@
-program resourcestring_typed_const_semantic;
+﻿program resourcestring_typed_const_semantic;
 
 { Delphi accepts resourcestring references in typed string constants.  The
   static image receives the resourcestring default text.  FPC additionally
@@ -26,12 +26,20 @@ type
 resourcestring
   RSFirst = 'first %s';
   RSSecond = 'second';
+  RSAscii = 'Y';
+  RSLetter = 'Я';
+  RSHangul = '예';
+  RSByte = #$DF;
+  RSWide = #$00DF;
+  RSZero = #0;
+  RSPair = '🙂';
 
 const
   States: array[TState] of string = (
     RSFirst,
     RSSecond);
   LocalUnicode: UnicodeString = RSFirst;
+  LocalSingle: UnicodeString = RSLetter;
   LocalAnsi: AnsiString = RSSecond;
   LocalWide: WideString = RSSecond;
 
@@ -58,6 +66,15 @@ end;
 begin
   FailCount := 0;
 
+  Check('ASCII', RSAscii, 'Y');
+  Check('quoted Cyrillic', RSLetter, #$042F);
+  Check('quoted Hangul', RSHangul, #$C608);
+  Check('source byte', RSByte, #$DF);
+  Check('wide escape', RSWide, #$00DF);
+  Check('embedded zero', RSZero, #0);
+  Check('surrogate pair', RSPair, #$D83D#$DE42);
+  Check('single local constant', LocalSingle, #$042F);
+  Check('single imported constant', RemoteSingle, #$042F);
   Check('local array first', States[stFirst], 'first %s');
   Check('local array second', States[stSecond], 'second');
   Check('local unicode', LocalUnicode, 'first %s');
@@ -72,8 +89,13 @@ begin
   Check('PPU wide', string(RemoteWide), 'remote second');
 
 {$ifdef FPC}
+  Check('CP1251 byte', RemoteByte, #$042F);
+  Check('unused CP1251 byte', RemoteGap, #$0098);
   SetResourceStrings(@Translate, nil);
 
+  Check('translated character', RSLetter, 'x-'#$042F);
+  Check('translated local character constant', LocalSingle, 'x-'#$042F);
+  Check('translated imported character constant', RemoteSingle, 'x-'#$042F);
   Check('translated local array', States[stFirst], 'x-first %s');
   Check('translated local unicode', LocalUnicode, 'x-first %s');
   Check('static local ansi', string(LocalAnsi), 'second');

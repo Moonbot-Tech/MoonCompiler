@@ -65,7 +65,7 @@ implementation
        { symtable }
        symconst,symbase,symcpu,symcreat,defutil,defcmp,symtable,symutil,
        { pass 1 }
-       ninl,ncon,nobj,ngenutil,nld,nmem,ncal,nset,nbas,nflw,nmat,pass_1,
+       ninl,ncon,ncnv,nobj,ngenutil,nld,nmem,ncal,nset,nbas,nflw,nmat,pass_1,
        { parser }
        scanner,
        pbase,pexpr,ptype,ptconst,pdecsub,pdecvar,pdecobj,pgenutil,pparautl,
@@ -1987,6 +1987,10 @@ implementation
                 begin
                    consume(_EQ);
                    p:=comp_expr([ef_accept_equal]);
+                   { A single UTF-16 code unit is a character node. Use the
+                     normal string path, including UTF-8 encoding for the IDE. }
+                   if is_constwidecharnode(p) then
+                     inserttypeconv(p,cunicodestringtype);
                    storetokenpos:=current_tokenpos;
                    current_tokenpos:=filepos;
                    sym:=nil;
@@ -2006,7 +2010,11 @@ implementation
                                   begin
                                   initwidestring(pw);
                                   setlengthwidestring(pw,1);
-                                  pw.data[0]:=tordconstnode(p).value.svalue;
+                                  { The scanner can store a quoted character as an ANSI byte.
+                                    An unused code page slot maps to $FFFF, so keep its byte. }
+                                  pw.data[0]:=asciichar2unicode(chr(tordconstnode(p).value.uvalue));
+                                  if pw.data[0]=$FFFF then
+                                    pw.data[0]:=tordconstnode(p).value.uvalue;
                                   sym:=cconstsym.create_wstring(orgname,constwresourcestring,pw);
                                   end;
                              end
