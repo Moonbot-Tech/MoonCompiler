@@ -15306,7 +15306,8 @@ unit aoptx86;
                                     (taicpu(next).oper[1]^.typ <> top_reg) or
                                     { Must write to a register }
                                     (taicpu(next).oper[0]^.typ <> top_const) or
-                                    (taicpu(next).oper[0]^.val = $80000000) then
+                                    (taicpu(next).oper[0]^.val = $80000000) or
+                                    (taicpu(next).oper[0]^.val = Low(LongInt)) then
                                     { Can't subtract a register with LEA - also
                                       check that the value isn't -2^31, as this
                                       can't be negated }
@@ -19193,8 +19194,11 @@ unit aoptx86;
 
               Breaks the dependency chain and potentially permits the removal of
               a CMP instruction if one follows.
+              Negating the smallest signed immediate would require a
+              displacement of +2147483648, which LEA cannot encode.
             }
-            if MatchInstruction(hp1, A_MOV, [taicpu(p).opsize]) and
+            if (taicpu(p).oper[0]^.val <> Low(LongInt)) and
+              MatchInstruction(hp1, A_MOV, [taicpu(p).opsize]) and
               (taicpu(hp1).oper[1]^.typ = top_reg) and
               MatchOperand(taicpu(hp1).oper[0]^, taicpu(p).oper[1]^.reg) and
               (
