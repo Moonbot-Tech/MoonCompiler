@@ -15,7 +15,7 @@
 - Compiling another unit no longer changes the caller's language or Unicode
   conditionals. Single-character resource strings retain their character
   in both the Unicode and byte RTL profiles.
-- The Mega computation suite now exercises 35,566 procedures per optimization
+- The Mega computation suite now exercises 37,000 procedures per optimization
   level on Win64 and Linux x86-64.
 - The minimum MoonORMot version remains 19.
 

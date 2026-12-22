@@ -18,7 +18,7 @@ python3 tests/mega/computation/run.py /path/to/fpc /path/to/moon-base.cfg /tmp/m
 python tests/mega/computation/run.py $Compiler $Config $NewOutputDir
 ```
 
-The default runs all 63 programs at O2 and O3. Repeat `--option` to select modes,
+The default runs all 69 programs at O2 and O3. Repeat `--option` to select modes,
 for example `--option O- --option O2`. Passing `--seed 4` runs only the mixed
 program for seed 4. Additional `--seed` arguments select more such programs.
 Use the same Python version to regenerate a specific random sequence.
@@ -39,12 +39,15 @@ map. A successful retry never turns a failed build into a pass.
 
 ## Coverage and independent checks
 
-The default generates 35,566 procedures, each exercised with 19 input triples.
-That is 675,754 result rows per mode. The generator rejects repeated bodies
+The default generates 37,000 procedures, each exercised with 19 input triples.
+That is 703,000 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |
 | --- | --- |
+| `ordering`, `evaluations` | [consumers.py](consumers.py) checks all six relations in both directions and counts calls and exceptions in complete and short-circuit expressions. |
+| `narrowcmp`, `quotientpeers` | Compare zero-extended values before and after arithmetic, including a live result. Use constants and variables in mixed division and compare the result against narrower signed and unsigned values. |
+| `versions`, `shiftjoins` | Observe every copy of a floating-point extremum after independent updates and calls. Check shifts before narrowing, after a packed store and at a subsequent branch. |
 | `bounds` | Check inclusive ranges and their complements for all integer widths, reversed operands, redundant limits, unchecked assignments outside subranges, overflow and division by zero. |
 | `snapshots` | Copy a selected value into several locals, then update them separately across calls. Compare the sum and a position-weighted sum to catch lost copies and swapped values. |
 | `transforms`, `totals` | Run the same calculations in loops, arrays and long sequences of scalar operations. Python checks all 8, 16 or 32 Walsh–Hadamard coefficients by direct signed dot products. Sums of up to 63 terms use linear and balanced expressions. The reference for `n * sum(x*x) - sum(x)^2` adds squared pairwise differences. |

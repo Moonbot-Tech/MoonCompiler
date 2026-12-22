@@ -2870,20 +2870,15 @@ const
         change      : boolean;
 {$endif}
 
-        { Compare a nonnegative subrange by storage value against nonnegative
-          bounds. A signed peer must still be able to represent negatives. }
+        { Delphi treats a signed Int64 subrange as Int64, even when
+          the lower bound is nonnegative. Keep signed peers signed. }
         procedure normalize_comparison_operand(var n: tnode; bound: tnode);
           begin
             if is_signed(n.resultdef) then
               exit;
-            if is_signed(bound.resultdef) and not (is_constintnode(bound) and (tordconstnode(bound).value>=0)) then
-              begin
-                { The Int64 path leaves s64bit operands in place. Give the
-                  comparison the signed base type rather than a positive low. }
-                if torddef(n.resultdef).ordtype=s64bit then
-                  inserttypeconv(n,s64inttype);
-              end
-            else
+            if (torddef(n.resultdef).ordtype=s64bit) and not is_u64bitint(bound.resultdef) then
+              inserttypeconv_explicit(n,s64inttype)
+            else if not is_signed(bound.resultdef) or (is_constintnode(bound) and (tordconstnode(bound).value>=0)) then
               case torddef(n.resultdef).ordtype of
                 s32bit: inserttypeconv(n,u32inttype);
                 s64bit: inserttypeconv(n,u64inttype);
@@ -3272,10 +3267,14 @@ const
                 normalize_comparison_operand(left,right);
                 normalize_comparison_operand(right,left);
               end;
-            if is_unsigned_divmod_value(left) and is_delphi_uint64_adopting_const(right) then
-              inserttypeconv_explicit(left,u64inttype)
-            else if is_unsigned_divmod_value(right) and is_delphi_uint64_adopting_const(left) then
-              inserttypeconv_explicit(right,u64inttype);
+            { Mixed UInt64 div/mod exposes Int64 but compares with narrower
+              integer operands in the unsigned arithmetic domain. }
+            if (is_unsigned_divmod_value(left) and is_integer(right.resultdef) and (right.resultdef.size<8)) or
+               (is_unsigned_divmod_value(right) and is_integer(left.resultdef) and (left.resultdef.size<8)) then
+              begin
+                inserttypeconv_explicit(left,u64inttype);
+                inserttypeconv_explicit(right,u64inttype);
+              end;
           end;
         { load easier access variables }
         rd:=right.resultdef;

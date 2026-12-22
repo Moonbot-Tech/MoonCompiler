@@ -14,6 +14,7 @@ from pathlib import Path
 from random import Random
 
 from compositions import COMPOSITIONS
+from consumers import CONSUMERS
 from horizons import HORIZONS
 from lifetimes import LIFETIMES
 from programs import generated
@@ -1045,12 +1046,15 @@ type
   TWide = 0..(UInt128(1) shl 72);
 var
   Index: TIndex;
+  Zero: Int64;
   V: TWide;
 begin
   Index := A;
+  Zero := 0;
   V := UInt128(A) shl 64;
-  Emit(Ord(V < 0) + 2 * Ord(Index = High(UInt64)), Ord(V > High(TWide)) + 2 * Ord(Index < High(UInt64)));
-end;""", [(2 * int(a == high), int(a > 256) + 2 * int(a < high)) for a, _, _ in samples(t)]
+  WriteLn(Ord(V < 0), ' ', Ord(V > High(TWide)), ' ', Ord(Index = High(UInt64)), ' ',
+          Ord(Index < High(UInt64)), ' ', Ord(Index < 0), ' ', Ord(Index < Zero));
+end;""", [(0, int(a > 256), int(a == high), int(a < high), int(a >= 2**63), int(a >= 2**63)) for a, _, _ in samples(t)]
         yield """{$R+}
 procedure Form(A, B: UInt64; K: Integer);
 type
@@ -1325,7 +1329,7 @@ def replays(t):
 
 
 # Pin the number of distinct procedure bodies before assigning their generated names.
-EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS}
+EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS, **CONSUMERS}
 FAMILIES = {
     **EXTENSIONS,
     generated: 1024, replays: 512, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,

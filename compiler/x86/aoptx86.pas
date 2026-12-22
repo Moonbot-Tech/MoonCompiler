@@ -14556,7 +14556,11 @@ unit aoptx86;
                         (taicpu(hp1).oper[0]^.val > SignedLowerLimit) or
                         (taicpu(hp1).oper[0]^.val < SignedLowerLimitBottom)
                       ) and
-                      FlagsReadBySignedCondition(p, hp1)
+                      { Equality and unsigned order also require a common
+                        domain. Byte 255 and -1 collide after narrowing. }
+                      (FlagsReadBySignedCondition(p, hp1) or
+                       ((taicpu(hp1).opcode=A_CMP) and
+                        ((TestValMin<0) or (taicpu(hp1).oper[0]^.val<0))))
                     ) then
                     Break;
 
@@ -20402,18 +20406,25 @@ unit aoptx86;
 
     function TX86AsmOptimizer.PostPeepholeOptMovzx(var p : tai) : Boolean;
 
-      function ConstInRange(const Val: TCGInt; const OpSize: TOpSize): Boolean;
+      function CanMoveCompare(check: taicpu): Boolean;
+        var
+          src: TOpSize;
+          value: TCGInt;
         begin
-          case OpSize of
-            S_B, S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}:
-              Result := (Val <= $FF) and (Val >= -128);
-            S_W, S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}:
-              Result := (Val <= $FFFF) and (Val >= -32768);
-            S_L{$ifdef x86_64}, S_LQ{$endif x86_64}:
-              Result := (Val <= $FFFFFFFF) and (Val >= -2147483648);
-            else
-              Result := True;
-          end;
+          src:=reg2opsize(taicpu(p).oper[0]^.reg);
+          if check.opsize=src then
+            exit(true);
+          if check.opsize<src then
+            exit(false);
+          { Comparing before zero extension must not truncate an immediate
+            or turn a positive value into a negative one for a signed jump. }
+          if check.opcode=A_CMP then
+            begin
+              value:=check.oper[0]^.val;
+              if (value<0) or (value>$FFFF) or ((src=S_B) and (value>$FF)) then
+                exit(false);
+            end;
+          result:=not FlagsReadBySignedCondition(p,check);
         end;
 
       var
@@ -20445,28 +20456,16 @@ unit aoptx86;
             if
               (
                 (
-                  (taicpu(hp1).opcode = A_CMP) and MatchOpType(taicpu(hp1), top_const, top_reg) and
-                  ConstInRange(taicpu(hp1).oper[0]^.val, taicpu(p).opsize)
+                  (taicpu(hp1).opcode = A_CMP) and MatchOpType(taicpu(hp1), top_const, top_reg)
                 ) or (
                   { If MatchOperand returns True, they must both be registers }
                   (taicpu(hp1).opcode = A_TEST) and MatchOperand(taicpu(hp1).oper[0]^, taicpu(hp1).oper[1]^)
                 )
               ) and
+              (taicpu(p).opsize in [S_BW,S_BL,S_WL]) and
               (reg2opsize(taicpu(hp1).oper[1]^.reg) <= reg2opsize(taicpu(p).oper[1]^.reg)) and
               SuperRegistersEqual(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[1]^.reg) and
-              (
-                { Reordering alone is fine, but narrowing the comparison makes
-                  SF/OF reflect the smaller size, where the zero-extended value
-                  and constants such as 192 change sign, so it must not feed a
-                  signed condition (e.g. `cmpl $192,%eax / jl` is taken for
-                  0..191, but `cmpb $192,%al / jl` compares against -64 and is
-                  taken for 128..255 instead) }
-                (
-                  ((taicpu(p).opsize in [S_BW, S_BL]) and (taicpu(hp1).opsize = S_B)) or
-                  ((taicpu(p).opsize = S_WL) and (taicpu(hp1).opsize = S_W))
-                ) or
-                not FlagsReadBySignedCondition(p, hp1)
-              ) then
+              CanMoveCompare(taicpu(hp1)) then
               begin
                 PreMessage := debug_op2str(taicpu(hp1).opcode) + debug_opsize2str(taicpu(hp1).opsize) + ' ' + debug_operstr(taicpu(hp1).oper[0]^) + ',' + debug_regname(taicpu(hp1).oper[1]^.reg) + ' -> ' + debug_op2str(taicpu(hp1).opcode);
 
