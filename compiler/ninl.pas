@@ -2729,6 +2729,9 @@ implementation
                             begin
                               { change to byte() }
                               result:=ctypeconvnode.create_internal(left,u8inttype);
+                              if (m_delphi in current_settings.modeswitches) and
+                                 (torddef(left.resultdef).ordtype<>uchar) then
+                                include(result.transientflags,tnf_pasbool_ord);
                               left:=nil;
                             end;
                           pasbool16,

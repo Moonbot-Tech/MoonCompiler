@@ -3201,6 +3201,13 @@ implementation
         if target_specific_general_typeconv then
           exit;
 
+        { A signed widening of NOT Ord(Boolean) extends -1 or -2. Keep
+          unsigned arithmetic and explicit byte casts intact. }
+        if is_inverted_boolean_ordinal(left) and
+           (resultdef.typ=orddef) and (torddef(resultdef).ordtype in [s16bit,s32bit,s64bit]) and
+           spans_entire_range(resultdef) then
+          inserttypeconv_explicit(left,s8inttype);
+
         if convtype=tc_none then
           begin
             cdoptions:=[cdo_allow_variant,cdo_warn_incompatible_univ];
@@ -3257,7 +3264,11 @@ implementation
                        begin
                          left.resultdef:=resultdef;
                          if nf_explicit in flags then
-                           include(left.flags,nf_explicit);
+                           begin
+                             include(left.flags,nf_explicit);
+                             { Even a redundant Byte(Ord(B)) fixes the mask width. }
+                             exclude(left.transientflags,tnf_pasbool_ord);
+                           end;
                          if (nf_explicit in flags) and (left.nodetype = addrn) then
                            include(taddrnode(left).addrnodeflags,anf_typedaddr);
                          result:=left;

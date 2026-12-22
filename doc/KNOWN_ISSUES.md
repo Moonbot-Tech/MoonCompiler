@@ -217,9 +217,27 @@ On Win64 with `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
 `D: Int64 = -2`. In `((A mod D) * 2) div 2`, MoonCompiler 2.6.8 and 2.6.9
 divide the product as a signed value and return −4611686018427387903.
 Delphi 12.2 divides it as unsigned and returns 4611686018427387905.
+The compiler sources after 2.6.9 handle this expression in Delphi mode.
+The rule covers a single constant multiplication, OR or XOR between a
+mixed UInt64 division or remainder and division by a positive untyped
+constant greater than one that fits in 32 bits.
 Choose the intended interpretation explicitly before the final division.
 Both compilers agree on `UInt64((A mod D) * 2) div 2` for the positive result
 and `Int64((A mod D) * 2) div 2` for the negative result.
+
+### Complement of a shifted narrow zero
+
+With a runtime `K: Integer`, `Int64(not (Byte(0) shl K))` can produce
+−1 instead of Delphi 12.2's 4294967295. The same difference affects
+`Word(0)` and right shifts. When the intended mask is the low 32 bits
+and the count has no side effects, use `Int64(High(Cardinal))`.
+
+### Further operations on a narrow Boolean mask
+
+With `W: Word = 65535` and a runtime `B: Boolean = True`, the expression
+`Int64(not (W and not Ord(B)))` can complement a 16-bit intermediate.
+To request a signed 32-bit complement, use
+`Int64(not (Integer(W) and not Integer(Ord(B))))`.
 
 ## External assemblers on Win64
 

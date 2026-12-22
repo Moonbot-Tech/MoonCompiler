@@ -3237,6 +3237,36 @@ implementation
         cdoptions : tcompare_defs_options;
         n : tnode;
 
+        { Only simple one-argument integer overloads with both exact byte
+          types. A signed argument without a ShortInt target can create an
+          ambiguity, e.g. between Byte and Word. }
+        function has_byte_pair: boolean;
+          var
+            c : pcandidate;
+            p : tparavarsym;
+            signed_count, unsigned_count : integer;
+          begin
+            signed_count:=0;
+            unsigned_count:=0;
+            c:=FCandidateProcs;
+            while assigned(c) do
+              begin
+                if c^.invalid or (c^.data.paras.count<>1) or (c^.firstparaidx<>0) or
+                   (po_varargs in c^.data.procoptions) then
+                  exit(false);
+                p:=tparavarsym(c^.data.paras[0]);
+                if not (p.varspez in [vs_value,vs_const]) or not is_integer(p.vardef) or
+                   not (p.vardef.size in [1,2,4,8]) or not spans_entire_range(p.vardef) then
+                  exit(false);
+                if p.vardef=s8inttype then
+                  inc(signed_count)
+                else if p.vardef=u8inttype then
+                  inc(unsigned_count);
+                c:=c^.next;
+              end;
+            result:=(signed_count=1) and (unsigned_count=1);
+          end;
+
         function fp_precision_score(def: tdef): integer;
           begin
             if is_extended(def) then
@@ -3251,6 +3281,15 @@ implementation
         cdoptions:=[cdo_check_operator];
         if FAllowVariant then
           include(cdoptions,cdo_allow_variant);
+        { Set the actual argument type once before ranking. Ord(Boolean)
+          is 0 or 1, so its exact ShortInt match needs no range check. }
+        if (FParalength=1) and (FProcCnt>1) and (FOperator=NOTOKEN) and
+           (FParaNode.resultdef=u8inttype) and
+           (tnf_pasbool_ord in tcallparanode(FParaNode).left.transientflags) and has_byte_pair then
+          begin
+            inserttypeconv_explicit(tcallparanode(FParaNode).left,s8inttype);
+            FParaNode.resultdef:=s8inttype;
+          end;
         { process all procs }
         hp:=FCandidateProcs;
         while assigned(hp) do
