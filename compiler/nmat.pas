@@ -194,7 +194,7 @@ implementation
                   live identity node until that type has been selected. }
                 if (m_delphi in current_settings.modeswitches) and not forinline and not is_constintnode(left) and
                    (not assigned(resultdef) or (is_u64bitint(left.resultdef) and is_s64bitint(resultdef)) or
-                    ((nodetype=modn) and (cs_check_overflow in localswitches))) then
+                    (nodetype=modn)) then
                   exit;
                 case nodetype of
                   modn:

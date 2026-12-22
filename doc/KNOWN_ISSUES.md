@@ -211,6 +211,16 @@ Use an explicit clearing operation on the intended buffer. It clears only
 that storage when execution reaches the call; it does not clear other copies
 of the secret or protect a path which exits before the clearing operation.
 
+### Mixed signed and unsigned arithmetic after multiplication
+
+On Win64 with `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
+`D: Int64 = -2`. In `((A mod D) * 2) div 2`, MoonCompiler 2.6.8 and 2.6.9
+divide the product as a signed value and return −4611686018427387903.
+Delphi 12.2 divides it as unsigned and returns 4611686018427387905.
+Choose the intended interpretation explicitly before the final division.
+Both compilers agree on `UInt64((A mod D) * 2) div 2` for the positive result
+and `Int64((A mod D) * 2) div 2` for the negative result.
+
 ## External assemblers on Win64
 
 With SDK 2.6.0, `-Amasm` can emit `ALIGN 32` in a segment that does not

@@ -1200,14 +1200,19 @@ def transforms(t):
                             body += [f"Temp := {left};", f"{left} := Temp + {right};", f"{right} := Temp - {right};"]
                 outputs = ", ' ', ".join(f"Trunc({x} * 8)" if real else f"Int64({x})" for x in v)
                 statements = "\n  ".join(body)
-                yield f"""procedure Form(A, B: {t.name}; K: Integer);
+                source = f"""procedure Form(A, B: {t.name}; K: Integer);
 var
   {decl}
   Temp: {kind};
 begin
   {statements}
   WriteLn({outputs});
-end;""", results
+end;"""
+                yield source, results
+                if layout == "locals" and n == 32 and not real:
+                    # Equivalent first samples change live ranges before register allocation.
+                    for op in ("xor", "-"):
+                        yield source.replace("B * 0 + K * 0", f"(B {op} B) + (K {op} K)"), results
 
 
 def totals(t):
@@ -1335,7 +1340,7 @@ FAMILIES = {
     generated: 1024, replays: 512, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,
     split: 630, snapshots: 512, stream: 448, mixed: 448, paths: 128, bounds: 39,
     meters: 288, packets: 256, pricing: 240, blend: 192, rolling: 128,
-    orders: 128, precision: 56, checked: 56, transforms: 108, totals: 240,
+    orders: 128, precision: 56, checked: 56, transforms: 124, totals: 240,
 }
 
 

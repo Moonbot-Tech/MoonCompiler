@@ -436,6 +436,20 @@ end;""", rows
 
 def typednot(t, types, vectors):
     """Type and value of NOT after arithmetic, comparisons and nested casts fold to constants."""
+    for expr in ("A and 0", "0 and A"):
+        for mask in (0, 255):
+            kind = types[2] if mask and t == types[0] else t
+            operand = f"({expr}) or $FF" if mask else expr
+            yield f"""procedure Form(A, B: {t.name}; K: Integer);
+begin
+  Emit(Int64(not ({operand})), SizeOf(not ({operand})));
+end;""", [(kind.cast(~mask), kind.bits // 8) for _ in vectors]
+    if t.bits >= 32:
+        for expr in ("A * 0", "A mod 1"):
+            yield f"""procedure Form(A, B: {t.name}; K: Integer);
+begin
+  Emit(Int64(not ({expr})), SizeOf(not ({expr})));
+end;""", [(t.cast(-1), t.bits // 8) for _ in vectors]
     for item in types[:6]:
         for expr, result in (("X xor X", 0), ("Ord(X = X)", 1), ("(X xor X) + 3", 3),
                              ("not Byte(X xor X)", 255), ("Succ(X - X)", 1), ("Abs(X - X)", 0),
@@ -519,7 +533,7 @@ end;""", rows
 
 
 LIFETIMES = {
-    signflags: 889, typednot: 448, fullcounts: 12,
+    signflags: 889, typednot: 488, fullcounts: 12,
     shifted: 224, counts: 192, complements: 192, boundaries: 256, decisions: 768, widen: 1152,
     residues: 512, forks: 384, stores: 768, moduli: 40,
 }

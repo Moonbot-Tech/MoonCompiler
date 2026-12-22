@@ -1320,7 +1320,7 @@ const
                         call, an atomic operation, a volatile access or an
                         exception the program asked for carried by the other
                         operand; a read whose value is not needed goes. }
-                      if (forinline or not (cs_check_overflow in localswitches)) and
+                      if forinline and
                          not might_have_sideeffects(left,[mhs_exceptions]) then
                         result:=cordconstnode.create(0,resultdef,true);
                     end

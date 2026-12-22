@@ -2722,7 +2722,6 @@ unit aoptx86;
                       still needed; xchg %reg,%reg leaves the value too }
                     (([Ch_NoReadIfEqualRegs]*Ch)<>[]) and
                     (([Ch_Wop2,Ch_RWop2,Ch_Mop2]*Ch)<>[]) and
-                    (p.opcode<>A_XCHG) and
                     MatchOpType(p, top_reg, top_reg) and
                     (p.oper[0]^.reg = p.oper[1]^.reg) and
                     Reg1WriteOverwritesReg2Entirely(p.oper[1]^.reg,reg)
