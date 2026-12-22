@@ -10271,7 +10271,17 @@ unit aoptx86;
                     LimitSize := taicpu(hp1).opsize;
 
                   if taicpu(hp1).opcode = A_SHR then
-                    Inc(Shift, taicpu(hp1).oper[0]^.val)
+                    begin
+                      { A narrower SHR does not shift the upper bits of the
+                        previous result. They must already be zero. }
+                      if Shift < topsize2memsize[taicpu(p).opsize] - topsize2memsize[LimitSize] then
+                        Exit;
+                      Inc(Shift, taicpu(hp1).oper[0]^.val);
+                      { x86 masks a single count modulo 32 (64 for SHR r64).
+                        Two separate shifts do not wrap their sum. }
+                      if (Shift >= 32) and (Shift >= topsize2memsize[taicpu(p).opsize]) then
+                        Exit;
+                    end
                   else
                     begin
                       Dec(Shift, taicpu(hp1).oper[0]^.val);
@@ -14064,9 +14074,11 @@ unit aoptx86;
                         taicpu(hp1).opsize := TargetSize;
                       end;
                   end
-                else if (TargetSize = S_B) and (MaxSize = S_W) and (taicpu(hp1).opsize = S_WL) then
+                else if (TargetSize = S_B) and (taicpu(hp1).opsize = S_WL) and
+                  SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, ThisReg) then
                   begin
-                    { Need to change the size of the output }
+                    { Only the low byte is defined after narrowing. This also
+                      applies when the original extension went to 32 bits. }
                     DebugMsg(SPeepholeOptimization + 'movzwl2movzbl 2', hp1);
                     taicpu(hp1).oper[0]^.reg := ThisReg;
                     taicpu(hp1).opsize := S_BL;

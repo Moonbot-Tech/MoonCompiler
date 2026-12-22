@@ -18,7 +18,7 @@ python3 tests/mega/computation/run.py /path/to/fpc /path/to/moon-base.cfg /tmp/m
 python tests/mega/computation/run.py $Compiler $Config $NewOutputDir
 ```
 
-The default runs all 74 programs at O2 and O3. Repeat `--option` to select modes,
+The default runs all 75 programs at O2 and O3. Repeat `--option` to select modes,
 for example `--option O- --option O2`. Passing `--seed 4` runs only the mixed
 program for seed 4. Additional `--seed` arguments select more such programs.
 Use the same Python version to regenerate a specific random sequence.
@@ -42,14 +42,15 @@ map. A successful retry never turns a failed build into a pass.
 
 ## Coverage and independent checks
 
-The default generates 39,598 procedures, each exercised with 19 input triples.
-That is 752,362 result rows per mode. The generator rejects repeated bodies
+The default generates 39,762 procedures, each exercised with 19 input triples.
+That is 755,478 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |
 | --- | --- |
 | `booleanord` | [observations.py](observations.py) checks the overload, complement and preserved mask bits of Ord on direct comparisons and stored Booleans. Explicit Byte and Integer casts are separate controls. |
 | `zerowidth`, `unsignedtails` | Compare zero shifts to a variable, check the width after remainder by −1 and follow a mixed 64-bit quotient or remainder through another operation and division. Check signed and unsigned casts separately. |
+| `shiftpairs` | Check successive right shifts across the 32- and 64-bit count boundaries, including a narrowing cast between them. Check that widening a shifted byte cannot reintroduce bits from its original register. |
 | `liverotations`, `maskedstores` | Observe each floating-point copy across swaps, rotations and a call. Check narrow updates through aliases, including surrounding cells and flags before and after the update. |
 | `ordering`, `evaluations` | [consumers.py](consumers.py) checks all six relations in both directions and counts calls and exceptions in complete and short-circuit expressions. |
 | `narrowcmp`, `quotientpeers` | Compare zero-extended values before and after arithmetic, including a live result. Use constants and variables in mixed division and compare the result against narrower signed and unsigned values. |

@@ -199,4 +199,47 @@ begin{init}
 end;""", rows
 
 
-OBSERVATIONS = {booleanord: 144, zerowidth: 58, unsignedtails: 36, liverotations: 768, maskedstores: 1536}
+def shiftpairs(t, types, vectors):
+    """Sequential shift counts are masked individually. Preserve narrow source widths."""
+    if t.bits >= 32:
+        width = t.bits
+        mask = (1 << width) - 1
+        for first, second in product((1, width // 2, width - 2, width - 1), (1, 2, 3, width // 2, width - 1)):
+            rows = []
+            for a, _, _ in vectors:
+                x = a & mask
+                v = x >> (first + second)
+                rows.append((v, int(v == 0)))
+            yield f"""procedure Form(A, B: {t.name}; K: Integer);
+var
+  V: {t.name};
+begin
+  V := (A shr {first}) shr {second};
+  Emit(V, Ord(V = 0));
+end;""", rows
+        for narrow in (u for u in types if not u.signed and u.bits < width):
+            gap = width - narrow.bits
+            for first, second in product((gap - 1, gap, gap + 1), (1, narrow.bits - 1)):
+                rows = []
+                for a, b, _ in vectors:
+                    rows.append(tuple(narrow.cast((x & mask) >> first) >> second for x in (a, b)))
+                yield f"""procedure Form(A, B: {t.name}; K: Integer);
+begin
+  Emit({narrow.name}(A shr {first}) shr {second}, {narrow.name}(B shr {first}) shr {second});
+end;""", rows
+    if t.bits >= 16:
+        for count in (0, 1, 2, 7):
+            yield f"""function Extract_ID(X: {t.name}): Int64;
+begin
+  Result := Int64(Word((not Byte(X)) shr {count}));
+end;
+
+procedure Form(A, B: {t.name}; K: Integer);
+begin
+  Emit(Extract_ID(A), Extract_ID(B));
+end;""", [((~a & 255) >> count, (~b & 255) >> count) for a, b, _ in vectors]
+
+
+OBSERVATIONS = {
+    booleanord: 144, zerowidth: 58, unsignedtails: 36, liverotations: 768, maskedstores: 1536, shiftpairs: 164,
+}
