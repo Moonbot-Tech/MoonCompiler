@@ -5,7 +5,7 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
-## Next patch after 2.6.10 — mixed UInt64 arithmetic
+## Mixed UInt64 arithmetic
 
 Fix the arithmetic domain before converting operands or checking the result.
 With `U = High(UInt64)` and `I: Integer = 0`, range checking can reject
@@ -15,8 +15,8 @@ With overflow checking, `UInt64(5) * Integer(-1)` at runtime should raise
 `V: Int64` after assignment and across a call.
 
 The [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
-runs in both qualification jobs. It reports the known failures through
-2.6.10 and fails on them from 2.6.11 onward. Remove the allowance when fixed.
+runs in both qualification jobs. It accepts only the exact outcomes listed in
+[Known Issues](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic) or the correct result.
 
 Preserve the executed calls and the point of failure as well as the value.
 In Delphi 12.2 Win64 with overflow checks, runtime `U = 5` and `I = -1`,

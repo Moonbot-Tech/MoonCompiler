@@ -254,8 +254,7 @@ Delphi 12.2 Win64 raises `EIntOverflow`.
 
 An early conversion to Int64 can change which exception is raised and
 whether a later call runs. The following examples use variable operands
-with range and overflow checks enabled unless specified. The temporary
-allowances in `mixed_integer_checks_semantic` expire after 2.6.10.
+with range and overflow checks enabled unless specified.
 
 | Operation | MoonCompiler | Delphi 12.2 Win64 |
 |---|---|---|
@@ -272,7 +271,22 @@ requires the right-hand call exactly once for `U = 5`, `I = -1`, limit 6.
 
 Choose the domain of both operands before computing. A cast of the final
 result cannot undo a failed operand check. See the
-[follow-up](BACKLOG.md) and [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr).
+[follow-up](BACKLOG.md#mixed-uint64-arithmetic) and [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr).
+
+With range checks alone, `V := Int64(U + I)` can raise `ERangeError`
+for `U = High(UInt64)`, `I: Integer = -1`. Delphi stores −2. The
+[consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr) also
+checks the next comparison if the assignment succeeds. For a runtime
+`D: Int64 = -1`, Delphi evaluates `(V div U) < D` as True.
+
+### Range checks in inlined functions
+
+With `{$R+}`, passing a runtime `UInt64` holding `High(UInt64)` to
+`function Pass(X: Int64): Int64` with body `Result := X` should raise
+`ERangeError`. At `-O3`, automatic inlining can return −1 instead.
+This also affects some narrower conversions. Check the value against
+the parameter type's bounds before calling. For this example,
+`-OoNOAUTOINLINE` restores the check.
 
 ### Complement of a shifted narrow zero
 

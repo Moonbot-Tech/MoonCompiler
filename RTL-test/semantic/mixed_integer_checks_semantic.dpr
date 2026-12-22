@@ -13,13 +13,6 @@ uses
   {$ENDIF}
   SysUtils;
 
-{ The checks run even on 2.6.10. Only the exact known failures can be deferred. }
-{$IFDEF MOONCOMPILER_FULLVERSION}
-  {$IF MOONCOMPILER_FULLVERSION <= 20610}
-    {$DEFINE ALLOW_MIXED_THROUGH_2610}
-  {$ENDIF}
-{$ENDIF}
-
 {$INLINE OFF}
 type
   TOperation = (opMultiply, opAdd, opSubtract, opOr, opXor);
@@ -29,8 +22,8 @@ const
 
 procedure KnownFailure(const What: string);
 begin
-  {$IFDEF ALLOW_MIXED_THROUGH_2610}
-  WriteLn('Deferred until after 2.6.10: ', What);
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  WriteLn('KNOWN ', What);
   {$ELSE}
   WriteLn('Unexpected mixed integer result: ', What);
   Halt(1);

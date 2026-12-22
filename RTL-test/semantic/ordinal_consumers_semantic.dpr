@@ -210,7 +210,69 @@ begin
   Result := ((U mod D) * 2) div 2;
 end;
 
+procedure CheckMixed(U: UInt64; I: Integer; D: Int64);
 begin
+  Check(Kind((U + I) and U) = 2, 'mixed and overload');
+  Check(((U + I) div D) < D, 'mixed signed divisor');
+end;
+
+{$R+}
+procedure CheckSignedArgument(U: UInt64; D: Int64);
+var
+  A: UInt64;
+  V: Int64;
+begin
+  try
+    V := AsSigned(UInt64(Int64(U + D)));
+    raise Exception.Create('nested signed argument returned ' + IntToStr(V));
+  except
+    on ERangeError do ;
+  end;
+  { A correct sum still needs a range check at the signed parameter. }
+  try
+    A := UInt64(U + D);
+    V := AsSigned(A);
+    raise Exception.Create('stored signed argument returned ' + IntToStr(V));
+  except
+    on ERangeError do ;
+  end;
+end;
+
+procedure CheckStoredDivision(U: UInt64; I: Integer; D: Int64);
+var
+  V: Int64;
+begin
+  try
+    V := Int64(U + I);
+  except
+    on ERangeError do begin
+      Known((U = High(UInt64)) and (I = -1), 'range check before storing mixed sum');
+      exit;
+    end;
+  end;
+  Check(V = -2, 'stored mixed sum');
+  Check((V div U) < D, 'comparison after stored mixed sum');
+end;
+
+{$Q+}
+procedure CheckNestedOverflow(U: UInt64; I: Integer);
+var
+  V: Int64;
+begin
+  try
+    V := Int64((I - U) - U);
+    raise Exception.Create('nested difference returned ' + IntToStr(V));
+  except
+    on EIntOverflow do ;
+  end;
+end;
+
+{$Q-}{$R-}
+begin
+  CheckNestedOverflow(High(Int64), 1);
+  CheckMixed(5, -1, -1);
+  CheckSignedArgument(High(UInt64), 0);
+  CheckStoredDivision(High(UInt64), -1, -1);
   Flags(5, True, 4095, 0);
   Flags(5, False, 4095, High(UInt64));
   WordMask(High(Word), False);
