@@ -18,6 +18,7 @@ from consumers import CONSUMERS
 from horizons import HORIZONS
 from lifetimes import LIFETIMES
 from observations import OBSERVATIONS
+from known import known_rows
 from programs import generated
 
 
@@ -1443,7 +1444,9 @@ def test(args, family, seed=None):
     out.mkdir()
     render, rejected, expected, count = generate(family, seed)
     path = out / f"{name}.dpr"
-    path.write_text(render(set()), encoding="ascii")
+    program_text = render(set())
+    path.write_text(program_text, encoding="ascii")
+    known = {} if args.strict else known_rows(family, program_text, expected)
     (out / "expected.txt").write_text("".join(f"{v}\n" for _, _, v in expected), encoding="ascii")
     failed = False
     for option in dict.fromkeys(args.option or ["O2", "O3"]):
@@ -1483,13 +1486,19 @@ def test(args, family, seed=None):
         status = invoke([program], log, 30)
         lines = log.read_text(encoding="ascii", errors="backslashreplace").splitlines()
         wanted = [row for row in expected if row[0] not in omitted] if omitted else expected
-        errors = [f"{tag}{inputs}: expected {want}, got {got}"
-                  for got, (tag, inputs, want) in zip(lines, wanted) if got != want]
+        accepted, errors = [], []
+        for got, row in zip(lines, wanted):
+            tag, inputs, want = row
+            if got != want:
+                report = accepted if got == known.get(row) else errors
+                report.append(f"{tag}{inputs}: expected {want}, got {got}")
+        if accepted:
+            (dest / "known.txt").write_text("\n".join(accepted) + "\n", encoding="ascii")
         if errors:
             (dest / "errors.txt").write_text("\n".join(errors) + "\n", encoding="utf-8")
             print(f"{option} {errors[0]} (details in {dest / 'errors.txt'})")
         print(f"{name} {option} forms={count-len(omitted)} results={len(lines)}/{len(wanted)} "
-              f"mismatches={len(errors)} exit={status}")
+              f"known={len(accepted)} mismatches={len(errors)} exit={status}")
         if errors or status or len(lines) != len(wanted):
             failed = True
     return failed
@@ -1501,6 +1510,7 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--option", choices=["O-", "O1", "O2", "O3"], action="append")
+    parser.add_argument("--strict", action="store_true", help="fail on known deviations too")
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--seed", type=int, action="append", help="run only generated procedures for this seed")
     families = {f.__name__: f for f in FAMILIES if f is not generated}

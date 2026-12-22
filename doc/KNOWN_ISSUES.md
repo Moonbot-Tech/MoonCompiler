@@ -211,6 +211,26 @@ Use an explicit clearing operation on the intended buffer. It clears only
 that storage when execution reaches the call; it does not clear other copies
 of the secret or protect a path which exits before the clearing operation.
 
+### Mega arithmetic checks
+
+The [computation runner](../qualification/suite/tests/mega/computation/README.md)
+keeps the reference result for every input. The table describes the only
+additional rows accepted by [known.py](../qualification/suite/tests/mega/computation/known.py).
+The counts are observations per build mode on Win64 and Linux x86-64.
+They are not error budgets.
+
+| Family | Rows | Exact alternative | Controls that must still match |
+|---|---:|---|---|
+| `booleanord` | 1,824 | Only the implicit complement and its AND result retain the low eight bits. | Overload selection, explicit Integer mask and explicit Byte cases |
+| `zerowidth` | 874 | The folded shift reports size 8 and value −1, or the folded remainder reports size 8. | Size and value from a live shift operand, width with a variable divisor |
+| `unsignedtails` | 228 | The implicit quotient equals the signed reference for that input. | Both explicit signed and unsigned quotients |
+
+The [ordinal test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
+also checks argument evaluation, widening, overloads and exceptions. It
+prints `KNOWN` for the exact alternate results. A zero result after the
+second Word complement and a lost call on the right of a comparison remain
+[hard failures](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr).
+
 ### Mixed signed and unsigned arithmetic
 
 With `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
@@ -231,25 +251,57 @@ With both checks off, `(U + V) < 0` for `V: Int64` can take the signed
 branch even when Delphi compares the sum as unsigned. With overflow checks
 on and runtime inputs 5 and −1, `UInt64(U + I) < 6` can return True where
 Delphi 12.2 Win64 raises `EIntOverflow`.
+
+An early conversion to Int64 can change which exception is raised and
+whether a later call runs. The following examples use variable operands
+with range and overflow checks enabled unless specified. The temporary
+allowances in `mixed_integer_checks_semantic` expire after 2.6.10.
+
+| Operation | MoonCompiler | Delphi 12.2 Win64 |
+|---|---|---|
+| `High(UInt64)` or `2^63` combined with signed zero by `*`, `+`, `-`, `or` or `xor` under range checking alone | `ERangeError` | Zero for multiplication, original bits otherwise |
+| `High(UInt64) * ShortInt(Ord(B))`, B false | `ERangeError` | 0 |
+| `High(UInt64) * (Ord(B) - 1)`, B false | `ERangeError` | `EIntOverflow` |
+| UInt64 holding `High(Int64)` plus 1 | `EIntOverflow` | 9223372036854775808 |
+| `High(UInt64)` plus 2 | `ERangeError` | `EIntOverflow` |
+
+If the sum on the left of a comparison raises before the right operand
+runs, that operand's side effects are lost. Evaluate required calls in
+separate statements. The [comparison test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
+requires the right-hand call exactly once for `U = 5`, `I = -1`, limit 6.
+
 Choose the domain of both operands before computing. A cast of the final
 result cannot undo a failed operand check. See the
 [follow-up](BACKLOG.md) and [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr).
 
 ### Complement of a shifted narrow zero
 
-With a runtime `K: Integer`, `Int64(not (Byte(0) shl K))` can produce
-−1 instead of Delphi 12.2's 4294967295. The same difference affects
-`Word(0)`, `Cardinal(0)` and right shifts. When the intended mask is the low 32 bits
-and the count has no side effects, use `Int64(High(Cardinal))`.
-For a runtime `I: Integer`, `SizeOf(not (I mod (-1)))` can be 8 instead
-of 4. Use `SizeOf(Integer)` when the layout requires four bytes.
+With a runtime `K: Integer`, folding a zero shifted left or right before
+applying `not` can give an eight-byte complement instead of four bytes.
+The affected operands are ShortInt, Byte, SmallInt, Word, Integer and
+Cardinal. For Byte, Word, Cardinal and an untyped zero the widened result
+can be −1 instead of 4294967295. This also affects comparison with zero,
+division, right shifts and overload selection. With overloads for Integer,
+Cardinal, Int64 and UInt64, `not (Byte(0) shl K)` can select Int64 instead
+of Integer. A live Byte shifted by K can select Cardinal instead of Integer.
+For a constant low 32-bit mask use `Int64(High(Cardinal))` when the count
+has no side effects.
+
+With overflow checks, subtracting a Word holding 1 from
+`not not (Cardinal(0) shr K)` can yield −1 instead of `EIntOverflow`.
+For 8- and 16-bit operands and Integer, the width of `not (I mod (-1))`
+can be 8 instead of 4. Use `SizeOf(Integer)` for a four-byte layout.
 
 ### Further operations on a narrow Boolean mask
 
 MoonCompiler can evaluate `not Ord(B)` as a byte. For a runtime Boolean
 `B = False`, this gives 255 instead of −1 when widened to `Int64`.
+For True the result is 254 instead of −2. With an Integer mask of 4095,
+`Mask and not Ord(TrueFlag)` then returns 254 instead of 4094. This can
+also affect argument passing, multiplication and comparisons with zero.
 With `W: Word = 65535`, the expression `Int64(not (W and not Ord(B)))`
-then gives 65280 instead of −65536. Both results are nonzero.
+gives 65280 instead of −65536 for False and 65281 instead of −65535 for True.
+The intermediate AND occupies two bytes instead of four.
 To request a signed 32-bit complement, use
 `Int64(not (Integer(W) and not Integer(Ord(B))))`.
 
@@ -271,6 +323,17 @@ in MoonCompiler. Delphi 12.2 Win64 gives −1 with optimization off and
 4294967295 with optimization on. MoonCompiler keeps the signed result
 in both modes. If the count has no side effects, use `Int64(-1)` for all
 64 bits or `Int64(High(Cardinal))` for just the low 32.
+
+### Other inconsistent Delphi 12.2 Win64 arithmetic results
+
+For runtime `A: UInt64 = $8000000000000003` and `E: Int64 = -1`, DCC64
+reported True for `E < (A div Int64(1))` and False for the reversed
+`(A div Int64(1)) > E`. MoonCompiler reports False for both. Delphi also
+gave different results for `(A div Int64(-1)) div (-1)` and `(A div E) div E`.
+MoonCompiler returns zero for both. For a Byte holding 13, Delphi returned
+13 for `B mod (-1)` with optimization on and zero with it off. MoonCompiler
+keeps the zero remainder. The Mega width test checks the type of the
+complement separately from this inconsistent Delphi result.
 
 ## External assemblers on Win64
 
