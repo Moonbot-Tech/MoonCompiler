@@ -2168,6 +2168,25 @@ unit nx86add;
 
        pass_left_right;
 
+       { A late constant can replace the arithmetic with MOV or no
+         instruction. Those identities cannot overflow and no flags
+         were produced for the overflow branch. Both operands ran. }
+       if checkoverflow then
+         case nodetype of
+           muln:
+             if ((left.location.loc=LOC_CONSTANT) and ((left.location.value=0) or (left.location.value=1))) or
+                ((right.location.loc=LOC_CONSTANT) and ((right.location.value=0) or (right.location.value=1))) then
+               checkoverflow:=false;
+           addn,subn:
+             if ((left.location.loc=LOC_CONSTANT) and (left.location.value=0) and
+                   ((nodetype=addn) or (nf_swapped in flags))) or
+                ((right.location.loc=LOC_CONSTANT) and (right.location.value=0) and
+                   ((nodetype=addn) or not (nf_swapped in flags))) then
+               checkoverflow:=false;
+           else
+             ;
+         end;
+
        { the operands of a subtraction changed their places for the evaluation
          and the subtrahend, which is left now, lies in memory: they go back.
          The subtrahend is the memory operand of the instruction and the
