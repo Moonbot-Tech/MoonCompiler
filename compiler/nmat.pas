@@ -126,7 +126,6 @@ interface
       and output. The next division or comparison with an untyped constant
       still sees the unsigned arithmetic value until an explicit cast. }
     function is_unsigned_divmod_value(n: tnode): boolean;
-    function is_inverted_boolean_ordinal(n: tnode): boolean;
 
 implementation
 
@@ -144,13 +143,6 @@ implementation
 {****************************************************************************
                               TMODDIVNODE
  ****************************************************************************}
-
-
-    function is_inverted_boolean_ordinal(n: tnode): boolean;
-      begin
-        result:=(n.nodetype=notn) and (n.resultdef=u8inttype) and not (nf_explicit in n.flags) and
-          (tnf_pasbool_ord in tnotnode(n).left.transientflags);
-      end;
 
 
     function is_unsigned_divmod_value(n: tnode): boolean;
@@ -256,10 +248,6 @@ implementation
               not might_have_sideeffects(left,[mhs_exceptions]) then
               begin
                 result:=cordconstnode.create(0,left.resultdef,true);
-                if (m_delphi in current_settings.modeswitches) and not is_constintnode(left) and
-                   (left.resultdef.typ=orddef) and (right.resultdef.size<=4) and
-                   (torddef(left.resultdef).ordtype in [s8bit,u8bit,s16bit,u16bit,s32bit]) then
-                  include(result.transientflags,tnf_zero_not32);
                 left:=nil;
                 exit;
               end;
@@ -356,7 +344,6 @@ implementation
         statements : tstatementnode;
         result_data : ttempcreatenode;
         nd : torddef;
-        unsigned_step : boolean;
       begin
          result:=nil;
          typecheckpass(left);
@@ -413,15 +400,6 @@ implementation
          rd:=torddef(right.resultdef);
          ld:=torddef(left.resultdef);
 
-         { In Delphi mode one constant factor or bit mask can intervene between
-           mixed UInt64 division/remainder and the final division. Commutative
-           operators already put their constant on the right. }
-         unsigned_step:=(m_delphi in current_settings.modeswitches) and
-           (nodetype=divn) and (left.nodetype in [orn,xorn,muln]) and
-           (ld=s64inttype) and not (nf_explicit in left.flags) and
-           is_delphi_uint64_adopting_const(right) and (tordconstnode(right).value>1) and
-           is_constintnode(taddnode(left).right) and is_unsigned_divmod_value(taddnode(left).left);
-
          { if one operand is a cardinal and the other is a positive constant, convert the }
          { constant to a cardinal as well so we don't have to do a 64bit division (JM)    }
          { Do the same for qwords and positive constants as well, otherwise things like   }
@@ -434,7 +412,7 @@ implementation
            domain, even when the other ordinary integer operand is signed. }
          if (m_delphi in current_settings.modeswitches) and
             ((ld.ordtype=u64bit) or (rd.ordtype=u64bit) or
-             is_unsigned_divmod_value(left) or is_unsigned_divmod_value(right) or unsigned_step) and
+             is_unsigned_divmod_value(left) or is_unsigned_divmod_value(right)) and
             not is_128bitint(left.resultdef) and
             not is_128bitint(right.resultdef) then
            begin
@@ -451,14 +429,6 @@ implementation
                 resultdef:=s64inttype
               else
                 resultdef:=u64inttype;
-              { Overflow is checked at the multiplication, before the quotient.
-                Preserve the signed expression type chosen for the quotient. }
-              if unsigned_step and (left.nodetype=muln) and (cs_check_overflow in left.localswitches) then
-                begin
-                  inserttypeconv_explicit(taddnode(left).left,u64inttype);
-                  inserttypeconv_explicit(taddnode(left).right,u64inttype);
-                  left.resultdef:=u64inttype;
-                end;
               { This conversion reinterprets the operand bits, also under R+. }
               inserttypeconv_explicit(left,u64inttype);
               inserttypeconv_explicit(right,u64inttype);
@@ -1201,7 +1171,6 @@ implementation
     function tshlshrnode.pass_typecheck:tnode;
       var
          t : tnode;
-         inputdef : tdef;
       begin
          result:=nil;
          typecheckpass(left);
@@ -1231,9 +1200,6 @@ implementation
               exit;
            end;
 
-         { Remember the source width before the normal shift promotion.
-           Byte and Word have different display and widening rules in Delphi. }
-         inputdef:=left.resultdef;
 {$ifdef SUPPORT_MMX}
          if (cs_mmx in current_settings.localswitches) and
            is_mmx_able_array(left.resultdef) and
@@ -1283,11 +1249,10 @@ implementation
            end;
 
          resultdef:=left.resultdef;
+
          result:=simplify(false);
-         if assigned(result) and (m_delphi in current_settings.modeswitches) and
-            not is_constintnode(right) and (result.nodetype=ordconstn) and
-            (inputdef.typ=orddef) and (torddef(inputdef).ordtype in [s8bit,s16bit,s32bit,u32bit]) then
-           include(result.transientflags,tnf_zero_not32);
+         if assigned(result) then
+           exit;
       end;
 
 
@@ -1907,11 +1872,6 @@ implementation
         { Try optimizing ourself away }
         if left.nodetype=notn then
           begin
-            { Do not expose a folded runtime zero to enclosing constant
-              arithmetic. In particular, Cardinal(0) - 1 would fail to compile. }
-            if not forinline and (left.resultdef=u32inttype) and
-               (tnf_zero_not32 in tnotnode(left).left.transientflags) then
-              exit;
             { Double not. Remove both }
             result:=Tnotnode(left).left;
             tnotnode(left).left:=nil;
@@ -1972,16 +1932,6 @@ implementation
          { tp procvar support }
          maybe_call_procvar(left,true);
 
-         { Only NOT observes the promoted width. Keep the zero available for
-           the ordinary constant rules of every other operator. }
-         if (tnf_zero_not32 in left.transientflags) and (left.nodetype=ordconstn) and
-            not (nf_explicit in left.flags) and (tordconstnode(left).value=0) then
-           begin
-             if left.resultdef.size<4 then
-               inserttypeconv(left,s32inttype);
-             resultdef:=left.resultdef;
-             exit;
-           end;
          resultdef:=left.resultdef;
 
          result:=simplify(false);

@@ -17,8 +17,15 @@ With overflow checking, `UInt64(5) * Integer(-1)` at runtime should raise
 The [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
 runs in both qualification jobs. It reports the known failures through
 2.6.10 and fails on them from 2.6.11 onward. Remove the allowance when fixed.
-Recheck the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
-against mixed expressions and range checks before changing their types.
+
+Preserve the executed calls and the point of failure as well as the value.
+In Delphi 12.2 Win64 with overflow checks, runtime `U = 5` and `I = -1`,
+assigning `UInt64(U + I)` raises `EIntOverflow`. Comparing the same expression
+with a signed function returning −1 calls the function and returns False.
+A function returning 6 is also called, then the comparison raises.
+Check these [branch boundaries](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr)
+and the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
+through casts, assignments, overloads and additional arithmetic.
 
 ## Exception capture and unwinding
 

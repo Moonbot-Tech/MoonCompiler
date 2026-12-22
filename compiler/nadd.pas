@@ -2873,26 +2873,6 @@ const
         change      : boolean;
 {$endif}
 
-        { Apply the sign of NOT Ord(Boolean) before choosing the result of
-          a comparison or a narrow product. UInt64 has its own arithmetic
-          rules. AND needs the bits extended to the width of the mask. }
-        procedure widen_inverted_flag(var n: tnode; peer: tnode);
-          begin
-            if not is_inverted_boolean_ordinal(n) or not is_integer(peer.resultdef) or
-               not (peer.resultdef.size in [1,2,4,8]) or not spans_entire_range(peer.resultdef) then
-              exit;
-            if nodetype=andn then
-              begin
-                if peer.resultdef.size=1 then
-                  exit;
-                inserttypeconv_explicit(n,s8inttype);
-                inserttypeconv_explicit(n,peer.resultdef);
-              end
-            else if (peer.resultdef.size<4) or
-                    ((nodetype<>muln) and is_signed(peer.resultdef)) then
-              inserttypeconv_explicit(n,s8inttype);
-          end;
-
         { Delphi treats a signed Int64 subrange as Int64, even when
           the lower bound is nonnegative. Keep signed peers signed. }
         procedure normalize_comparison_operand(var n: tnode; bound: tnode);
@@ -3282,12 +3262,6 @@ const
             inserttypeconv(left,cwidestringtype);
           end;
 
-        if (nodetype in [andn,muln,equaln,unequaln,gtn,gten,ltn,lten]) and
-           (m_delphi in current_settings.modeswitches) then
-          begin
-            widen_inverted_flag(left,right);
-            widen_inverted_flag(right,left);
-          end;
         if (m_delphi in current_settings.modeswitches) and
            (nodetype in [equaln,unequaln,gtn,gten,ltn,lten]) then
           begin

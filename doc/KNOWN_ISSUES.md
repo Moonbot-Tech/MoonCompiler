@@ -211,32 +211,45 @@ Use an explicit clearing operation on the intended buffer. It clears only
 that storage when execution reaches the call; it does not clear other copies
 of the secret or protect a path which exits before the clearing operation.
 
-### Mixed signed and unsigned arithmetic after multiplication
+### Mixed signed and unsigned arithmetic
 
-On Win64 with `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
-`D: Int64 = -2`. In `((A mod D) * 2) div 2`, MoonCompiler 2.6.8 and 2.6.9
-divide the product as a signed value and return −4611686018427387903.
+With `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
+`D: Int64 = -2`. In `((A mod D) * 2) div 2`, MoonCompiler divides the
+product as a signed value and returns −4611686018427387903.
 Delphi 12.2 divides it as unsigned and returns 4611686018427387905.
-The compiler sources after 2.6.9 handle this expression in Delphi mode.
-The rule covers a single constant multiplication, OR or XOR between a
-mixed UInt64 division or remainder and division by a positive untyped
-constant greater than one that fits in 32 bits.
+OR and XOR after a mixed division or remainder can also affect the
+interpretation of a later division.
 Choose the intended interpretation explicitly before the final division.
 Both compilers agree on `UInt64((A mod D) * 2) div 2` for the positive result
 and `Int64((A mod D) * 2) div 2` for the negative result.
+
+For runtime operands `U: UInt64` and `I: Integer`, MoonCompiler can check
+the range of `U` before computing `U * I`. With range checking enabled,
+`High(UInt64)` times zero then raises `ERangeError`. With only overflow
+checking enabled, 5 times −1 returns −5 where Delphi raises `EIntOverflow`.
+With both checks off, `(U + V) < 0` for `V: Int64` can take the signed
+branch even when Delphi compares the sum as unsigned. With overflow checks
+on and runtime inputs 5 and −1, `UInt64(U + I) < 6` can return True where
+Delphi 12.2 Win64 raises `EIntOverflow`.
+Choose the domain of both operands before computing. A cast of the final
+result cannot undo a failed operand check. See the
+[follow-up](BACKLOG.md) and [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr).
 
 ### Complement of a shifted narrow zero
 
 With a runtime `K: Integer`, `Int64(not (Byte(0) shl K))` can produce
 −1 instead of Delphi 12.2's 4294967295. The same difference affects
-`Word(0)` and right shifts. When the intended mask is the low 32 bits
+`Word(0)`, `Cardinal(0)` and right shifts. When the intended mask is the low 32 bits
 and the count has no side effects, use `Int64(High(Cardinal))`.
+For a runtime `I: Integer`, `SizeOf(not (I mod (-1)))` can be 8 instead
+of 4. Use `SizeOf(Integer)` when the layout requires four bytes.
 
 ### Further operations on a narrow Boolean mask
 
-With `W: Word = 65535` and a runtime `B: Boolean = False`, the expression
-`Int64(not (W and not Ord(B)))` can return 0 instead of −65536.
-This changes the branch when the caller compares the result with zero.
+MoonCompiler can evaluate `not Ord(B)` as a byte. For a runtime Boolean
+`B = False`, this gives 255 instead of −1 when widened to `Int64`.
+With `W: Word = 65535`, the expression `Int64(not (W and not Ord(B)))`
+then gives 65280 instead of −65536. Both results are nonzero.
 To request a signed 32-bit complement, use
 `Int64(not (Integer(W) and not Integer(Ord(B))))`.
 

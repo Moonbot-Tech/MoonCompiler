@@ -301,8 +301,6 @@ interface
            execute.  Running it through firstpass etc. will raise an internal error }
          tnf_do_not_execute,
 
-         { Type-checking only. Neither property survives as a PPU flag. }
-         tnf_zero_not32,  { a folded runtime zero whose complement is 32-bit }
          tnf_pasbool_ord  { Ord(Boolean) without a user-specified byte cast }
        );
 
