@@ -17,6 +17,7 @@ from compositions import COMPOSITIONS
 from consumers import CONSUMERS
 from horizons import HORIZONS
 from lifetimes import LIFETIMES
+from observations import OBSERVATIONS
 from programs import generated
 
 
@@ -1334,7 +1335,7 @@ def replays(t):
 
 
 # Pin the number of distinct procedure bodies before assigning their generated names.
-EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS, **CONSUMERS}
+EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS, **CONSUMERS, **OBSERVATIONS}
 FAMILIES = {
     **EXTENSIONS,
     generated: 1024, replays: 512, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,
@@ -1500,13 +1501,16 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--option", choices=["O-", "O1", "O2", "O3"], action="append")
-    parser.add_argument("--seed", type=int, action="append", help="run only generated procedures for this seed")
+    select = parser.add_mutually_exclusive_group()
+    select.add_argument("--seed", type=int, action="append", help="run only generated procedures for this seed")
+    families = {f.__name__: f for f in FAMILIES if f is not generated}
+    select.add_argument("--family", choices=families, action="append", help="run only the named computation families")
     args = parser.parse_args()
     args.output.mkdir(parents=True)
     # Each program has a separate working directory. Finish even after another family fails.
-    jobs = [(generated, s) for s in dict.fromkeys(args.seed or (1, 2, 3, 4))]
+    jobs = [] if args.family else [(generated, s) for s in dict.fromkeys(args.seed or (1, 2, 3, 4))]
     if not args.seed:
-        jobs.extend((family, None) for family in FAMILIES if family is not generated)
+        jobs.extend((families[name], None) for name in dict.fromkeys(args.family or families))
     with ThreadPoolExecutor(max_workers=4) as pool:
         failures = list(pool.map(lambda job: test(args, *job), jobs))
     print(f"Mega computations: {len(jobs)} programs, {sum(FAMILIES[f] for f, _ in jobs)} forms, "
