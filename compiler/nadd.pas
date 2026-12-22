@@ -478,9 +478,11 @@ const
       var
         hp          : tnode;
         realdef     : tdef;
-        v           : tconstexprint;
+        v,low,high  : tconstexprint;
       begin
         result:=false;
+        if not (nodetype in [equaln,unequaln,ltn,lten,gtn,gten]) then
+          exit;
         { check for comparison with known result because the ranges of the operands don't overlap }
         if (is_constintnode(right) and (left.resultdef.typ=orddef) and
             { don't ignore type checks }
@@ -516,8 +518,15 @@ const
              { could become an errordef in case of errors }
              if realdef.typ<>orddef then
                exit;
+             { A subrange can hold any value of its storage after unchecked
+               assignment or raw input. Its declared limits are not a proof. }
+             if is_128bitint(realdef) and not spans_entire_range(realdef) then
+               exit;
+             if is_integer(realdef) then
+               get_physical_ord_range(realdef,low,high)
+             else
+               getrange(realdef,low,high);
              if is_constintnode(left) then
-               with torddef(realdef) do
                  case nodetype of
                   ltn:
                     if v<low then
@@ -579,7 +588,6 @@ const
                     ;
                  end
              else
-               with torddef(realdef) do
                  case nodetype of
                   ltn:
                     if high<v then
@@ -2166,8 +2174,14 @@ const
                    (not might_have_sideeffects(right,[])) and
                    is_range_test(taddnode(left),taddnode(right),vl,cl,cr) and
                    { avoid optimization being applied to (<string. var > charconst1) and (<string. var < charconst2) }
-                   (vl.resultdef.typ in [orddef,enumdef]) then
+                   (vl.resultdef.typ in [orddef,enumdef]) and (vl.resultdef.size<=8) then
                   begin
+                    { Remove only a neutral bound. The remaining comparison
+                      still evaluates the common expression, including traps. }
+                    if (rd=resultdef) and taddnode(left).cmp_of_disjunct_ranges(res) and (res=(nodetype=andn)) then
+                      exit(PruneKeepRight());
+                    if (ld=resultdef) and taddnode(right).cmp_of_disjunct_ranges(res) and (res=(nodetype=andn)) then
+                      exit(PruneKeepLeft());
                     hdef:=get_unsigned_inttype(vl.resultdef);
                     vl:=ctypeconvnode.create_internal(vl.getcopy,hdef);
 
@@ -2856,6 +2870,29 @@ const
         change      : boolean;
 {$endif}
 
+        { Compare a nonnegative subrange by storage value against nonnegative
+          bounds. A signed peer must still be able to represent negatives. }
+        procedure normalize_comparison_operand(var n: tnode; bound: tnode);
+          begin
+            if is_signed(n.resultdef) then
+              exit;
+            if is_signed(bound.resultdef) and not (is_constintnode(bound) and (tordconstnode(bound).value>=0)) then
+              begin
+                { The Int64 path leaves s64bit operands in place. Give the
+                  comparison the signed base type rather than a positive low. }
+                if torddef(n.resultdef).ordtype=s64bit then
+                  inserttypeconv(n,s64inttype);
+              end
+            else
+              case torddef(n.resultdef).ordtype of
+                s32bit: inserttypeconv(n,u32inttype);
+                s64bit: inserttypeconv(n,u64inttype);
+                s128bit: inserttypeconv(n,u128inttype);
+                else
+                  ;
+              end;
+          end;
+
         function maybe_cast_ordconst(var n: tnode; adef: tdef): boolean;
           begin
             result:=(tordconstnode(n).value>=torddef(adef).low) and
@@ -3230,6 +3267,11 @@ const
         if (m_delphi in current_settings.modeswitches) and
            (nodetype in [equaln,unequaln,gtn,gten,ltn,lten]) then
           begin
+            if is_integer(left.resultdef) and is_integer(right.resultdef) then
+              begin
+                normalize_comparison_operand(left,right);
+                normalize_comparison_operand(right,left);
+              end;
             if is_unsigned_divmod_value(left) and is_delphi_uint64_adopting_const(right) then
               inserttypeconv_explicit(left,u64inttype)
             else if is_unsigned_divmod_value(right) and is_delphi_uint64_adopting_const(left) then

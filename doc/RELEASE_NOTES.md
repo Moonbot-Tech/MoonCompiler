@@ -10,10 +10,12 @@
   This preserves the width of a bitwise NOT and runtime overflow checks.
   Mixed UInt64 and signed div/mod expressions keep unsigned arithmetic
   and the declared result type.
+- Comparisons still check values outside an integer subrange after unchecked
+  assignment. A redundant limit on a full-width integer can fold away.
 - Compiling another unit no longer changes the caller's language or Unicode
   conditionals. Single-character resource strings retain their character
   in both the Unicode and byte RTL profiles.
-- The Mega computation suite now exercises 35,527 procedures per optimization
+- The Mega computation suite now exercises 35,566 procedures per optimization
   level on Win64 and Linux x86-64.
 - The minimum MoonORMot version remains 19.
 

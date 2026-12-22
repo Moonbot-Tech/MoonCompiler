@@ -996,6 +996,107 @@ begin
 end;""", results
 
 
+def bounds(t):
+    """Keep natural bounds visible alongside ordinary, nonredundant ranges."""
+    low = -(1 << (t.bits - 1)) if t.signed else 0
+    high = low + (1 << t.bits) - 1
+    for lower, lo, upper, hi in (
+        ("0", 0, f"High({t.name})", high),
+        (f"Low({t.name})", low, "7", 7),
+        ("1", 1, "31", 31),
+        (f"Low({t.name})", low, f"High({t.name})", high),
+    ):
+        yield f"""procedure Form(A, B: {t.name}; K: Integer);
+var
+  Outside: Boolean;
+  Selected: Integer;
+begin
+  Outside := (A < {lower}) or (A > {upper});
+  If ({upper} >= A) and ({lower} <= A) then Selected := K else Selected := -1;
+  Emit(Ord(Outside), Selected);
+end;""", [(int(not lo <= a <= hi), k if lo <= a <= hi else -1) for a, _, k in samples(t)]
+    if t.bits == 8:
+        lo = -10 if t.signed else 1
+        yield f"""procedure Form(A, B: {t.name}; K: Integer);
+type
+  TIndex = {lo}..10;
+var
+  V: TIndex;
+begin
+  V := A;
+  Emit(Ord((V >= Low(TIndex)) and (V <= High(TIndex))), Ord(V < Low(TIndex)) + 2 * Ord(V > High(TIndex)));
+end;""", [(int(lo <= a <= 10), int(a < lo) + 2 * int(a > 10)) for a, _, _ in samples(t)]
+    if t == U32:
+        yield """procedure Form(A, B: Cardinal; K: Integer);
+type
+  TIndex = 1..70000;
+var
+  V: TIndex;
+  D: Integer;
+begin
+  V := A;
+  D := -1 - Ord(K < 0);
+  Emit(Ord(V >= 0) + 2 * Ord(V <> -1), Ord(V > High(TIndex)) + 2 * Ord((V > D) and (V = D)));
+end;""", [(1 if a == 0xFFFFFFFF else 3, int(a > 70000)) for a, _, _ in samples(t)]
+    if t == U64:
+        yield """procedure Form(A, B: UInt64; K: Integer);
+type
+  TIndex = 1..7000000000;
+  TWide = 0..(UInt128(1) shl 72);
+var
+  Index: TIndex;
+  V: TWide;
+begin
+  Index := A;
+  V := UInt128(A) shl 64;
+  Emit(Ord(V < 0) + 2 * Ord(Index = High(UInt64)), Ord(V > High(TWide)) + 2 * Ord(Index < High(UInt64)));
+end;""", [(2 * int(a == high), int(a > 256) + 2 * int(a < high)) for a, _, _ in samples(t)]
+        yield """{$R+}
+procedure Form(A, B: UInt64; K: Integer);
+type
+  TIndex = 0..5000000000;
+  TWide = 0..(UInt128(1) shl 72);
+var
+  Index: TIndex;
+  V: TWide;
+  D: Integer;
+begin
+  Index := K;
+  V := K;
+  D := -K - 1;
+  Emit(Ord(V > D) + 2 * Ord(Index > D), Ord(-1 < V) + 2 * Ord(D < Index));
+end;
+{$R-}""", [(3, 3) for _ in samples(t)]
+    if t == I64:
+        yield """procedure Form(A, B: Int64; K: Integer);
+type
+  TWide = -(Int128(1) shl 72)..(Int128(1) shl 72);
+var
+  V: TWide;
+begin
+  V := Int128(A) shl 11;
+  Emit(Ord((V >= Low(TWide)) and (V <= High(TWide))), Ord(V < Low(TWide)) + 2 * Ord(V > High(TWide)));
+end;""", [(int(abs(a) <= 2**61), int(a < -(2**61)) + 2 * int(a > 2**61)) for a, _, _ in samples(t)]
+        yield """{$Q+}
+procedure Form(A, B: Int64; K: Integer);
+var
+  AddOK, DivNegative: Integer;
+begin
+  try
+    AddOK := Ord((A + 1 >= 0) and (A + 1 <= High(Int64)));
+  except
+    on EIntOverflow do AddOK := -1;
+  end;
+  try
+    DivNegative := Ord((A div K > High(Int64)) or (A div K < 0));
+  except
+    on EDivByZero do DivNegative := -1;
+  end;
+  Emit(AddOK, DivNegative);
+end;
+{$Q-}""", [(-1 if a == high else int(a >= -1), -1 if k == 0 else int(a <= -k)) for a, _, k in samples(t)]
+
+
 def thresholds(t):
     """Finite real comparisons, both as data and as branches in a small classifier."""
     expressions = [
@@ -1228,7 +1329,7 @@ EXTENSIONS = {**COMPOSITIONS, **LIFETIMES, **HORIZONS}
 FAMILIES = {
     **EXTENSIONS,
     generated: 1024, replays: 512, convert: 4608, recurrences: 2048, steps: 1152, scatter: 768, shifts: 578, thresholds: 576,
-    split: 630, snapshots: 512, stream: 448, mixed: 448, paths: 128,
+    split: 630, snapshots: 512, stream: 448, mixed: 448, paths: 128, bounds: 39,
     meters: 288, packets: 256, pricing: 240, blend: 192, rolling: 128,
     orders: 128, precision: 56, checked: 56, transforms: 108, totals: 240,
 }
