@@ -61,6 +61,16 @@ begin
   Result := 2;
 end;
 
+function SmallKind(X: ShortInt): Integer; overload;
+begin
+  Result := 1;
+end;
+
+function SmallKind(X: Byte): Integer; overload;
+begin
+  Result := 2;
+end;
+
 function ByteKind(X: ShortInt): Integer; overload;
 begin
   Result := 1;
@@ -104,6 +114,13 @@ begin
   Check(ByteKind(Ord(ReadFlag(B))) = 1, 'signed ordinal overload');
   Check(Calls = 2, 'argument evaluation');
   Check(ByteKind(Byte(Ord(B))) = 2, 'explicit ordinal overload');
+  { Folding a zero must preserve the type used to select the overload. }
+  Check(SmallKind(Ord(B)) = 1, 'direct ordinal');
+  Check(SmallKind(Ord(B) or 0) = 1, 'literal zero');
+  Check(SmallKind(Ord(B) or Byte(0)) = 2, 'byte zero');
+  Check(SmallKind(Byte(0) xor Ord(B)) = 2, 'reversed byte zero');
+  Check(SmallKind(Ord(ReadFlag(B)) xor Low(Byte)) = 2, 'byte lower bound');
+  Check(Calls = 3, 'folded ordinal argument evaluation');
   CheckValue(UnsignedArg(Ord(B)), 256 + Ord(B), Ord(B), 'unsigned overloads');
   Check(UnsignedArg(Byte(Ord(B))) = Ord(B), 'explicit Byte overload');
   Check(UnsignedArg(Word(Ord(B))) = 256 + Ord(B), 'explicit Word overload');

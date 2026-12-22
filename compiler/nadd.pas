@@ -4703,7 +4703,15 @@ const
 
          if not(codegenerror) and
             not assigned(result) then
-           result:=simplify(false);
+           begin
+             result:=simplify(false);
+             { A folded OR/XOR with an unsigned operand no longer denotes
+               Ord(Boolean) for overload resolution. Use the original types:
+               a signed literal zero also becomes Byte before folding. }
+             if assigned(result) and (tnf_pasbool_ord in result.transientflags) and
+                (nodetype in [orn,xorn]) and not is_signed(ld) and not is_signed(rd) then
+               exclude(result.transientflags,tnf_pasbool_ord);
+           end;
       end;
 
 

@@ -66,7 +66,25 @@ begin
   If (X <> 0) or (Calls <> 2) then Halt(12);
 end;
 
+procedure CheckBorrow(U: Cardinal);
+var
+  X: Int64;
+  Raised: Boolean;
 begin
+  Raised := False;
+  try
+    X := (U mod 1) - U;
+    If X <> 0 then Halt(13);
+  except
+    on EIntOverflow do Raised := True;
+  end;
+  If Raised <> (U <> 0) then Halt(14);
+end;
+
+begin
+  CheckBorrow(0);
+  CheckBorrow(1);
+  CheckBorrow(High(Cardinal));
   Check(-1, 3, High(UInt64), High(UInt64));
   Check(-1, Low(Integer), High(UInt64), 1);
   Check(1, 0, 0, 0);

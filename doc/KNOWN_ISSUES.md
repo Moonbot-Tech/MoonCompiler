@@ -323,6 +323,26 @@ Also, `(not Ord(B)) shr 1` can yield 127 instead of 2147483647.
 Use `(not Integer(Ord(B))) shr 1` for a 32-bit mask. An explicit
 `Byte(Ord(B))` intentionally requests a byte.
 
+### Checked subtraction from a literal zero
+
+With `{$Q+}{$R-}`, assigning `Cardinal(0) - U` to Int64 can yield
+4294967295 for a Cardinal or Word variable holding 1. Delphi 12.2 Win64
+raises EIntOverflow. Check for underflow explicitly when the left
+operand is a literal. The [late constant test](../RTL-test/semantic/checked_late_constants_semantic.dpr)
+covers the separate case where the left operand becomes zero during optimization.
+
+### Ord(Boolean) in overloaded calls
+
+With ShortInt and Byte overloads, `Pick(Ord(B))` for a Boolean variable
+can still select Byte instead of ShortInt when the compiler passes a
+hidden receiver or result parameter. This includes instance methods,
+non-static class methods and functions returning a UnicodeString or a
+large record. Use `Pick(ShortInt(Ord(B)))` to request ShortInt explicitly.
+
+With a third Integer overload, Delphi 12.2 Win64 can select Integer
+for `Pick(Ord(B) or Byte(0))` where MoonCompiler selects Byte. Use
+an explicit Integer cast if that overload is required.
+
 ### Overloads taking only Byte and Word
 
 For an overload pair `Pick(Byte)` and `Pick(Word)`, a call to
