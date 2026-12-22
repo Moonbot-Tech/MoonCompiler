@@ -1,3 +1,25 @@
+# MoonCompiler 2.6.10
+
+- Rebuild Win64 DLLs that can outlive the thread that loads them. The RTL
+  flushes that thread's standard streams before releasing its storage and
+  clears the saved pointers. Previously, unloading the DLL or exiting the
+  process could crash even if the host never called an exported function.
+- The x86-64 optimizer preserves shift boundaries, reads the defined byte
+  after narrowing, and keeps subtraction when a negated displacement
+  would exceed the signed 32-bit range.
+- Checked arithmetic no longer tests stale overflow flags when an operation
+  becomes a move. When a Cardinal operand folds to zero late, checked
+  subtraction now retains the borrow check, as in `(U mod 1) - U`.
+- For simple one-argument integer overloads without hidden parameters,
+  `Ord(B)` for a Boolean variable selects ShortInt when both ShortInt and
+  Byte are available. An explicit Byte cast selects Byte.
+- The expanded Mega and semantic tests check arithmetic results through
+  subsequent calls, comparisons and assignments. See [known integer
+  differences](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic).
+- The minimum MoonORMot version remains 19.
+
+---
+
 # MoonCompiler 2.6.9
 
 - Rebuild applications and all their units from source. Earlier optimized
