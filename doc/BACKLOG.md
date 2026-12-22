@@ -5,6 +5,21 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
+## Next patch after 2.6.10 — mixed UInt64 arithmetic
+
+Fix the arithmetic domain before converting operands or checking the result.
+With `U = High(UInt64)` and `I: Integer = 0`, range checking can reject
+`U * I` before multiplication. Also check addition, subtraction, OR and XOR.
+With overflow checking, `UInt64(5) * Integer(-1)` at runtime should raise
+`EIntOverflow`. With both checks off, test the sign of `U + V` for
+`V: Int64` after assignment and across a call.
+
+The [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
+runs in both qualification jobs. It reports the known failures through
+2.6.10 and fails on them from 2.6.11 onward. Remove the allowance when fixed.
+Recheck the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
+against mixed expressions and range checks before changing their types.
+
 ## Exception capture and unwinding
 
 Further work on real exception handling must retain the original exception

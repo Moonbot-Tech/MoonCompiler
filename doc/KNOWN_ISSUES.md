@@ -234,10 +234,30 @@ and the count has no side effects, use `Int64(High(Cardinal))`.
 
 ### Further operations on a narrow Boolean mask
 
-With `W: Word = 65535` and a runtime `B: Boolean = True`, the expression
-`Int64(not (W and not Ord(B)))` can complement a 16-bit intermediate.
+With `W: Word = 65535` and a runtime `B: Boolean = False`, the expression
+`Int64(not (W and not Ord(B)))` can return 0 instead of −65536.
+This changes the branch when the caller compares the result with zero.
 To request a signed 32-bit complement, use
 `Int64(not (Integer(W) and not Integer(Ord(B))))`.
+
+Also, `(not Ord(B)) shr 1` can yield 127 instead of 2147483647.
+Use `(not Integer(Ord(B))) shr 1` for a 32-bit mask. An explicit
+`Byte(Ord(B))` intentionally requests a byte.
+
+### Overloads taking only Byte and Word
+
+For an overload pair `Pick(Byte)` and `Pick(Word)`, a call to
+`Pick(Ord(B))` with a runtime Boolean selects Byte in MoonCompiler and
+Word in Delphi 12.2 Win64. Use `Pick(Word(Ord(B)))` or `Pick(Byte(Ord(B)))`
+to select the required overload explicitly.
+
+### Complement of a shifted Integer zero in Delphi Win64
+
+For a runtime `K: Integer = 4`, `Int64(not (Integer(0) shl K))` gives −1
+in MoonCompiler. Delphi 12.2 Win64 gives −1 with optimization off and
+4294967295 with optimization on. MoonCompiler keeps the signed result
+in both modes. If the count has no side effects, use `Int64(-1)` for all
+64 bits or `Int64(High(Cardinal))` for just the low 32.
 
 ## External assemblers on Win64
 
