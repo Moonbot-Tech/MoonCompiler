@@ -20,6 +20,25 @@ begin
     raise Exception.Create('IOUTILS_API_FAIL: '+aMessage);
 end;
 
+procedure CheckChars(const Chars: TCharArray; FileName: Boolean);
+var
+  I, Next: Integer;
+  Valid: Boolean;
+begin
+  Next:=0;
+  for I:=0 to 255 do begin
+    if FileName then
+      Valid:=TPath.IsValidFileNameChar(Char(I))
+    else
+      Valid:=TPath.IsValidPathChar(Char(I));
+    if not Valid then begin
+      Check((Next<Length(Chars)) and (Ord(Chars[Next])=I),'missing or unsorted character');
+      Inc(Next);
+    end;
+  end;
+  Check(Next=Length(Chars),'extra invalid character');
+end;
+
 function SameSecond(const aLeft,aRight: TDateTime): Boolean;
 begin
   Result:=Abs(SecondsBetween(aLeft,aRight))<=1;
@@ -82,6 +101,8 @@ var
   LocalStamp,Stamp,CreationBefore: TDateTime;
 
 begin
+  CheckChars(TPath.GetInvalidFileNameChars,True);
+  CheckChars(TPath.GetInvalidPathChars,False);
   Root:=TPath.Combine(TPath.GetTempPath,
     'moon-ioutils-'+TPath.GetRandomFileName);
   SubDir:=TPath.Combine(Root,'sub');

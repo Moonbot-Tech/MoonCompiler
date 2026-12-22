@@ -611,7 +611,7 @@ end;
 
 procedure TTestTPath.TestGetInvalidPathChars;
 Const
-  {$IFDEF UNIX}
+  {$IFNDEF UNIX}
     CExtraInvalid = '"<>|';
   {$ELSE}
     CExtraInvalid = '';

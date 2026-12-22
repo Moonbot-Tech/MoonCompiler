@@ -739,9 +739,28 @@ end;
 { TPath }
 
 class constructor TPath.Create;
+
+  procedure InitChars(out Chars: TCharArray; const Extra: array of Char);
+  var
+    I: Integer;
+  begin
+    SetLength(Chars,32+Length(Extra));
+    for I:=0 to 31 do
+      Chars[I]:=Char(I);
+    for I:=0 to High(Extra) do
+      Chars[32+I]:=Extra[I];
+  end;
+
 var
   C : Char;
 begin
+  {$ifdef UNIX}
+  InitChars(FInvalidFileNameChars,['/', '~']);
+  InitChars(FInvalidPathChars,[]);
+  {$else}
+  InitChars(FInvalidFileNameChars,['"', '*', '/', ':', '<', '>', '?', '\', '|']);
+  InitChars(FInvalidPathChars,['"', '<', '>', '|']);
+  {$endif}
   FAltDirectorySeparatorChar:=#0;
   For C in AllowDirectorySeparators do
     if (C<>System.DirectorySeparator) and (FAltDirectorySeparatorChar=#0) then
@@ -1304,52 +1323,13 @@ begin
 end;
 
 class function TPath.GetInvalidFileNameChars: TCharArray;
-
-Const
-   ExtraChars : Array of Char
-   {$IFNDEF UNIX}
-     = ('"', '*', '/', ':', '<', '>', '?', '\', '|');
-   {$ELSE}
-     = ( '/', '~');
-   {$ENDIF}
-
-Var
-  I : Integer;
-
 begin
-  if Length(FInvalidFileNameChars)=0 then
-    begin
-    SetLength(FInvalidFileNameChars,32+Length(ExtraChars));
-    For I:=0 to 31 do
-      FInvalidFileNameChars[i]:=Char(I);
-    For I:=0 to Length(ExtraCHars)-1 do
-      FInvalidFileNameChars[32+I]:=ExtraChars[i];
-    end;
-  Result:=FInvalidFilenameChars;
+  Result:=FInvalidFileNameChars;
 end;
 
 class function TPath.GetInvalidPathChars: TCharArray;
-
-Const
-   {$IFDEF UNIX}
-   ExtraChars : Array of Char = ( '"', '<', '>', '|' );
-   {$ELSE}
-   ExtraChars : Array of Char = ();
-   {$ENDIF}
-Var
-  I : Integer;
-
 begin
-  if Length(FInvalidPathChars)=0 then
-    begin
-    SetLength(FInvalidPathChars,32+Length(ExtraChars));
-    For I:=0 to 31 do
-      FInvalidPathChars[i]:=Char(I);
-    For I:=0 to Length(ExtraCHars)-1 do
-      FInvalidPathChars[32+I]:=ExtraChars[i];
-    end;
   Result:=FInvalidPathChars;
-
 end;
 
 class function TPath.GetPathRoot(const aPath: string): string;

@@ -1926,21 +1926,20 @@ end;
 Var
   TheUserDir : String;
 
-Function GetUserDir : String;
-
+procedure InitUserDir;
+var
+  Dir: String;
 begin
-  If (TheUserDir='') then
-    begin
-{$ifdef android}
-    TheUserDir:=GetHomeDir;
-{$else}
-    TheUserDir:=GetEnvironmentVariable('HOME');
-{$endif android}
-    if (TheUserDir<>'') then
-      TheUserDir:=IncludeTrailingPathDelimiter(TheUserDir)
-    else
-      TheUserDir:=GetTempDir(False);
-    end;
+  Dir:=GetHomeDir;
+  if Dir='' then
+    Dir:=GetTempDir(False);
+  PublishIfEmpty(Pointer(TheUserDir),Pointer(Dir));
+end;
+
+Function GetUserDir : String;
+begin
+  if TheUserDir='' then
+    InitUserDir;
   Result:=TheUserDir;
 end;
 

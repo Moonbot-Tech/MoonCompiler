@@ -3121,20 +3121,36 @@ begin
     Raise EConvertError.CreateFmt(SInvalidBoolean,[S]);
 end;
 
-procedure CheckBoolStrs;
+{ The first publisher transfers its managed value. Other callers retain
+  their private copies, which are finalized when they return. }
+procedure PublishIfEmpty(var Dest, Candidate: Pointer);
 begin
-    If Length(TrueBoolStrs)=0 then
-      begin
-        SetLength(TrueBoolStrs,1);
-        TrueBoolStrs[0]:='True';
-      end;
-    If Length(FalseBoolStrs)=0 then
-      begin
-        SetLength(FalseBoolStrs,1);
-        FalseBoolStrs[0]:='False';
-      end;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if InterlockedCompareExchange(Dest,Candidate,nil)<>nil then
+    exit;
+{$else}
+  Dest:=Candidate;
+{$endif}
+  Candidate:=nil;
 end;
 
+procedure PublishBoolStr(var Dest: Pointer; const Value: string);
+var
+  Words: array of string;
+begin
+  SetLength(Words,1);
+  Words[0]:=Value;
+  PublishIfEmpty(Dest,Pointer(Words));
+end;
+
+procedure CheckBoolStrs;
+begin
+  { Applications can supply their own words before the first conversion. }
+  if TrueBoolStrs=nil then
+    PublishBoolStr(Pointer(TrueBoolStrs),'True');
+  if FalseBoolStrs=nil then
+    PublishBoolStr(Pointer(FalseBoolStrs),'False');
+end;
 
 function BoolToStr(B: Boolean;UseBoolStrs:Boolean=False): string;
 begin

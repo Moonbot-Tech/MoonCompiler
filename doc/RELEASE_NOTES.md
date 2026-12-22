@@ -1,5 +1,11 @@
 # MoonCompiler 2.6.10
 
+- Concurrent Boolean conversions now publish complete default lists on
+  first use. Applications can still supply their own `TrueBoolStrs` and
+  `FalseBoolStrs` before conversion. Synchronize application edits with
+  readers. `TPath` initializes both invalid-character tables before use.
+  `GetInvalidPathChars` now matches `IsValidPathChar` on both platforms.
+  Concurrent first calls to `GetUserDir` on Linux share a fully formatted path.
 - Rebuild Win64 DLLs that can outlive the thread that loads them. The RTL
   flushes that thread's standard streams before releasing its storage and
   clears the saved pointers. Previously, unloading the DLL or exiting the
