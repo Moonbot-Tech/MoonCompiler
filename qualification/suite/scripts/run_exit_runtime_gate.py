@@ -3,6 +3,21 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
+
+
+def check_dll(command, source, out, flags):
+    with (out / 'dll-compile.log').open('wb') as log:
+        subprocess.run([*command, '-Xm', str(source / 'exit_stdio_dll.dpr')],
+                       cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True, **flags)
+    marker = out / 'loader.txt'
+    for mode in ('worker', 'main', 'free', 'live'):
+        marker.unlink(missing_ok=True)
+        with (out / f'dll-{mode}.log').open('wb') as log:
+            child = subprocess.run([sys.executable, '-B', str(source / 'exit_stdio_host.py'), mode],
+                                   cwd=out, stdout=log, stderr=subprocess.STDOUT, timeout=30, **flags)
+        if child.returncode or not marker.exists() or marker.read_bytes() != b'LOADER_BUFFER':
+            raise SystemExit(f'DLL/{mode} failed: exit={child.returncode}, files in {out}')
 
 
 def main():
@@ -19,9 +34,12 @@ def main():
         out = args.results / option
         out.mkdir()
         exe = out / ('exit_runtime_contract.exe' if subprocess._mswindows else 'exit_runtime_contract')
+        command = [str(compiler), '-n', '@' + str(config), '-B', '-' + option,
+                   '-FU' + str(out), '-FE' + str(out)]
+        if subprocess._mswindows:
+            check_dll(command, source.parent, out, flags)
         with (out / 'compile.log').open('wb') as log:
-            subprocess.run([str(compiler), '-n', '@' + str(config), '-B', '-' + option,
-                            '-FU' + str(out), '-FE' + str(out), '-o' + str(exe), str(source)],
+            subprocess.run([*command, '-o' + str(exe), str(source)],
                            cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True, **flags)
         for mode in ('main', 'thread', 'pending', 'runerror', 'runerror-stderr'):
             stdout, stderr = out / (mode + '.stdout'), out / (mode + '.stderr')

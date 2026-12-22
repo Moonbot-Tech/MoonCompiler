@@ -444,7 +444,11 @@ $Inputs = @(
   (Join-Path $CompilerRoot 'packages\vcl-compat\tests\utthreading.pp'),
   (Join-Path $Root 'tests\smoke\mode_delphi_noop.pas'),
   (Join-Path $Root 'tests\smoke\mode_delphi_noop_unit.pas'))
-$Inputs += @((Join-Path $Root 'scripts\run_exit_runtime_gate.py'), (Join-Path $Root 'tests\smoke\exit_runtime_contract.pas'))
+$Inputs += @(
+  (Join-Path $Root 'scripts\run_exit_runtime_gate.py'),
+  (Join-Path $Root 'tests\smoke\exit_runtime_contract.pas'),
+  (Join-Path $Root 'tests\smoke\exit_stdio_dll.dpr'),
+  (Join-Path $Root 'tests\smoke\exit_stdio_host.py'))
 $Inputs += Get-ChildItem -File -Recurse -Path `
   (Join-Path $Generics 'src'), (Join-Path $Generics 'namespaced'), `
   (Join-Path $Paszlib 'src'), (Join-Path $Paszlib 'namespaced') `

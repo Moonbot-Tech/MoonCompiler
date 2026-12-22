@@ -1324,7 +1324,8 @@ var
   i: Integer;
 begin
   { A worker terminating the process owns different standard-file buffers.
-    The main thread's records remain alive until process teardown. }
+    A library's loading thread can exit first. DoneThread clears its
+    saved pointers before releasing the thread variables. }
   If MainThreadStdIO[0]<>@Output then
     for i:=Low(MainThreadStdIO) to High(MainThreadStdIO) do
       If Assigned(MainThreadStdIO[i]) and (TextRec(MainThreadStdIO[i]^).Mode=fmOutput) then

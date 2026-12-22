@@ -82,10 +82,9 @@ Var
         FinalizeHeap;
 {$endif ndef HAS_MEMORYMANAGER}
 {$ifdef FPC_HAS_FEATURE_CONSOLEIO}
-        { Open all stdio fds again }
         SysFlushStdio;
-{$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)}
-        { A DSO's initializing thread may finish before the DSO itself. }
+{$if defined(CPUX86_64) and (defined(WIN64) or (defined(LINUX) and not defined(ANDROID)))}
+        { The thread that loaded a shared library may exit before it is unloaded. }
         if IsLibrary and (MainThreadStdIO[0]=@Output) then
           FillChar(MainThreadStdIO,SizeOf(MainThreadStdIO),0);
 {$endif}
