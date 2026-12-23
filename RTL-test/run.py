@@ -203,6 +203,7 @@ CURRENT_TREE_UNIT_FILES = {
 }
 PPU_ONLY_UNITS = {
     "managed_result_ppu_semantic": ("semtrack", "semmopreload"),
+    "ordinal_evaluation_semantic": ("semordinaleval",),
 }
 REQUIRED_RUNTIME_PATTERNS = {
     "mm_finalization_lifetime_semantic": (
