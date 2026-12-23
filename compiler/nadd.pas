@@ -4704,13 +4704,24 @@ const
          if not(codegenerror) and
             not assigned(result) then
            begin
+             { Rank using the original operands. Both 0 and Byte(0) may
+               disappear when folded, but they select different overloads. }
+             if (nodetype in [andn,orn,xorn]) and (resultdef=u8inttype) and
+                ((tnf_pasbool_ord in left.transientflags) or (tnf_pasbool_ord in right.transientflags)) then
+               begin
+                 if ((tnf_pasbool_ord in left.transientflags) and (tnf_pasbool_ord in right.transientflags)) or
+                    is_signed(ld) or is_signed(rd) then
+                   include(transientflags,tnf_pasbool_ord)
+                 else if (ld=u8inttype) and (rd=u8inttype) then
+                   include(transientflags,tnf_bool_byte_op);
+               end;
              result:=simplify(false);
-             { A folded OR/XOR with an unsigned operand no longer denotes
-               Ord(Boolean) for overload resolution. Use the original types:
-               a signed literal zero also becomes Byte before folding. }
-             if assigned(result) and (tnf_pasbool_ord in result.transientflags) and
-                (nodetype in [orn,xorn]) and not is_signed(ld) and not is_signed(rd) then
-               exclude(result.transientflags,tnf_pasbool_ord);
+             if assigned(result) and (nodetype in [andn,orn,xorn]) then
+               begin
+                 if (tnf_pasbool_ord in result.transientflags) and not is_signed(ld) and not is_signed(rd) then
+                   exclude(result.transientflags,tnf_pasbool_ord);
+                 result.transientflags:=result.transientflags+(transientflags*[tnf_pasbool_ord,tnf_bool_byte_op]);
+               end;
            end;
       end;
 

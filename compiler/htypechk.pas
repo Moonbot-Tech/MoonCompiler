@@ -3237,34 +3237,56 @@ implementation
         cdoptions : tcompare_defs_options;
         n : tnode;
 
-        { Only simple one-argument integer overloads with both exact byte
-          types. A signed argument without a ShortInt target can create an
-          ambiguity, e.g. between Byte and Word. }
-        function has_byte_pair: boolean;
+        { Rank one visible Ord(Boolean) argument before normal overload
+          resolution. Mixing it with Byte skips ShortInt. Keep the
+          original Byte/ShortInt pair rule for distinct named types. }
+        function bool_ordinal_target: tdef;
           var
             c : pcandidate;
             p : tparavarsym;
-            signed_count, unsigned_count : integer;
+            seen : tordtypeset;
+            kind : tordtype;
+            simple : boolean;
           begin
-            signed_count:=0;
-            unsigned_count:=0;
+            result:=nil;
+            seen:=[];
+            simple:=true;
             c:=FCandidateProcs;
             while assigned(c) do
               begin
-                if c^.invalid or (c^.data.paras.count<>1) or (c^.firstparaidx<>0) or
+                if c^.invalid or (c^.data.maxparacount<>1) or (c^.firstparaidx<0) or
                    (po_varargs in c^.data.procoptions) then
-                  exit(false);
-                p:=tparavarsym(c^.data.paras[0]);
+                  exit;
+                { proc_add already skipped hidden receiver and result slots. }
+                p:=tparavarsym(c^.data.paras[c^.firstparaidx]);
                 if not (p.varspez in [vs_value,vs_const]) or not is_integer(p.vardef) or
                    not (p.vardef.size in [1,2,4,8]) or not spans_entire_range(p.vardef) then
-                  exit(false);
-                if p.vardef=s8inttype then
-                  inc(signed_count)
-                else if p.vardef=u8inttype then
-                  inc(unsigned_count);
+                  exit;
+                kind:=torddef(p.vardef).ordtype;
+                if p.vardef<>cgsize_orddef(def_cgsize(p.vardef)) then
+                  simple:=false
+                else if kind in seen then
+                  begin
+                    if kind in [s8bit,u8bit] then
+                      exit;
+                    simple:=false;
+                  end
+                else
+                  include(seen,kind);
                 c:=c^.next;
               end;
-            result:=(signed_count=1) and (unsigned_count=1);
+            if not (u8bit in seen) then
+              exit;
+            if (s8bit in seen) and not (tnf_bool_byte_op in tcallparanode(FParaNode).left.transientflags) then
+              exit(s8inttype);
+            if not simple then
+              exit;
+            if s16bit in seen then exit(s16inttype);
+            if s32bit in seen then exit(s32inttype);
+            if s64bit in seen then exit(s64inttype);
+            if u64bit in seen then exit(u64inttype);
+            if u32bit in seen then exit(u32inttype);
+            if u16bit in seen then exit(u16inttype);
           end;
 
         function fp_precision_score(def: tdef): integer;
@@ -3281,14 +3303,18 @@ implementation
         cdoptions:=[cdo_check_operator];
         if FAllowVariant then
           include(cdoptions,cdo_allow_variant);
-        { Set the actual argument type once before ranking. Ord(Boolean)
-          is 0 or 1, so its exact ShortInt match needs no range check. }
         if (FParalength=1) and (FProcCnt>1) and (FOperator=NOTOKEN) and
            (FParaNode.resultdef=u8inttype) and
-           (tnf_pasbool_ord in tcallparanode(FParaNode).left.transientflags) and has_byte_pair then
+           (tcallparanode(FParaNode).left.transientflags*[tnf_pasbool_ord,tnf_bool_byte_op]<>[]) then
           begin
-            inserttypeconv_explicit(tcallparanode(FParaNode).left,s8inttype);
-            FParaNode.resultdef:=s8inttype;
+            def_to:=bool_ordinal_target;
+            if assigned(def_to) then
+              begin
+                if tnf_pasbool_ord in tcallparanode(FParaNode).left.transientflags then
+                  inserttypeconv_explicit(tcallparanode(FParaNode).left,s8inttype);
+                inserttypeconv(tcallparanode(FParaNode).left,def_to);
+                FParaNode.resultdef:=def_to;
+              end;
           end;
         { process all procs }
         hp:=FCandidateProcs;

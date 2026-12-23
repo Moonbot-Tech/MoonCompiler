@@ -301,6 +301,7 @@ interface
            execute.  Running it through firstpass etc. will raise an internal error }
          tnf_do_not_execute,
 
+         tnf_bool_byte_op, { Ord(Boolean) combined with Byte by AND, OR or XOR }
          tnf_pasbool_ord  { Ord(Boolean) without a user-specified byte cast }
        );
 

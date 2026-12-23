@@ -3261,6 +3261,7 @@ implementation
                              include(left.flags,nf_explicit);
                              { A redundant Byte(Ord(B)) must keep the Byte overload. }
                              exclude(left.transientflags,tnf_pasbool_ord);
+                             exclude(left.transientflags,tnf_bool_byte_op);
                            end;
                          if (nf_explicit in flags) and (left.nodetype = addrn) then
                            include(taddrnode(left).addrnodeflags,anf_typedaddr);

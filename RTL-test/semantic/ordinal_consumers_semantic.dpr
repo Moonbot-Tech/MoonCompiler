@@ -14,8 +14,24 @@ uses
   {$ENDIF}
   SysUtils;
 
+type
+  TChooser = class
+    function Pick(X: ShortInt): string; overload;
+    function Pick(X: Byte): string; overload;
+  end;
+
 var
   Calls: Integer;
+
+function TChooser.Pick(X: ShortInt): string;
+begin
+  Result := 'signed' + IntToStr(X);
+end;
+
+function TChooser.Pick(X: Byte): string;
+begin
+  Result := 'byte' + IntToStr(X);
+end;
 
 procedure Check(OK: Boolean; const What: string);
 begin
@@ -106,6 +122,7 @@ procedure Flags(A: Byte; B: Boolean; Mask: Integer; U: UInt64);
 var
   V: Int64;
   Overflow: Boolean;
+  Chooser: TChooser;
 begin
   CheckValue(Mask and not Ord(A >= 0), 4094, 254, 'constant comparison');
   Calls := 0;
@@ -121,9 +138,20 @@ begin
   Check(SmallKind(Byte(0) xor Ord(B)) = 2, 'reversed byte zero');
   Check(SmallKind(Ord(ReadFlag(B)) xor Low(Byte)) = 2, 'byte lower bound');
   Check(Calls = 3, 'folded ordinal argument evaluation');
-  CheckValue(UnsignedArg(Ord(B)), 256 + Ord(B), Ord(B), 'unsigned overloads');
+  Check(ByteKind(Ord(B) or Byte(0)) = 3, 'mixed ordinal with Integer candidate');
+  Check(ByteKind(A and Ord(B)) = 3, 'live Byte mask');
+  Check(ByteKind(Byte(Ord(B) or A)) = 2, 'explicit Byte on mixed ordinal');
+  Check(UnsignedArg(Ord(B)) = 256 + Ord(B), 'unsigned overloads');
   Check(UnsignedArg(Byte(Ord(B))) = Ord(B), 'explicit Byte overload');
   Check(UnsignedArg(Word(Ord(B))) = 256 + Ord(B), 'explicit Word overload');
+  Chooser := TChooser.Create;
+  try
+    Check(Chooser.Pick(Ord(ReadFlag(B))) = 'signed' + IntToStr(Ord(B)), 'hidden receiver and result');
+    Check(Calls = 4, 'method argument evaluation');
+    Check(Chooser.Pick(Ord(B) xor Byte(0)) = 'byte' + IntToStr(Ord(B)), 'method with Byte operand');
+  finally
+    Chooser.Free;
+  end;
   V := not Ord(B);
   CheckValue(V, -1 - Ord(B), 255 - Ord(B), 'signed assignment');
   Check(Int64(not Ord(B)) = V, 'signed widening');
@@ -160,6 +188,33 @@ begin
 end;
 
 {$R+}{$Q+}
+procedure CheckSignedByte(X: Byte);
+var
+  V: Integer;
+begin
+  { A Boolean read from a byte may carry a noncanonical bit pattern.
+    The signed ordinal cannot be widened directly from an unsigned byte. }
+  try
+    V := UnsignedArg(Ord(Boolean(X)));
+    raise Exception.Create('unchecked Word argument ' + IntToStr(V));
+  except
+    on ERangeError do ;
+  end;
+  Check(UnsignedArg(Byte(Ord(Boolean(X)))) = X, 'explicit raw Byte');
+end;
+
+procedure CheckStoredMask(B: Boolean);
+var
+  U: Cardinal;
+begin
+  { Fixing the subtraction alone can introduce overflow for False.
+    The earlier complement must preserve the sign through assignment. }
+  U := Cardinal(not Ord(B)) xor High(Cardinal);
+  CheckValue(U, 0, $FFFFFF00, 'complement stored before subtraction');
+  Check(((Cardinal(0) - U) and 255) = 0, 'subtraction after stored mask');
+  Check(((Cardinal(0) - (Cardinal(not Ord(B)) xor High(Cardinal))) and 255) = 0, 'direct masked subtraction');
+end;
+
 procedure Zeros(I, K: Integer; U: UInt64; W: Word);
 var
   V: Int64;
@@ -294,6 +349,9 @@ begin
   Flags(5, False, 4095, High(UInt64));
   WordMask(High(Word), False);
   WordMask(High(Word), True);
+  CheckSignedByte(128);
+  CheckSignedByte(255);
+  CheckStoredMask(False);
   Zeros(High(Integer), 4, High(UInt64), 1);
   Quotients(UInt64($8000000000000003), -2);
   CheckValue(UncheckedProduct(UInt64($C000000000000001), -2), 4611686018427387905, -4611686018427387903, 'unchecked product');
