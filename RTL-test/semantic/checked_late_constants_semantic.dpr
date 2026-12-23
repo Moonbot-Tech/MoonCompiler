@@ -81,7 +81,73 @@ begin
   If Raised <> (U <> 0) then Halt(14);
 end;
 
+{$R+}{$Q-}
+type
+  TBound = 10..20;
+
+function TakeByte(X: Byte): Integer;
 begin
+  Inc(Calls);
+  Result := X;
+end;
+
+function TakeBound(X: TBound): Integer;
+begin
+  Inc(Calls);
+  Result := X;
+end;
+
+function TakeSigned(X: Integer): Integer;
+begin
+  Inc(Calls);
+  Result := X;
+end;
+
+procedure CheckNarrow(I: Cardinal; Active: Boolean);
+var
+  V: Integer;
+begin
+  Calls := 0;
+  try
+    If Active then V := TakeByte((I mod 1) + 256) else V := 9;
+    If Active or (V <> 9) then Halt(15);
+  except
+    on ERangeError do If not Active then raise;
+  end;
+  If Calls <> 0 then Halt(16);
+  try
+    V := TakeByte((ReadValue(Integer(I)) mod 1) + 256);
+    Halt(17);
+  except
+    on ERangeError do If Calls <> 1 then Halt(18);
+  end;
+  try
+    V := TakeBound(I mod 1);
+    Halt(19);
+  except
+    on ERangeError do If Calls <> 1 then Halt(20);
+  end;
+  try
+    V := TakeSigned(not (I mod 1));
+    Halt(21);
+  except
+    on ERangeError do If Calls <> 1 then Halt(22);
+  end;
+  If TakeBound((I mod 1) + 20) <> 20 then Halt(23);
+  If TakeByte(Byte((I mod 1) + 256)) <> 0 then Halt(24);
+  If Calls <> 3 then Halt(25);
+end;
+
+{$R-}
+procedure CheckUnchecked(I: Integer);
+begin
+  If TakeByte((I mod 1) + 256) <> 0 then Halt(26);
+end;
+
+begin
+  CheckNarrow(5, False);
+  CheckNarrow(9, True);
+  CheckUnchecked(7);
   CheckBorrow(0);
   CheckBorrow(1);
   CheckBorrow(High(Cardinal));

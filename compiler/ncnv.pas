@@ -3963,6 +3963,7 @@ implementation
 
     function ttypeconvnode.simplify(forinline : boolean): tnode;
       var
+        statements: tstatementnode;
         hp: tnode;
         v: Tconstexprint;
 {$ifndef CPUNO32BITOPS}
@@ -4145,6 +4146,18 @@ implementation
               else if is_ordinal(resultdef) and
                       not(convtype=tc_char_2_char) then
                 begin
+                   { A constant exposed by optimization is a run-time value.
+                     Raise at the original conversion, even in a conditional.
+                     The unreachable value gives the block its result type. }
+                   if forinline and (convtype=tc_int_2_int) and (flags*[nf_absolute,nf_generic_para]=[]) and
+                      is_integer(left.resultdef) and is_integer(resultdef) and
+                      (left.resultdef.size<=8) and (resultdef.size<=8) and ordinal_conversion_needs_runtime_check(self) then
+                     begin
+                       result:=internalstatements(statements);
+                       addstatement(statements,ccallnode.createintern('fpc_rangeerror',nil));
+                       addstatement(statements,cordconstnode.create(get_min_value(resultdef),resultdef,true));
+                       exit;
+                     end;
                    { replace the resultdef and recheck the range }
                    if ([nf_explicit,nf_absolute, nf_internal] * flags <> []) then
                      include(left.flags, nf_explicit)
