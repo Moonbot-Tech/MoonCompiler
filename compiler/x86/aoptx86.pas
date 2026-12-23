@@ -11197,12 +11197,12 @@ unit aoptx86;
                            else
                              begin
                                DebugMsg(SPeepholeOptimization + 'Cmpcc2Testcc - condition B/C/NAE/O --> Never (set -> mov 0)', hp1);
-                               { Convert "set(c) %reg" instruction to "movb 0,%reg" }
+                               { SETcc writes a byte to a register or memory. Keep its destination. }
                                taicpu(hp1).opcode := A_MOV;
                                taicpu(hp1).ops := 2;
                                taicpu(hp1).condition := C_None;
                                taicpu(hp1).opsize := S_B;
-                               taicpu(hp1).loadreg(1,taicpu(hp1).oper[0]^.reg);
+                               taicpu(hp1).loadoper(1,taicpu(hp1).oper[0]^);
                                taicpu(hp1).loadconst(0, 0);
                              end;
                          end;
@@ -11231,12 +11231,12 @@ unit aoptx86;
                              end
                            else
                              begin
-                               { Convert "set(c) %reg" instruction to "movb 1,%reg" }
+                               { Preserve the entire destination, including a memory reference. }
                                taicpu(hp1).opcode := A_MOV;
                                taicpu(hp1).ops := 2;
                                taicpu(hp1).condition := C_None;
                                taicpu(hp1).opsize := S_B;
-                               taicpu(hp1).loadreg(1,taicpu(hp1).oper[0]^.reg);
+                               taicpu(hp1).loadoper(1,taicpu(hp1).oper[0]^);
                                taicpu(hp1).loadconst(0, 1);
                              end;
                          end;
