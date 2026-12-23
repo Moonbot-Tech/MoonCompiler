@@ -229,6 +229,41 @@ Use an explicit clearing operation on the intended buffer. It clears only
 that storage when execution reaches the call; it does not clear other copies
 of the secret or protect a path which exits before the clearing operation.
 
+### Iterating a bracketed ordinal list
+
+Delphi 12.2 Win64 visits `for I in [3, 1, 2] do ...` in source order.
+MoonCompiler can convert the list to a set, visiting 1, 2, 3 instead.
+Repeated values can disappear and duplicate literals can be rejected.
+This matters when each iteration consumes a different input, even if
+the loop runs the expected number of times. Use a typed array when
+order or repetition matters. A variable declared as a set still iterates
+in ascending order in both compilers. See the
+[iteration test](../RTL-test/semantic/ordinal_iteration_semantic.dpr).
+
+### Absolute distance between unsigned counters
+
+With overflow checks off and two UInt64 variables holding 1000 and 1001,
+`Abs(A - B) > 1000` is false in Delphi 12.2 Win64 and true in MoonCompiler.
+The subtraction wraps to `High(UInt64)`. Delphi interprets the bits as
+Int64 before taking the absolute value. MoonCompiler widens the unsigned
+value to Int128 and keeps it positive. For two Cardinal operands the
+corresponding widening is from Cardinal to Int64.
+
+For nonnegative ticks that fit in Int64, use `Abs(Int64(A) - Int64(B))`.
+For arbitrary UInt64 values, compare them first and subtract the smaller
+from the larger. With overflow checks enabled, unsigned subtraction
+itself can fail before `Abs` runs. See the
+[distance test](../RTL-test/semantic/ordinal_distance_semantic.dpr).
+
+### Signed division overflow on Linux x86-64
+
+For variable operands `Low(Int64) div -1` with checks off, the quotient
+cannot fit in Int64. The Linux RTL can report `EDivByZero` where both
+Win64 compilers report `EIntOverflow`. Check the operands before division
+if the caller needs to distinguish the two failures. The
+[division test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
+also requires an actual zero divisor to raise `EDivByZero`.
+
 ### Mega arithmetic checks
 
 The [computation runner](../qualification/suite/tests/mega/computation/README.md)
@@ -305,6 +340,13 @@ With `{$R+}`, passing a runtime `UInt64` holding `High(UInt64)` to
 This also affects some narrower conversions. Check the value against
 the parameter type's bounds before calling. For this example,
 `-OoNOAUTOINLINE` restores the check. [Active work](BACKLOG.md#range-checks-during-inlining).
+
+An explicitly inlined function that ignores a value parameter can also
+enter its body without evaluating a required check. With `{$R+}{$Q+}`,
+passing a variable holding `High(UInt64)` to an Int64 parameter can lose
+`ERangeError`. Passing `D + 1` with `D: Int64` holding `High(Int64)` can lose
+`EIntOverflow`. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
+counts calls and entries into the function independently.
 
 ### Complement of a shifted narrow zero
 

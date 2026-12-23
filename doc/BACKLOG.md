@@ -13,6 +13,15 @@ surrounding code, including when a value crosses a unit boundary. Check
 the generated code on common paths. Keep rare expressions as tests and
 avoid special rules for contradictory Delphi results.
 
+Use the [workload test](../RTL-test/semantic/ordinal_workload_semantic.dpr)
+to check deadlines, grouped delays, bitmaps, scaling bounds and time
+buckets. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
+also follows an inverted flag through storage and an inlined call.
+Restoring just the argument check can turn a correct low byte into an
+exception. Dropping just the operand check can give zero for
+`Int64((U + I) div 2)` with `U = High(UInt64)` and `I: Integer = 0`
+instead of `High(Int64)`.
+
 ### Boolean mask width
 
 Preserve the upper bits of `Flags: Cardinal` in `Flags and not Ord(B)`.
@@ -52,6 +61,17 @@ A function returning 6 is also called, then the comparison raises.
 Check these [branch boundaries](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr)
 and the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
 through casts, assignments, overloads and additional arithmetic.
+
+## Additional application compatibility checks
+
+- [Unsigned counter distances](KNOWN_ISSUES.md#absolute-distance-between-unsigned-counters).
+  Compare direct calls, aliases, explicit Int128 input and overloads supplied
+  by the application. A signed interpretation fixes small backward steps
+  but changes the magnitude of full-width unsigned inputs.
+- [Ordinal lists](KNOWN_ISSUES.md#iterating-a-bracketed-ordinal-list).
+  Preserve list order, repetitions and one evaluation per input before
+  entering the loop. Keep set variables and ranges on the set path. Check
+  temporary storage for long lists and test concatenation separately.
 
 ## Exception capture and unwinding
 
