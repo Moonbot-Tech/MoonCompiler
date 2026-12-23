@@ -302,6 +302,7 @@ interface
          tnf_do_not_execute,
 
          tnf_bool_byte_op, { Ord(Boolean) combined with Byte by AND, OR or XOR }
+         tnf_signed_bool_op, { signed AND, OR or XOR result, even after folding }
          tnf_pasbool_ord  { Ord(Boolean) without a user-specified byte cast }
        );
 

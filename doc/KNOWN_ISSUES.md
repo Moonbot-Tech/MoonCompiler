@@ -368,6 +368,15 @@ raises EIntOverflow. Check for underflow explicitly when the left
 operand is a literal. The [late constant test](../RTL-test/semantic/checked_late_constants_semantic.dpr)
 covers the separate case where the left operand becomes zero during optimization.
 
+### Comparing a raw Boolean byte with True
+
+If a byte such as 255 is copied directly into a Boolean variable B,
+MoonCompiler can simplify `B = True` to B. In that case `Ord(B = True)`
+returns 255 and the branch runs. Delphi 12.2 Win64 returns 0 and skips
+the branch. With normal Boolean values 0 and 1 the results agree.
+For external data, read a Byte and compare it with 1 before assigning
+the result to a Boolean.
+
 ### Overload selection after a shift
 
 With overloads taking Byte, Integer and Cardinal, `Pick(Ord(B) shl 0)`

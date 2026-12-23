@@ -4711,7 +4711,7 @@ const
                begin
                  if ((tnf_pasbool_ord in left.transientflags) and (tnf_pasbool_ord in right.transientflags)) or
                     is_signed(ld) or is_signed(rd) then
-                   include(transientflags,tnf_pasbool_ord)
+                   transientflags:=transientflags+[tnf_pasbool_ord,tnf_signed_bool_op]
                  else if (ld=u8inttype) and (rd=u8inttype) then
                    include(transientflags,tnf_bool_byte_op);
                end;
@@ -4719,8 +4719,9 @@ const
              if assigned(result) and (nodetype in [andn,orn,xorn]) then
                begin
                  if (tnf_pasbool_ord in result.transientflags) and not is_signed(ld) and not is_signed(rd) then
-                   exclude(result.transientflags,tnf_pasbool_ord);
-                 result.transientflags:=result.transientflags+(transientflags*[tnf_pasbool_ord,tnf_bool_byte_op]);
+                   result.transientflags:=result.transientflags-[tnf_pasbool_ord,tnf_signed_bool_op];
+                 result.transientflags:=result.transientflags+
+                   (transientflags*[tnf_pasbool_ord,tnf_signed_bool_op,tnf_bool_byte_op]);
                end;
            end;
       end;

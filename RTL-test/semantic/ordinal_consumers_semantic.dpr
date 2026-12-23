@@ -113,6 +113,26 @@ begin
   Result := 256 + X;
 end;
 
+function SignedArg(X: Byte): Integer; overload;
+begin
+  Result := 256 + X;
+end;
+
+function SignedArg(X: Integer): Integer; overload;
+begin
+  Result := X;
+end;
+
+function WideArg(X: Byte): Int64; overload;
+begin
+  Result := 256 + X;
+end;
+
+function WideArg(X: Int64): Int64; overload;
+begin
+  Result := X;
+end;
+
 function AsSigned(Value: Int64): Int64;
 begin
   Result := Value;
@@ -187,6 +207,26 @@ begin
   Check(Int64(not (Integer(W) and not Integer(Ord(B)))) = -65536 + Ord(B), 'explicit Word mask');
 end;
 
+procedure CheckOrdinalBytes;
+var
+  B: Boolean;
+  X: Byte;
+  Signed: Integer;
+begin
+  for X := 0 to 255 do begin
+    Move(X, B, 1);
+    Signed := X;
+    If X >= 128 then Dec(Signed, 256);
+    Check(UnsignedArg(Ord(B)) = 256 + X, 'unchecked Word ordinal');
+    Check(SignedArg(Ord(B)) = X, 'unchecked Integer ordinal');
+    Check(WideArg(Ord(B)) = Signed, 'Int64 ordinal');
+    { Folding a bitwise identity must retain the signed expression type. }
+    Check(SignedArg(Ord(B) or 0) = Signed, 'folded signed ordinal');
+    Check(SignedArg(Ord(B) or Byte(0)) = X, 'folded unsigned ordinal');
+    Check(UnsignedArg(Byte(Ord(B))) = X, 'explicit Byte ordinal');
+  end;
+end;
+
 {$R+}{$Q+}
 procedure CheckFlagProduct(Flags: Cardinal; ClearLow: Boolean);
 var
@@ -210,8 +250,9 @@ procedure CheckSignedByte(X: Byte);
 var
   V: Integer;
 begin
-  { A Boolean read from a byte may carry a noncanonical bit pattern.
-    The signed ordinal cannot be widened directly from an unsigned byte. }
+  { A checked Word argument must reject the same high bytes that
+    a checked Integer argument accepts without sign extension. }
+  Check(SignedArg(Ord(Boolean(X))) = X, 'checked Integer ordinal');
   try
     V := UnsignedArg(Ord(Boolean(X)));
     raise Exception.Create('unchecked Word argument ' + IntToStr(V));
@@ -368,6 +409,7 @@ begin
   WordMask(High(Word), False);
   WordMask(High(Word), True);
   CheckFlagProduct(513, False);
+  CheckOrdinalBytes;
   CheckSignedByte(128);
   CheckSignedByte(255);
   CheckStoredMask(False);

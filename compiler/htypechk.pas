@@ -3310,10 +3310,16 @@ implementation
             def_to:=bool_ordinal_target;
             if assigned(def_to) then
               begin
-                if tnf_pasbool_ord in tcallparanode(FParaNode).left.transientflags then
-                  inserttypeconv_explicit(tcallparanode(FParaNode).left,s8inttype);
-                inserttypeconv(tcallparanode(FParaNode).left,def_to);
-                FParaNode.resultdef:=def_to;
+                pt:=tcallparanode(FParaNode);
+                { Delphi widens a direct Ord(Boolean) as Byte for 16/32-bit
+                  arguments. Checked unsigned conversions still reject 128..255.
+                  A signed bitwise expression keeps its sign even after folding. }
+                if (tnf_pasbool_ord in pt.left.transientflags) and
+                   ((tnf_signed_bool_op in pt.left.transientflags) or (def_to.size in [1,8]) or
+                    ((cs_check_range in current_settings.localswitches) and not is_signed(def_to))) then
+                  inserttypeconv_explicit(pt.left,s8inttype);
+                inserttypeconv(pt.left,def_to);
+                pt.resultdef:=def_to;
               end;
           end;
         { process all procs }
