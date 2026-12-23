@@ -156,6 +156,24 @@ parameter annotations. Put the binding on the method or supply an explicit
 mapping from parameter name to binding. Class and method annotations are
 available through RTTI. [Parameter attribute probe](../qualification/suite/tests/known/rtti_parameter_attributes.pas).
 
+### First access to custom attributes and method lifetime
+
+Two threads calling `GetAttributes` for the first time on the same field
+or instance method can see different results. While one constructor is
+running, the second thread can observe an unfilled slot. If a constructor
+raises, the descriptor can keep a partial result. Types and both kinds of
+properties can instead run a constructor more than once under contention.
+
+If workers need shared metadata, resolve the attributes they will use on
+one thread before starting them. Keep the context alive and avoid
+`DropContext` while readers are active. A new cache needs its own warm-up.
+Do not rely on retry after a failed constructor.
+
+The instance method descriptor also drops its array without freeing the
+attribute instances when the cache is cleared. Keep attributes lightweight,
+without resources that require destructor cleanup. Callers borrow the
+instances and must not free them.
+
 ### Changing component ownership from a resource callback
 
 Keep the root and recipients of local property references alive until
@@ -323,6 +341,11 @@ Also, `(not Ord(B)) shr 1` can yield 127 instead of 2147483647.
 Use `(not Integer(Ord(B))) shr 1` for a 32-bit mask. An explicit
 `Byte(Ord(B))` intentionally requests a byte.
 
+For False, storing `Cardinal(not Ord(B)) xor High(Cardinal)` produces
+`$FFFFFF00` instead of zero. Widen before the complement with
+`Cardinal(not Integer(Ord(B)))`. The [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
+also checks the subsequent unsigned subtraction.
+
 ### Checked subtraction from a literal zero
 
 With `{$Q+}{$R-}`, assigning `Cardinal(0) - U` to Int64 can yield
@@ -331,24 +354,13 @@ raises EIntOverflow. Check for underflow explicitly when the left
 operand is a literal. The [late constant test](../RTL-test/semantic/checked_late_constants_semantic.dpr)
 covers the separate case where the left operand becomes zero during optimization.
 
-### Ord(Boolean) in overloaded calls
+### Overload selection after a shift
 
-With ShortInt and Byte overloads, `Pick(Ord(B))` for a Boolean variable
-can still select Byte instead of ShortInt when the compiler passes a
-hidden receiver or result parameter. This includes instance methods,
-non-static class methods and functions returning a UnicodeString or a
-large record. Use `Pick(ShortInt(Ord(B)))` to request ShortInt explicitly.
-
-With a third Integer overload, Delphi 12.2 Win64 can select Integer
-for `Pick(Ord(B) or Byte(0))` where MoonCompiler selects Byte. Use
-an explicit Integer cast if that overload is required.
-
-### Overloads taking only Byte and Word
-
-For an overload pair `Pick(Byte)` and `Pick(Word)`, a call to
-`Pick(Ord(B))` with a runtime Boolean selects Byte in MoonCompiler and
-Word in Delphi 12.2 Win64. Use `Pick(Word(Ord(B)))` or `Pick(Byte(Ord(B)))`
-to select the required overload explicitly.
+With overloads taking Byte, Integer and Cardinal, `Pick(Ord(B) shl 0)`
+for a runtime Boolean selects Cardinal in MoonCompiler and Integer in
+Delphi 12.2 Win64. Use `Pick(Integer(Ord(B) shl 0))` for the signed overload.
+The [ordinal test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
+covers direct ordinals, Byte masks and hidden receiver and result arguments.
 
 ### Complement of a shifted Integer zero in Delphi Win64
 

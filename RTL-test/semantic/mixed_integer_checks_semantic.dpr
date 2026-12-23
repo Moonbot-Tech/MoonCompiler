@@ -149,7 +149,50 @@ begin
   If (U <> High(Int64)) or (V <> UInt64($8000000000000000)) then Halt(10);
 end;
 
+function ReadUnsigned(U: UInt64): UInt64;
 begin
+  Result := U;
+end;
+
+function ReadSigned(I: Integer): Integer;
+begin
+  Result := I;
+end;
+
+function Fail(var Calls: Integer): Int64;
+begin
+  Inc(Calls);
+  raise EArgumentException.Create('right operand');
+end;
+
+procedure CheckRightOperand(U: UInt64; I: Integer);
+var
+  Calls: Integer;
+  Op: Integer;
+  V: Int64;
+begin
+  { A change to mixed arithmetic must preserve the call and the exception
+    that reaches the caller, including inside a larger expression. }
+  for Op := 0 to 4 do begin
+    Calls := 0;
+    try
+      case Op of
+        0: V := Int64((ReadUnsigned(U) + ReadSigned(I)) or Fail(Calls));
+        1: V := Ord((ReadUnsigned(U) + ReadSigned(I)) = Fail(Calls));
+        2: V := Int64((ReadUnsigned(U) + ReadSigned(I)) div Fail(Calls));
+        3: V := Int64((ReadUnsigned(U) + ReadSigned(I)) + Fail(Calls));
+        4: V := Ord(UInt64(ReadUnsigned(U) + ReadSigned(I)) < Fail(Calls));
+      end;
+      raise Exception.Create('missing exception, value ' + IntToStr(V));
+    except
+      on EArgumentException do If Calls <> 1 then Halt(11);
+    end;
+  end;
+end;
+
+begin
+  CheckRightOperand(5, -1);
+  CheckRightOperand(5, 1);
   CheckRange(High(Int64), 0);
   CheckRange(UInt64(High(Int64)) + 1, 0);
   CheckRange(High(UInt64), 0);
