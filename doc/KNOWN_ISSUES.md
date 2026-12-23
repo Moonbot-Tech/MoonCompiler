@@ -229,16 +229,18 @@ Use an explicit clearing operation on the intended buffer. It clears only
 that storage when execution reaches the call; it does not clear other copies
 of the secret or protect a path which exits before the clearing operation.
 
-### Iterating a bracketed ordinal list
+### Concatenating ordinal lists in a for-in loop
 
-Delphi 12.2 Win64 visits `for I in [3, 1, 2] do ...` in source order.
-MoonCompiler can convert the list to a set, visiting 1, 2, 3 instead.
-Repeated values can disappear and duplicate literals can be rejected.
-This matters when each iteration consumes a different input, even if
-the loop runs the expected number of times. Use a typed array when
-order or repetition matters. A variable declared as a set still iterates
-in ascending order in both compilers. See the
-[iteration test](../RTL-test/semantic/ordinal_iteration_semantic.dpr).
+Delphi 12.2 Win64 visits `for I in [3, 1] + [2, 1] do ...` as 3, 1, 2, 1.
+MoonCompiler can interpret the addition as a set union and visit 1, 2, 3.
+Write one direct list, `for I in [3, 1, 2, 1] do ...`, to preserve order
+and repetitions. Parentheses around the whole list, ranges and set variables
+use set semantics. See the [iteration test](../RTL-test/semantic/ordinal_iteration_semantic.dpr).
+
+For inferred loop variables, mixed integer types and computed operands can
+still select a different overload. For example, with Byte variables A and B,
+Delphi infers Byte in `for var N in [A, B and 2]` and MoonCompiler infers
+Integer. Declare the loop variable explicitly when its width matters.
 
 ### Absolute distance between unsigned counters
 

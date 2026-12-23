@@ -68,10 +68,9 @@ through casts, assignments, overloads and additional arithmetic.
   Compare direct calls, aliases, explicit Int128 input and overloads supplied
   by the application. A signed interpretation fixes small backward steps
   but changes the magnitude of full-width unsigned inputs.
-- [Ordinal lists](KNOWN_ISSUES.md#iterating-a-bracketed-ordinal-list).
-  Preserve list order, repetitions and one evaluation per input before
-  entering the loop. Keep set variables and ranges on the set path. Check
-  temporary storage for long lists and test concatenation separately.
+- [Concatenated ordinal lists](KNOWN_ISSUES.md#concatenating-ordinal-lists-in-a-for-in-loop).
+  Preserve direct list order across `+` without changing set union or
+  dynamic array concatenation. Check overload selection on computed elements.
 
 ## Exception capture and unwinding
 

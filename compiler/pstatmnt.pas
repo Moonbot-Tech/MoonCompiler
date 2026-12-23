@@ -1451,6 +1451,20 @@ implementation
           end;
 
 
+          function read_for_in_expression: tnode;
+            var
+              direct: boolean;
+            begin
+              { Parentheses change a Delphi list to a set. Ranges and binary
+                operators resolve to their own expressions during type checking. }
+              direct:=(m_delphi in current_settings.modeswitches) and (current_scanner.token=_LECKKLAMMER);
+              result:=comp_expr([ef_accept_equal]);
+              do_typecheckpass(result);
+              if direct and (result.nodetype=arrayconstructorn) then
+                include(tarrayconstructornode(result).arrayconstructornodeflags,acnf_for_in);
+            end;
+
+
           function for_in_loop_create(hloopvar: tnode): tnode;
             var
               expr,hloopbody,hp: tnode;
@@ -1465,8 +1479,7 @@ implementation
               else
                 loopvarsym:=nil;
 
-              expr:=comp_expr([ef_accept_equal]);
-              do_typecheckpass(expr);
+              expr:=read_for_in_expression;
               if assigned(expr.resultdef) and is_flexible_array(expr.resultdef) then
                 begin
                   MessagePos(expr.fileinfo,parser_e_fam_no_for_in);
@@ -1534,6 +1547,18 @@ implementation
                     if (expr.nodetype = arrayconstructorn) and is_integer(result) then
                       begin
                         hp := tarrayconstructornode(expr);
+                        { A direct list of values declared with the same narrow
+                          type keeps that type. A folded constant or an intrinsic
+                          such as Succ(ByteVar) does not establish it. }
+                        if (acnf_for_in in hp.arrayconstructornodeflags) and (result.size<4) then
+                          begin
+                            while assigned(hp) and (hp.left.resultdef=result) and
+                              (hp.left.nodetype in [loadn,subscriptn,vecn,derefn,calln]) do
+                              hp:=tarrayconstructornode(hp.right);
+                            if not assigned(hp) then
+                              exit;
+                            hp:=tarrayconstructornode(expr);
+                          end;
                         while assigned(hp) do
                           begin
                             if assigned(hp.left) and
@@ -1594,8 +1619,7 @@ implementation
             begin
               include(loopvs.varoptions, vo_is_loop_counter);
 
-              expr := comp_expr([ef_accept_equal]);
-              do_typecheckpass(expr);
+              expr := read_for_in_expression;
 
               if assigned(expr.resultdef) and is_flexible_array(expr.resultdef) then
                 begin

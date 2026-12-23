@@ -649,6 +649,7 @@ implementation
         is_string: boolean;
         tmpdef, convertdef: tdef;
         elementcount: aword;
+        item: tarrayconstructornode;
       begin
         expression := expr;
 
@@ -681,7 +682,37 @@ implementation
               end;
           end;
 
-        if (node_complexity(expression) > 1) and
+        if (expression.nodetype=arrayconstructorn) and
+           (acnf_for_in in tarrayconstructornode(expression).arrayconstructornodeflags) and
+           is_ordinal(hloopvar.resultdef) then
+          begin
+            lowbound:=genintconstnode(0);
+            highbound:=genintconstnode(tarraydef(expression.resultdef).highrange);
+            item:=tarrayconstructornode(expression);
+            while assigned(item) and (item.left.nodetype=ordconstn) do
+              item:=tarrayconstructornode(item.right);
+            if not assigned(item) then
+              begin
+                arrayvar:=nil;
+                include(tarrayconstructornode(expression).arrayconstructornodeflags,acnf_const_table);
+              end
+            else
+              begin
+                { Evaluate all elements in source order before the first iteration. }
+                arrayvar:=ctempcreatenode.create(expression.resultdef,expression.resultdef.size,tt_persistent,false);
+                addstatement(loopstatement,arrayvar);
+                item:=tarrayconstructornode(expression);
+                elementcount:=0;
+                while assigned(item) do
+                  begin
+                    addstatement(loopstatement,cassignmentnode.create(
+                      cvecnode.create(ctemprefnode.create(arrayvar),genintconstnode(elementcount)),item.PruneKeepLeft));
+                    inc(elementcount);
+                    item:=tarrayconstructornode(item.right);
+                  end;
+              end;
+          end
+        else if (node_complexity(expression) > 1) and
           not(is_open_array(expression.resultdef)) and not(is_array_of_const(expression.resultdef)) then
           begin
             { create a temp variable for expression }
@@ -1096,6 +1127,7 @@ implementation
                     { prefer set if loop var could be a set var and the loop
                       expression can indeed be a set }
                     if (expr.nodetype=arrayconstructorn) and
+                        not (acnf_for_in in tarrayconstructornode(expr).arrayconstructornodeflags) and
                         (hloopvar.resultdef.typ in [enumdef,orddef]) and
                         arrayconstructor_can_be_set(expr) and
                         not((m_unleashed in current_settings.modeswitches) and

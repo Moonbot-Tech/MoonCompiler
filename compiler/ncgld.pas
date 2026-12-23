@@ -72,7 +72,7 @@ implementation
       verbose,globals,constexp,fmodule,
       nutils,
       symtable,symconst,symdef,defutil,paramgr,ncon,nbas,ncgrtti,
-      aasmbase,aasmtai,
+      aasmbase,aasmtai,aasmcnst,
       cgbase,pass_2,
       procinfo,
       cpuinfo,
@@ -1329,7 +1329,32 @@ implementation
         vaddr : boolean;
         freetemp,
         dovariant: boolean;
+        lab: tasmlabel;
+        table: ttai_typedconstbuilder;
       begin
+        if acnf_const_table in arrayconstructornodeflags then
+          begin
+            eledef:=tarraydef(resultdef).elementdef;
+            current_asmdata.getdatalabel(lab);
+            table:=ctai_typedconstbuilder.create([tcalo_is_lab,tcalo_make_dead_strippable,tcalo_apply_constalign]);
+            table.maybe_begin_aggregate(resultdef);
+            hp:=self;
+            while assigned(hp) do
+              begin
+                if eledef.size=16 then
+                  table.emit_ord_const_128(tordconstnode(hp.left).value,eledef)
+                else
+                  table.emit_ord_const(tordconstnode(hp.left).value.svalue,eledef);
+                hp:=tarrayconstructornode(hp.right);
+              end;
+            table.maybe_end_aggregate(resultdef);
+            current_asmdata.asmlists[al_typedconsts].concatlist(table.get_final_asmlist(
+              lab,resultdef,sec_rodata_norel,lab.name,const_align(eledef.alignment)));
+            table.free;
+            location_reset_ref(location,LOC_CREFERENCE,OS_NO,const_align(eledef.alignment),[]);
+            location.reference.symbol:=lab;
+            exit;
+          end;
         if is_packed_array(resultdef) then
           internalerror(200608042);
         dovariant:=

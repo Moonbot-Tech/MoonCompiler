@@ -1821,6 +1821,10 @@ implementation
           begin
             if not(n.nodetype in [blockn,statementn,callparan,nothingn]) then
               dec(PDWord(arg)^);
+            { A constant table is one address, independent of element count. }
+            if (n.nodetype=arrayconstructorn) and
+               (acnf_const_table in tarrayconstructornode(n).arrayconstructornodeflags) then
+              exit(fen_norecurse_false);
             result:=fen_false;
           end
         else

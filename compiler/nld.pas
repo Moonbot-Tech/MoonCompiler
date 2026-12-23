@@ -130,7 +130,9 @@ interface
        TArrayConstructorNodeFlag = (
          acnf_allow_array_constructor,
          acnf_forcevaria,
-         acnf_novariaallowed
+         acnf_novariaallowed,
+         acnf_for_in,      { direct Delphi list, not a parenthesized expression }
+         acnf_const_table  { immutable ordinal list, addressed without a temp }
        );
 
        TArrayConstructorNodeFlags = set of TArrayConstructorNodeFlag;
@@ -1846,6 +1848,11 @@ implementation
         do_variant,
         do_managed_variant:boolean;
       begin
+        if acnf_const_table in arrayconstructornodeflags then
+          begin
+            expectloc:=LOC_CREFERENCE;
+            exit(nil);
+          end;
         do_variant:=(acnf_forcevaria in arrayconstructornodeflags) or (ado_isvariant in tarraydef(resultdef).arrayoptions);
         do_managed_variant:=
           do_variant and

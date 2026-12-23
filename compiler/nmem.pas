@@ -1519,8 +1519,23 @@ implementation
 
 
     function tvecnode.simplify(forinline : boolean) : tnode;
+      var
+        item: tarrayconstructornode;
+        i: asizeint;
       begin
         Result := nil;
+        { A fully unrolled for-in reads one known entry of the table. }
+        if (left.nodetype=arrayconstructorn) and
+           (acnf_const_table in tarrayconstructornode(left).arrayconstructornodeflags) and
+           (right.nodetype=ordconstn) and (tordconstnode(right).value>=0) and
+           (tordconstnode(right).value<=tarraydef(left.resultdef).highrange) then
+          begin
+            item:=tarrayconstructornode(left);
+            for i:=1 to tordconstnode(right).value.svalue do
+              item:=tarrayconstructornode(item.right);
+            exit(item.left.getcopy);
+          end;
+
         { If left is a string constant and right is an ordinal constant, then
           we can replace the entire branch with an ordinal constant
           corresponding to the character
