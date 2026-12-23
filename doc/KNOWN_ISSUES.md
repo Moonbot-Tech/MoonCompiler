@@ -304,7 +304,7 @@ With `{$R+}`, passing a runtime `UInt64` holding `High(UInt64)` to
 `ERangeError`. At `-O3`, automatic inlining can return −1 instead.
 This also affects some narrower conversions. Check the value against
 the parameter type's bounds before calling. For this example,
-`-OoNOAUTOINLINE` restores the check.
+`-OoNOAUTOINLINE` restores the check. [Active work](BACKLOG.md#range-checks-during-inlining).
 
 ### Complement of a shifted narrow zero
 
@@ -348,7 +348,7 @@ also checks the subsequent unsigned subtraction.
 
 With `Flags: Cardinal = 513` and a runtime Boolean `B = False`,
 `Flags and not Ord(B)` can return 1. Use `Flags and not Cardinal(Ord(B))`
-to preserve the upper bits and return 513.
+to preserve the upper bits and return 513. [Active work](BACKLOG.md#boolean-mask-width).
 
 ### A signed type bound in Cardinal arithmetic
 

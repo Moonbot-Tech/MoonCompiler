@@ -5,7 +5,33 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
-## Mixed UInt64 arithmetic
+## Active integer fixes
+
+The three issues below remain open. The global arithmetic rewrite is on
+hold. Each fix must preserve correct branches, calls and exceptions in
+surrounding code, including when a value crosses a unit boundary. Check
+the generated code on common paths. Keep rare expressions as tests and
+avoid special rules for contradictory Delphi results.
+
+### Boolean mask width
+
+Preserve the upper bits of `Flags: Cardinal` in `Flags and not Ord(B)`.
+For 513 the result must be 513 when B is False and 512 when B is True.
+Keep an explicit Byte mask narrow. Check the value after storage and
+in subsequent arithmetic, including the checked product with
+`High(Integer)` in the [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr).
+See the [mask examples](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask).
+
+### Range checks during inlining
+
+With `{$R+}`, passing a runtime `High(UInt64)` to an Int64 parameter
+must raise `ERangeError` before the function body runs. Compare the same
+call with and without inlining, including a callee loaded from a PPU.
+Check that argument expressions run once and that conversions already
+known to fit incur no extra checks. See the [reproducer](KNOWN_ISSUES.md#range-checks-in-inlined-functions)
+and [evaluation tests](../RTL-test/semantic/ordinal_evaluation_semantic.dpr).
+
+### Mixed UInt64 arithmetic
 
 Fix the arithmetic domain before converting operands or checking the result.
 With `U = High(UInt64)` and `I: Integer = 0`, range checking can reject
