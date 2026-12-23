@@ -6,6 +6,20 @@ Pascal program writes the observed values, including every component of each
 transform and every live output of a generated procedure. A successful compiler
 exit alone cannot pass a test.
 
+## Assessing a difference
+
+Keep synthetic inputs as regression checks. Before changing the compiler,
+reduce the failing expression, test the same operation with a variable
+and an inlined argument, and follow its result into the next operation.
+Check an intermediate value and the final branch independently. Two
+incorrect operations can cancel each other.
+
+Compare old and new results for each input. A formerly correct row that
+now fails blocks the change even when many other rows improve. Record
+differences between Delphi optimization modes separately. Do not add
+special cases to reproduce contradictory results or relax an existing
+check to accept a new failure.
+
 ## Running
 
 From `qualification/suite`, use Python 3.10 or newer and a fresh output directory.

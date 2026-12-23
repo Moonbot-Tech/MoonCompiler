@@ -346,6 +346,20 @@ For False, storing `Cardinal(not Ord(B)) xor High(Cardinal)` produces
 `Cardinal(not Integer(Ord(B)))`. The [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
 also checks the subsequent unsigned subtraction.
 
+With `Flags: Cardinal = 513` and a runtime Boolean `B = False`,
+`Flags and not Ord(B)` can return 1. Use `Flags and not Cardinal(Ord(B))`
+to preserve the upper bits and return 513.
+
+### A signed type bound in Cardinal arithmetic
+
+With overflow checks on, `Int64(Flags * High(Integer))` can raise
+`EIntOverflow` for a Cardinal holding 513. Delphi 12.2 Win64 computes
+1101659110911. MoonCompiler treats this positive bound like an untyped
+constant and can multiply in 32 bits before widening. Use
+`Int64(Flags) * High(Integer)` to widen before multiplication.
+The [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
+checks both operations and the branch that consumes their product.
+
 ### Checked subtraction from a literal zero
 
 With `{$Q+}{$R-}`, assigning `Cardinal(0) - U` to Int64 can yield

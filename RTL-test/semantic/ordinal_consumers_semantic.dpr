@@ -188,6 +188,24 @@ begin
 end;
 
 {$R+}{$Q+}
+procedure CheckFlagProduct(Flags: Cardinal; ClearLow: Boolean);
+var
+  V: Int64;
+begin
+  { Preserve each individual value as well as the observable branch.
+    Widening only the mask caused a new overflow in this comparison. }
+  CheckValue(Flags and not Ord(ClearLow), 513, 1, 'Cardinal flag mask');
+  Check((Flags and not Cardinal(Ord(ClearLow))) = 513, 'explicit Cardinal mask');
+  Check(((Flags and not Ord(ClearLow)) * High(Integer)) > 0, 'flag product sign');
+  V := Int64(Flags) * High(Integer);
+  Check(V = 1101659110911, 'explicit wide product');
+  try
+    Check(Int64(Flags * High(Integer)) = V, 'typed bound product');
+  except
+    on EIntOverflow do Known(True, 'Cardinal times High(Integer) overflowed');
+  end;
+end;
+
 procedure CheckSignedByte(X: Byte);
 var
   V: Integer;
@@ -349,6 +367,7 @@ begin
   Flags(5, False, 4095, High(UInt64));
   WordMask(High(Word), False);
   WordMask(High(Word), True);
+  CheckFlagProduct(513, False);
   CheckSignedByte(128);
   CheckSignedByte(255);
   CheckStoredMask(False);
