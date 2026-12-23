@@ -234,13 +234,18 @@ of the secret or protect a path which exits before the clearing operation.
 Delphi 12.2 Win64 visits `for I in [3, 1] + [2, 1] do ...` as 3, 1, 2, 1.
 MoonCompiler can interpret the addition as a set union and visit 1, 2, 3.
 Write one direct list, `for I in [3, 1, 2, 1] do ...`, to preserve order
-and repetitions. Parentheses around the whole list, ranges and set variables
-use set semantics. See the [iteration test](../RTL-test/semantic/ordinal_iteration_semantic.dpr).
+and repetitions. Parentheses around the whole sum, ranges and set variables
+use set semantics. Even a final set variable S in `[3, 1] + [2, 1] + S`
+changes how the first two lists are interpreted. See the
+[iteration test](../RTL-test/semantic/ordinal_iteration_semantic.dpr).
 
 For inferred loop variables, mixed integer types and computed operands can
 still select a different overload. For example, with Byte variables A and B,
 Delphi infers Byte in `for var N in [A, B and 2]` and MoonCompiler infers
-Integer. Declare the loop variable explicitly when its width matters.
+Integer. For A = 3 and B = 7 both visit 3 and 2, but an overloaded
+`Pick(N)` with Byte and Integer parameters can run a different function
+on both iterations. With a previously declared `N: Byte` both compilers
+select the Byte overload.
 
 ### Signed division overflow on Linux x86-64
 
@@ -295,12 +300,25 @@ covers the separate case where the left operand becomes zero during optimization
 
 ### Comparing a raw Boolean byte with True
 
-If a byte such as 255 is copied directly into a Boolean variable B,
-MoonCompiler can simplify `B = True` to B. In that case `Ord(B = True)`
-returns 255 and the branch runs. Delphi 12.2 Win64 returns 0 and skips
-the branch. With normal Boolean values 0 and 1 the results agree.
-For external data, read a Byte and compare it with 1 before assigning
-the result to a Boolean.
+If byte 255 is copied directly into a Boolean variable B, MoonCompiler
+can simplify `B = True` to B. With normal Boolean values 0 and 1 the
+results agree. Bytes outside that range can change a branch or the
+numeric value of a comparison, even when the branch agrees.
+
+| Expression with byte 255 in B | Delphi 12.2 Win64 | MoonCompiler Win64 |
+|---|---|---|
+| `if B then` | taken | taken |
+| `if B = True then` | skipped | taken |
+| `if B = T then` with Boolean variable T set to True | skipped | skipped |
+| `Ord(B = True)` | 0 | 255 |
+| `Ord(B <> False)` | 1 | 255 |
+
+Read external data into a Byte first. If the format defines any nonzero
+byte as true, use `B := X <> 0`. For a format restricted to 0 and 1,
+reject other bytes before assignment.
+An explicit `Boolean(X)` cast of a Byte can preserve all eight bits.
+See the
+[compiler paths](INTEGER_EXPRESSIONS.md#tracing-a-change-through-the-compiler).
 
 This also affects arithmetic on invalid Boolean representations. After
 copying bytes 255 and 0 directly into two Boolean variables B and T,

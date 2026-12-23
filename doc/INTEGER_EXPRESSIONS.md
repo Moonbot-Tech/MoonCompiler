@@ -73,3 +73,31 @@ The [Mega computation runner](../qualification/suite/tests/mega/computation/READ
 checks every output against the reference. See
 [Known Issues](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic)
 for cases where Delphi itself gives contradictory answers.
+
+## Tracing a change through the compiler
+
+Follow the value until the application observes it. A change can preserve
+the printed number and still select another overload, skip a call, change
+an exception or read an element from the wrong version of an array.
+The table identifies the first decision and the next places to inspect.
+
+| Starting point | How the decision travels | Controls |
+|---|---|---|
+| A list in a loop | [Parsing and loop variable inference](../compiler/pstatmnt.pas#L1454) depend on the expression left by [operator resolution](../compiler/nadd.pas#L3394). Converting two constructors to sets there loses positions before the [loop builder](../compiler/nflw.pas#L1129) runs. A direct list can use a [constant table](../compiler/ncgld.pas#L1335) or a snapshot. [Unrolling](../compiler/nmem.pas#L1521) must use the same element type. | Compare order, repetitions, calls before the first iteration, inferred type and overload. Include a declared variable, parentheses, a range, a set variable and a dynamic array. See [iteration tests](../RTL-test/semantic/ordinal_iteration_semantic.dpr). |
+| A Boolean byte | A raw stream read can bypass [Boolean conversion](../compiler/ncgcnv.pas#L713). [Equality against a constant](../compiler/nadd.pas#L3920) can return the operand itself. [Ord](../compiler/ninl.pas#L2734), a [bitwise combination](../compiler/nadd.pas#L5122) and [Pred or Succ](../compiler/ninl.pas#L3987) can then interpret the same bits differently. | Compare the branch, equality with a constant and with a variable, the numeric result and the next operation. Exercise Boolean separately from ByteBool and WordBool. See [Boolean tests](../RTL-test/semantic/cbool_ord_domain_semantic.dpr). |
+| A narrow integer or mask | [Operand selection](../compiler/nadd.pas#L3152) and [shift promotion](../compiler/nmat.pas#L1260) feed [overload ranking](../compiler/htypechk.pas#L3458) and [destination conversion](../compiler/ncnv.pas#L3202). A [folded identity](../compiler/nadd.pas#L5130) must carry the result's signedness. | Follow the top bit through a comparison, a signed and an unsigned store, Currency, Variant, text output and a typed divisor. See [destination tests](../RTL-test/semantic/ordinal_evaluation_semantic.dpr). |
+| Mixed arithmetic and Abs | [System overload selection](../compiler/ncal.pas#L5008) determines the width at which Abs sees the argument. [Mixed operations](../compiler/nadd.pas#L3202) attach an unsigned evaluation marker to a signed view. [Division](../compiler/nmat.pas#L147) can consume it. A [user cast](../compiler/ncnv.pas#L3272) can end it. | Check overflow before Abs, at the next addition, after assignment and in a reversed comparison. Compare a typed constant with a variable and an untyped literal. See [distance tests](../RTL-test/semantic/ordinal_distance_semantic.dpr). |
+| A checked expression with calls | [Side effects and runtime checks](../compiler/nutils.pas#L1598) inform [operand ordering](../compiler/nadd.pas#L2733). The address check and the eventual load can occur on opposite sides of a call. [Code generation](../compiler/ncgadd.pas#L104) also chooses an evaluation order. | Count calls, including an intrinsic such as AtomicIncrement. Check an invalid index, a valid index followed by a replacement, a negative bound and competing exceptions. See [operand tests](../RTL-test/semantic/ordinal_operands_semantic.dpr). |
+| An inline call | [Argument temporaries](../compiler/ncal.pas#L6740) control execution before entry. [Result substitution](../compiler/ncal.pas#L8003) can change an implicit range check. [Lowering](../compiler/ncgcnv.pas#L96) must honor the same check. | Compare an ordinary call with an inlined one. Count argument reads and body entries separately. Repeat across a unit boundary with the producer source hidden. See [checked consumers](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr). |
+
+Check the lifetime of each marker. A [tree copy](../compiler/node.pas#L1093)
+copies transient flags, but the [base PPU writer](../compiler/node.pas#L849)
+does not serialize them. [Conversion flags](../compiler/ncnv.pas#L1073)
+and [constructor flags](../compiler/nld.pas#L1644) have their own PPU
+records. For a new consumer, identify which decision must already be
+encoded in the typed tree when the unit is saved.
+
+When a review finds another consumer, add the edge here with the smallest
+input that distinguishes the two behaviors. Record the expected value,
+type, calls and first exception where relevant. For a change in emitted
+code, compare the ordinary path as well as the failing input.
