@@ -1521,7 +1521,7 @@ implementation
     function tvecnode.simplify(forinline : boolean) : tnode;
       var
         item: tarrayconstructornode;
-        i: asizeint;
+        i: longint;
       begin
         Result := nil;
         { A fully unrolled for-in reads one known entry of the table. }
@@ -1531,7 +1531,7 @@ implementation
            (tordconstnode(right).value<=tarraydef(left.resultdef).highrange) then
           begin
             item:=tarrayconstructornode(left);
-            for i:=1 to tordconstnode(right).value.svalue do
+            for i:=1 to longint(tordconstnode(right).value.svalue) do
               item:=tarrayconstructornode(item.right);
             exit(item.left.getcopy);
           end;
