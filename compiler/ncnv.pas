@@ -47,7 +47,8 @@ interface
           { assignment-side storage view originating from an untyped var/out
             parameter; it remains valid after inline substitution gives the
             underlying storage a concrete type }
-          tcnf_formal_storage_view
+          tcnf_formal_storage_view,
+          tcnf_unsigned_eval { internal signed view of an unsigned mixed operation }
        );
        ttypeconvnodeflags = set of ttypeconvnodeflag;
 
@@ -3198,6 +3199,13 @@ implementation
            ) then
           maybe_call_procvar(left,true);
 
+        if (left.transientflags*[tnf_unsigned_ordinal,tnf_unsigned_subset]<>[]) and
+           is_integer(left.resultdef) and is_signed(left.resultdef) and (left.resultdef.size<=4) and
+           (is_64bitint(resultdef) or (resultdef.typ=floatdef) or
+            ((tnf_unsigned_subset in left.transientflags) and
+             ((resultdef.typ=variantdef) or is_currency(resultdef) or
+              (is_u32bitint(resultdef) and not (nf_explicit in flags))))) then
+          inserttypeconv_explicit(left,get_unsigned_inttype(left.resultdef));
         if target_specific_general_typeconv then
           exit;
 
@@ -3260,6 +3268,10 @@ implementation
                            begin
                              include(left.flags,nf_explicit);
                              { A redundant Byte(Ord(B)) must keep the Byte overload. }
+                             if left.nodetype=typeconvn then
+                               exclude(ttypeconvnode(left).convnodeflags,tcnf_unsigned_eval);
+                             exclude(left.transientflags,tnf_unsigned_ordinal);
+                             exclude(left.transientflags,tnf_unsigned_subset);
                              exclude(left.transientflags,tnf_pasbool_ord);
                              exclude(left.transientflags,tnf_signed_bool_op);
                              exclude(left.transientflags,tnf_bool_byte_op);
@@ -4286,6 +4298,16 @@ implementation
               if (localswitches * [cs_check_range,cs_check_overflow] = []) and
                  (resultdef.typ in [pointerdef,orddef,enumdef]) then
                 begin
+                  { A store that needs only the low bits cannot observe the
+                    synthetic signed view. Keep the actual operation and
+                    let normal integer narrowing inspect its operands. }
+                  if (left.nodetype=typeconvn) and (tcnf_unsigned_eval in ttypeconvnode(left).convnodeflags) and
+                     is_integer(resultdef) and ((resultdef.size<8) or (resultdef=u64inttype)) then
+                    begin
+                      hp:=left;
+                      left:=ttypeconvnode(hp).PruneKeepLeft;
+                      hp.free;
+                    end;
                   { avoid unnecessary widening of intermediary calculations
                     to 128 bit; a 64 bit result feeds the 64 bit block below }
                   if (resultdef.size <= 8) and
@@ -4364,6 +4386,14 @@ implementation
 
       begin
         first_int_to_int:=nil;
+        { Sign extension commutes with bitwise NOT. Widen the input so that
+          the load and extension can use one instruction. }
+        if (m_delphi in current_settings.modeswitches) and (left.nodetype=notn) and
+           (left.resultdef=s8inttype) and is_integer(resultdef) and
+           not (tnf_unsigned_ordinal in tnotnode(left).left.transientflags) and
+           (resultdef.size>1) and (resultdef.size<=8) and
+           not ordinal_conversion_needs_runtime_check(self) then
+          exit(cnotnode.create(ctypeconvnode.create_internal(tnotnode(left).PruneKeepLeft,resultdef)));
 {$ifndef cpu64bitalu}
         { without a 64 bit ALU the inline 128 bit widening (which needs a 64 bit
           register for the sign extension) is unavailable, so route it through a
@@ -5166,7 +5196,23 @@ implementation
 
 
     function ttypeconvnode.pass_1 : tnode;
+      function extended_byte(n:tnode):boolean;
+        begin
+          result:=(n.nodetype=typeconvn) and (ttypeconvnode(n).convtype=tc_int_2_int) and
+            (n.resultdef=s16inttype) and (ttypeconvnode(n).left.resultdef.size=1) and
+            is_integer(ttypeconvnode(n).left.resultdef);
+        end;
+
       begin
+        { Sign extension distributes over AND. Both byte inputs fit in
+          either width. Keep their original signedness at the load. }
+        if (m_delphi in current_settings.modeswitches) and (resultdef=s32inttype) and
+           (left.nodetype=andn) and (left.resultdef=s16inttype) and
+           extended_byte(taddnode(left).left) and extended_byte(taddnode(left).right) then
+          begin
+            doremoveinttypeconvs(0,left,generrordef,false,s32inttype,u32inttype);
+            exit(PruneKeepLeft);
+          end;
         if warn_pointer_to_signed then
           cgmessage(type_w_pointer_to_signed);
         result:=nil;

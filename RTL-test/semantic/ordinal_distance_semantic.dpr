@@ -17,24 +17,18 @@ uses
 type
   TTick = type UInt64;
 
+procedure CheckNative(U: NativeUInt);
+begin
+  If System.Abs(U) <> 1 then Halt(8);
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  If System.Abs(Int128(U)) <> Int128(High(NativeUInt)) then Halt(9);
+  {$ENDIF}
+end;
+
 procedure CheckWidths(A, B: Cardinal; C, D: TTick);
 begin
-  If Abs(A - B) <> 1 then begin
-    {$IFDEF MOONCOMPILER_FULLVERSION}
-    If (SizeOf(Abs(A - B)) <> 8) or (Abs(A - B) <> High(Cardinal)) then Halt(3);
-    WriteLn('KNOWN Cardinal distance widened before Abs');
-    {$ELSE}
-    Halt(3);
-    {$ENDIF}
-  end;
-  If Abs(C - D) <> 1 then begin
-    {$IFDEF MOONCOMPILER_FULLVERSION}
-    If (SizeOf(Abs(C - D)) <> 16) or (Abs(C - D) <> High(UInt64)) then Halt(4);
-    WriteLn('KNOWN distinct tick type widened before Abs');
-    {$ELSE}
-    Halt(4);
-    {$ENDIF}
-  end;
+  If (SizeOf(Abs(A - B)) <> 4) or (Abs(A - B) <> 1) then Halt(3);
+  If (SizeOf(Abs(C - D)) <> 8) or (Abs(C - D) <> 1) then Halt(4);
 end;
 
 procedure Check(Current, Previous: UInt64; Expected: Int64);
@@ -47,14 +41,7 @@ begin
   If Abs(Int64(Current) - Int64(Previous)) <> Expected then Halt(1);
   Value := Int64(Abs(Current - Previous));
   Refresh := Abs(Current - Previous) > 1000;
-  If (Value = Expected) and (Refresh = (Expected > 1000)) then exit;
-  {$IFDEF MOONCOMPILER_FULLVERSION}
-  If (Current >= Previous) or (Value <> -Expected) or not Refresh or
-     (SizeOf(Abs(Current - Previous)) <> 16) then Halt(2);
-  WriteLn('KNOWN unsigned difference widened before Abs');
-  {$ELSE}
-  Halt(2);
-  {$ENDIF}
+  If (Value <> Expected) or (Refresh <> (Expected > 1000)) then Halt(2);
 end;
 
 {$Q+}
@@ -93,6 +80,7 @@ begin
 end;
 
 begin
+  CheckNative(High(NativeUInt));
   CheckWidths(9999, 10000, 9999, 10000);
   Check(10000, 10000, 0);
   Check(10001, 10000, 1);

@@ -17,19 +17,6 @@ uses
 type
   TOperation = (opMultiply, opAdd, opSubtract, opOr, opXor);
 
-const
-  Names: array[TOperation] of string = ('*', '+', '-', 'or', 'xor');
-
-procedure KnownFailure(const What: string);
-begin
-  {$IFDEF MOONCOMPILER_FULLVERSION}
-  WriteLn('KNOWN ', What);
-  {$ELSE}
-  WriteLn('Unexpected mixed integer result: ', What);
-  Halt(1);
-  {$ENDIF}
-end;
-
 {$R+}{$Q-}
 procedure CheckRange(U: UInt64; I: Integer);
 var
@@ -39,21 +26,14 @@ begin
   for Op := Low(TOperation) to High(TOperation) do begin
     Expected := Int64(U);
     If Op = opMultiply then Expected := 0;
-    try
-      case Op of
-        opMultiply: V := U * I;
-        opAdd: V := Int64(U + I);
-        opSubtract: V := Int64(U - I);
-        opOr: V := Int64(U or I);
-        opXor: V := Int64(U xor I);
-      end;
-      If V <> Expected then Halt(2);
-    except
-      on ERangeError do begin
-        If (I <> 0) or ((U <> UInt64(High(Int64)) + 1) and (U <> High(UInt64))) then Halt(3);
-        KnownFailure('UInt64 ' + Names[Op] + ' Integer(0) raised ERangeError');
-      end;
+    case Op of
+      opMultiply: V := U * I;
+      opAdd: V := Int64(U + I);
+      opSubtract: V := Int64(U - I);
+      opOr: V := Int64(U or I);
+      opXor: V := Int64(U xor I);
     end;
+    If V <> Expected then Halt(2);
   end;
 end;
 
@@ -61,10 +41,7 @@ end;
 procedure CheckSign(U: UInt64; V: Int64; ExpectedBits: UInt64);
 begin
   If UInt64(U + V) <> ExpectedBits then Halt(5);
-  If (U + V) < 0 then begin
-    If ExpectedBits <= High(Int64) then Halt(11);
-    KnownFailure('UInt64 + Int64 compared as signed');
-  end;
+  If (U + V) < 0 then Halt(11);
 end;
 
 {$R-}{$Q+}
@@ -77,8 +54,7 @@ begin
   except
     on EIntOverflow do exit;
   end;
-  If (U <> 5) or (I <> -1) or (V <> -5) then Halt(4);
-  KnownFailure('UInt64(5) * Integer(-1) missed EIntOverflow');
+  raise Exception.Create('unchecked product ' + IntToStr(V));
 end;
 
 {$R+}{$Q+}
@@ -87,19 +63,14 @@ var
   V: Int64;
 begin
   If (U <> High(UInt64)) or B then Halt(12);
-  try
-    V := Int64(U * ShortInt(Ord(B)));
-    If V <> 0 then Halt(6);
-  except
-    on ERangeError do KnownFailure('UInt64 * ShortInt(0) raised ERangeError');
-  end;
+  V := Int64(U * ShortInt(Ord(B)));
+  If V <> 0 then Halt(6);
   try
     V := Int64(U * (Ord(B) - 1));
     WriteLn('Unexpected product ', V);
     Halt(7);
   except
     on EIntOverflow do exit;
-    on ERangeError do KnownFailure('UInt64 * (Ord(False) - 1) raised ERangeError');
   end;
 end;
 
@@ -122,9 +93,7 @@ begin
     on EIntOverflow do Raised := True;
   end;
   If Calls <> 1 then Halt(8);
-  If Raised then exit;
-  If (U <> 5) or (I <> -1) or not Less then Halt(9);
-  KnownFailure('UInt64(5 + Integer(-1)) < 6 missed EIntOverflow');
+  If not Raised then raise Exception.Create('unchecked comparison ' + BoolToStr(Less, True));
 end;
 
 procedure CheckHighSum(U: UInt64; I: Integer);
@@ -136,14 +105,7 @@ begin
   except
     on EIntOverflow do begin
       If (U = High(UInt64)) and (I = 2) then exit;
-      If (U <> High(Int64)) or (I <> 1) then raise;
-      KnownFailure('High(Int64) + 1 raised EIntOverflow');
-      exit;
-    end;
-    on ERangeError do begin
-      If (U <> High(UInt64)) or (I <> 2) then raise;
-      KnownFailure('High(UInt64) + 2 raised ERangeError');
-      exit;
+      raise;
     end;
   end;
   If (U <> High(Int64)) or (V <> UInt64($8000000000000000)) then Halt(10);

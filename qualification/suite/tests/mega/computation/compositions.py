@@ -312,7 +312,12 @@ def handoffs(t, types, vectors):
         for i, kind in enumerate(args):
             params.append(f"X{i}: {kind}")
             shift = 0 if kind in ("Byte", "Word") else 16
-            arg = f"((P.Code + {i + 1} * B + I * {i + 3}) and 31) - {shift}"
+            bits = f"((P.Code + {i + 1} * B + I * {i + 3}) and 31)"
+            # DCC64 keeps a masked UInt64 unsigned. Center the five-bit
+            # sample in a signed type before passing it as a real argument.
+            if t.name == "UInt64" and shift:
+                bits = f"Integer({bits})"
+            arg = f"{bits} - {shift}"
             real = kind in ("Single", "Double", "Currency")
             inputs.append(f"({arg}) / 8" if real else arg)
             values.append(f"Trunc(X{i} * 8)" if real else f"X{i}")

@@ -122,10 +122,9 @@ interface
        cunaryplusnode : tunaryplusnodeclass = tunaryplusnode;
        cnotnode : tnotnodeclass = tnotnode;
 
-    { Mixed Delphi div/mod has an Int64 expression type for overloads
-      and output. The next division or comparison with an untyped constant
-      still sees the unsigned arithmetic value until an explicit cast. }
-    function is_unsigned_divmod_value(n: tnode): boolean;
+    { Mixed Delphi operations expose Int64 for overloads but can feed
+      unsigned arithmetic until a cast or a store selects the final type. }
+    function is_mixed_u64_result(n: tnode): boolean;
 
 implementation
 
@@ -145,10 +144,22 @@ implementation
  ****************************************************************************}
 
 
-    function is_unsigned_divmod_value(n: tnode): boolean;
+    function is_mixed_u64_result(n: tnode): boolean;
       begin
-        result:=(n.nodetype in [modn,divn]) and is_s64bitint(n.resultdef) and
-          not (nf_explicit in n.flags) and is_u64bitint(tmoddivnode(n).left.resultdef);
+        if not is_s64bitint(n.resultdef) then
+          exit(false);
+        if n.nodetype=typeconvn then
+          exit(tcnf_unsigned_eval in ttypeconvnode(n).convnodeflags);
+        if nf_explicit in n.flags then
+          exit(false);
+        case n.nodetype of
+          modn,divn:
+            result:=is_u64bitint(tmoddivnode(n).left.resultdef);
+          shln,shrn,notn:
+            result:=is_mixed_u64_result(tunarynode(n).left);
+          else
+            result:=false;
+        end;
       end;
 
     constructor tmoddivnode.create(t:tnodetype;l,r : tnode);
@@ -193,7 +204,8 @@ implementation
                 { Delphi chooses the promoted operation type below. Keep the
                   live identity node until that type has been selected. }
                 if (m_delphi in current_settings.modeswitches) and not forinline and not is_constintnode(left) and
-                   (not assigned(resultdef) or (is_u64bitint(left.resultdef) and is_s64bitint(resultdef)) or
+                   (not assigned(resultdef) or (tnf_unsigned_subset in transientflags) or
+                    (is_u64bitint(left.resultdef) and is_s64bitint(resultdef)) or
                     (nodetype=modn)) then
                   exit;
                 case nodetype of
@@ -209,7 +221,9 @@ implementation
                     internalerror(2019050518);
                 end;
                 if assigned(resultdef) and (result.resultdef<>resultdef) then
-                  inserttypeconv_explicit(result,resultdef);
+                  inserttypeconv_explicit(result,resultdef)
+                else if assigned(resultdef) and not (tnf_unsigned_subset in transientflags) then
+                  exclude(result.transientflags,tnf_unsigned_subset);
                 exit;
               end;
             if rv = 0 then
@@ -224,7 +238,7 @@ implementation
             { For a live UInt64 dividend Delphi interprets -1 as High(UInt64).
               Leave literal expressions to the source constant evaluator. }
             if (rv=-1) and (m_delphi in current_settings.modeswitches) and not assigned(resultdef) and
-               (is_u64bitint(left.resultdef) or is_unsigned_divmod_value(left)) and not is_constintnode(left) then
+               (is_u64bitint(left.resultdef) or is_mixed_u64_result(left)) and not is_constintnode(left) then
               exit;
             { the following simplification is also required for correctness
               on x86, as its transformation of divisions by constants to
@@ -247,8 +261,9 @@ implementation
               (nodetype=modn) and
               not might_have_sideeffects(left,[mhs_exceptions]) then
               begin
+                if not forinline and (m_delphi in current_settings.modeswitches) and not is_constintnode(left) then
+                  exit;
                 result:=cordconstnode.create(0,left.resultdef,true);
-                left:=nil;
                 exit;
               end;
             if (nodetype=divn) and (left.nodetype=divn) and is_constintnode(tmoddivnode(left).right) and
@@ -408,11 +423,29 @@ implementation
          { Additionally, do the same for cardinal/qwords and other positive types, but    }
          { always in a way that a smaller type is converted to a bigger type              }
          { (webtbs/tw8870)                                                                }
+         if (m_delphi in current_settings.modeswitches) and
+            ((left.transientflags+right.transientflags)*[tnf_unsigned_subset,tnf_unsigned_ordinal]<>[]) and
+            (ld.size<=4) and (rd.size<=4) and
+            not (tnf_pasbool_ord in (left.transientflags+right.transientflags)) and
+            (not is_signed(ld) or (left.transientflags*[tnf_unsigned_subset,tnf_unsigned_ordinal]<>[]) or is_delphi_uint64_adopting_const(left)) and
+            (not is_signed(rd) or (right.transientflags*[tnf_unsigned_subset,tnf_unsigned_ordinal]<>[]) or is_delphi_uint64_adopting_const(right)) then
+           begin
+             if (ld.ordtype=u32bit) or (rd.ordtype=u32bit) then
+               resultdef:=u32inttype
+             else
+               begin
+                 resultdef:=s32inttype;
+                 include(transientflags,tnf_unsigned_subset);
+               end;
+             inserttypeconv_explicit(left,u32inttype);
+             inserttypeconv_explicit(right,u32inttype);
+           end
+         else
          { Delphi evaluates div/mod with a UInt64 operand in the UInt64
            domain, even when the other ordinary integer operand is signed. }
          if (m_delphi in current_settings.modeswitches) and
             ((ld.ordtype=u64bit) or (rd.ordtype=u64bit) or
-             is_unsigned_divmod_value(left) or is_unsigned_divmod_value(right)) and
+             is_mixed_u64_result(left) or is_mixed_u64_result(right)) and
             not is_128bitint(left.resultdef) and
             not is_128bitint(right.resultdef) then
            begin
@@ -1015,7 +1048,9 @@ implementation
 
     function tmoddivnode.pass_1 : tnode;
       begin
-         result:=nil;
+         result:=order_checked_operands(self);
+         if assigned(result) then
+           exit;
          firstpass(left);
          firstpass(right);
          if codegenerror then
@@ -1161,7 +1196,7 @@ implementation
                 lvalue:=lvalue and mask;
               end;
             { '0 shl x' and '0 shr x' are 0 }
-            if (lvalue=0) and
+            if (lvalue=0) and (forinline or not (m_delphi in current_settings.modeswitches)) and
                not might_have_sideeffects(right,[mhs_exceptions]) then
               result:=cordconstnode.create(0,resultdef,true);
           end;
@@ -1223,7 +1258,12 @@ implementation
                 (torddef(left.resultdef).ordtype<>u32bit) then
                begin
                  { keep signedness of original type }
-                 if is_signed(left.resultdef) then
+                 if (m_delphi in current_settings.modeswitches) and is_integer(left.resultdef) and
+                    (((left.resultdef.size<4) and not is_signed(left.resultdef)) or
+                     (not is_constintnode(right) and is_delphi_uint64_adopting_const(left)) or
+                     (tnf_unsigned_subset in left.transientflags)) then
+                   include(transientflags,tnf_unsigned_subset);
+                 if is_signed(left.resultdef) or (tnf_unsigned_subset in transientflags) then
                    begin
 {$if defined(cpu64bitalu) or defined(cpu32bitalu)}
                      inserttypeconv(left,s32inttype)
@@ -1245,7 +1285,13 @@ implementation
                    end
                end;
 
-             inserttypeconv(right,sinttype);
+             { The shift count only supplies low bits. A runtime UInt64 is
+               not an assignment to NativeInt and must not trap under R+. }
+             if (m_delphi in current_settings.modeswitches) and is_64bitint(sinttype) and
+                is_u64bitint(right.resultdef) and not is_constintnode(right) then
+               inserttypeconv_explicit(right,sinttype)
+             else
+               inserttypeconv(right,sinttype);
            end;
 
          resultdef:=left.resultdef;
@@ -1299,7 +1345,9 @@ implementation
       var
         procname: string[31];
       begin
-         result:=nil;
+         result:=order_checked_operands(self);
+         if assigned(result) then
+           exit;
          firstpass(left);
          firstpass(right);
          if codegenerror then
@@ -1585,6 +1633,14 @@ implementation
                  if resultdef.size<sinttype.size then
                    resultdef:=torddef(sinttype);
                end;
+           end;
+         if (left.nodetype=typeconvn) and (tcnf_unsigned_eval in ttypeconvnode(left).convnodeflags) then
+           begin
+             inserttypeconv_explicit(left,u64inttype);
+             result:=ctypeconvnode.create_internal(caddnode.create(subn,cordconstnode.create(0,u64inttype,true),left),s64inttype);
+             include(ttypeconvnode(result).convnodeflags,tcnf_unsigned_eval);
+             left:=nil;
+             exit;
            end;
          result:=simplify(false);
          if assigned(result) then
@@ -1901,11 +1957,15 @@ implementation
              def:=left.resultdef;
              if not calc_not_ordvalue(v,def) then
                CGMessage(type_e_mismatch);
-             { Keep the type already selected for a runtime NOT. A source
-               constant still follows calc_not_ordvalue's promotion rules. }
+             { A source Boolean constant takes its type from the folded value.
+               Late constants keep the type chosen for the runtime operation. }
              if forinline then
-               def:=resultdef;
+               def:=resultdef
+             else if (tnf_signed_bool_op in left.transientflags) and is_integer(left.resultdef) and (left.resultdef.size<4) then
+               int_to_type(v,def);
              result:=cordconstnode.create(v,def,false);
+             if tnf_signed_bool_op in left.transientflags then
+               include(result.transientflags,tnf_signed_bool_op);
              exit;
           end;
       end;
@@ -1932,6 +1992,12 @@ implementation
          { tp procvar support }
          maybe_call_procvar(left,true);
 
+         if (tnf_pasbool_ord in left.transientflags) and (left.resultdef=u8inttype) then
+           inserttypeconv_explicit(left,s8inttype);
+         if tnf_unsigned_ordinal in left.transientflags then
+           inserttypeconv_explicit(left,get_unsigned_inttype(left.resultdef));
+         if tnf_unsigned_subset in left.transientflags then
+           include(transientflags,tnf_unsigned_subset);
          resultdef:=left.resultdef;
 
          result:=simplify(false);

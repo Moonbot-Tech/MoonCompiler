@@ -303,7 +303,9 @@ interface
 
          tnf_bool_byte_op, { Ord(Boolean) combined with Byte by AND, OR or XOR }
          tnf_signed_bool_op, { signed AND, OR or XOR result, even after folding }
-         tnf_pasbool_ord  { Ord(Boolean) without a user-specified byte cast }
+         tnf_pasbool_ord, { Ord(Boolean) without a user-specified byte cast }
+         tnf_unsigned_subset, { unsigned bit pattern in a promoted Integer expression }
+         tnf_unsigned_ordinal { raw Ord(ByteBool/WordBool) before an explicit cast }
        );
 
        TTransientNodeFlags = set of TTransientNodeFlag;

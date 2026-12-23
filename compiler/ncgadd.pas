@@ -101,8 +101,12 @@ interface
         pushedfpu  : boolean;
 {$endif x86 and not llvm}
       begin
-        { calculate the operator which is more difficult }
-        firstcomplex(self);
+        { The register heuristic must not raise a later divide error
+          before the checked arithmetic on the left. }
+        if not ((cs_check_overflow in localswitches) and (m_delphi in current_settings.modeswitches) and
+                is_u64bitint(left.resultdef) and has_node_of_type(right,[divn,modn]) and
+                tree_may_emit_runtime_check_call(left)) then
+          firstcomplex(self);
 
         { in case of constant put it to the left }
         if (left.nodetype=ordconstn) then

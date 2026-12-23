@@ -36,8 +36,8 @@ interface
          anf_has_pointerdiv,
          { the node shall be short boolean evaluated, this flag has priority over localswitches }
          anf_short_bool,
-         { Delphi exposes unsigned narrow multiplication as Integer for
-           overload resolution, but zero-extends its value when widening it. }
+         { Keep the unsigned multiplication domain for late constant folding.
+           Consumers choose their width during type checking. }
          anf_delphi_unsigned_widening,
          { At least one source operand was statically RawByteString before
            explicit casts and constant folding were simplified. }
@@ -161,6 +161,8 @@ interface
     { the wider of two real types by computation width; comp and currency
       are narrower than every binary float here, matching getbestreal }
     function widerrealdef(t1,t2 : tdef) : tdef;
+
+    function order_checked_operands(op: tbinopnode; signedbound: boolean = false): tnode;
 
 implementation
 
@@ -2726,6 +2728,262 @@ const
       end;
 
 
+    { Calls and checked indices are evaluated in source order. Leave the
+      actual reads until the arithmetic: a later call may change the data. }
+    function order_checked_operands(op: tbinopnode; signedbound: boolean): tnode;
+      var
+        stat: tstatementnode;
+        haseffects,hasindex,blocked: boolean;
+
+      function save_value(var n: tnode): ttempcreatenode;
+        begin
+          result:=ctempcreatenode.create(n.resultdef,n.resultdef.size,tt_persistent,true);
+          addstatement(stat,result);
+          addstatement(stat,cassignmentnode.create(ctemprefnode.create(result),n));
+          n:=ctemprefnode.create(result);
+          typecheckpass(n);
+        end;
+
+      procedure keep_value(var n: tnode);
+        var
+          temp: ttempcreatenode;
+        begin
+          temp:=save_value(n);
+          addstatement(stat,ctempdeletenode.create_normal_temp(temp));
+        end;
+
+      { An open-array wrapper checks High while computing the address.
+        A dynamic array also has a stable address in a call-free expression. }
+      procedure keep_address(var n: tnode);
+        begin
+          n:=caddrnode.create_internal(n);
+          include(taddrnode(n).addrnodeflags,anf_typedaddr);
+          typecheckpass(n);
+          keep_value(n);
+          n:=cderefnode.create(n);
+          typecheckpass(n);
+        end;
+
+      { A built-in or another opaque expression is a single operand.
+        Do not split its internal control flow or managed temporaries. }
+      procedure keep_operand(var n: tnode);
+        begin
+          if not is_ordinal(n.resultdef) then
+            blocked:=true
+          else if might_have_sideeffects(n,[]) or tree_may_emit_runtime_check_call(n) then
+            begin
+              haseffects:=true;
+              if assigned(stat) then
+                keep_value(n);
+            end;
+        end;
+
+      { First identify a checked operand. Only a matching expression is
+        visited again to save values before inlining. }
+      function visit(var n: tnode): boolean;
+        var
+          v: tvecnode;
+          index,base: ttempcreatenode;
+          dynamic: boolean;
+        begin
+          result:=false;
+          if blocked then
+            exit;
+          if is_boolean(n.resultdef) and not (n.nodetype in [loadn,ordconstn]) then
+            begin
+              { A condition is one operand. Never hoist its right call
+                out of a short-circuit expression. }
+              haseffects:=haseffects or might_have_sideeffects(n,[mhs_exceptions]);
+              if assigned(stat) then
+                keep_value(n);
+              exit;
+            end;
+          case n.nodetype of
+            calln:
+              begin
+                if not (is_ordinal(n.resultdef) or is_pointer(n.resultdef) or is_class(n.resultdef) or
+                        (is_record(n.resultdef) and not is_managed_type(n.resultdef))) then
+                  blocked:=true;
+                haseffects:=true;
+                if assigned(stat) then
+                  keep_value(n);
+              end;
+            derefn,subscriptn:
+              if (cs_checkpointer in n.localswitches) and (cs_use_heaptrc in current_settings.globalswitches) then
+                blocked:=true
+              else
+                visit(tunarynode(n).left);
+            blockn:
+              if bnf_open_array_rangecheck in tblocknode(n).blocknodeflags then
+                begin
+                  haseffects:=true;
+                  if assigned(stat) then
+                    keep_address(n);
+                end
+              else
+                keep_operand(n);
+            vecn:
+              begin
+                v:=tvecnode(n);
+                dynamic:=is_implicit_array_pointer(v.left.resultdef);
+                if (vnf_internal_address_index in v.vecnodeflags) or
+                   ((v.left.resultdef.typ<>arraydef) and not (dynamic and (cs_check_range in n.localswitches))) then
+                  begin
+                    keep_operand(n);
+                    exit;
+                  end;
+                if dynamic and assigned(stat) and not haseffects and (cs_check_range in n.localswitches) then
+                  begin
+                    keep_address(n);
+                    exit;
+                  end;
+                base:=nil;
+                if dynamic and (v.left.nodetype<>loadn) and
+                   not ((v.left.nodetype=subscriptn) and (tsubscriptnode(v.left).left.nodetype=loadn) and
+                        is_record(tsubscriptnode(v.left).left.resultdef) and not might_have_sideeffects(v.left,[])) and
+                   ((cs_check_range in n.localswitches) or (v.left.nodetype=calln)) then
+                  begin
+                    haseffects:=haseffects or might_have_sideeffects(v.left,[]);
+                    if assigned(stat) then
+                      base:=save_value(v.left);
+                  end
+                else
+                  visit(v.left);
+                if cs_check_range in n.localswitches then
+                  begin
+                    if not assigned(stat) then
+                      begin
+                        hasindex:=hasindex or dynamic or tree_may_emit_runtime_check_call(v.right);
+                        haseffects:=haseffects or might_have_sideeffects(v.right,[]);
+                        exit;
+                      end;
+                    index:=nil;
+                    if v.right.nodetype<>ordconstn then
+                      index:=save_value(v.right);
+                    if dynamic then
+                      begin
+                        { Compute a checked address before the next call.
+                          A string or array variable can be replaced by the
+                          call. Only a saved base is stable until the read. }
+                        addstatement(stat,caddrnode.create_internal(v.getcopy));
+                        if assigned(base) then
+                          exclude(v.localswitches,cs_check_range);
+                      end;
+                    if assigned(index) then
+                      addstatement(stat,ctempdeletenode.create_normal_temp(index));
+                  end
+                else
+                  visit(v.right);
+                if assigned(base) then
+                  addstatement(stat,ctempdeletenode.create_normal_temp(base));
+              end;
+            typeconvn,notn,unaryminusn:
+              if is_ordinal(n.resultdef) and not ordinal_conversion_needs_runtime_check(n) then
+                result:=visit(tunarynode(n).left)
+              else
+                keep_operand(n);
+            inlinen:
+              if tinlinenode(n).inlinenumber in [in_abs_long,in_succ_x,in_pred_x] then
+                result:=visit(tinlinenode(n).left)
+              else
+                keep_operand(n);
+            addn,subn,muln,andn,orn,xorn,shln,shrn,divn,modn:
+              if is_integer(tbinarynode(n).left.resultdef) and is_integer(tbinarynode(n).right.resultdef) then
+                begin
+                  result:=visit(tbinarynode(n).left);
+                  result:=visit(tbinarynode(n).right) or result or
+                    ((n.nodetype in [addn,subn,muln]) and is_u64bitint(n.resultdef) and
+                     (cs_check_overflow in n.localswitches) and not (nf_internal in n.flags));
+                end
+              else
+                keep_operand(n);
+            ordconstn,temprefn: ;
+            loadn:
+              blocked:=might_have_sideeffects(n,[]);
+            else
+              keep_operand(n);
+          end;
+        end;
+
+      var
+        s,u,cmp: tnode;
+        relation: tnodetype;
+        leftchecked,rightchecked: boolean;
+        bound,answer: ttempcreatenode;
+      begin
+        result:=nil;
+        if not (cs_check_overflow in op.localswitches) or not (m_delphi in current_settings.modeswitches) or
+           not is_integer(op.left.resultdef) or not is_integer(op.right.resultdef) or
+           (op.left.resultdef.size>8) or (op.right.resultdef.size>8) then
+          exit;
+        haseffects:=false;
+        hasindex:=false;
+        blocked:=false;
+        stat:=nil;
+        leftchecked:=visit(op.left);
+        rightchecked:=visit(op.right);
+        if blocked or not (leftchecked or rightchecked) then
+          exit;
+        { Only the unsigned half can be skipped. If the checked sum is
+          signed here, the calls still precede the ordinary comparison. }
+        signedbound:=signedbound and ((leftchecked and is_u64bitint(op.left.resultdef)) or
+          (rightchecked and is_u64bitint(op.right.resultdef)));
+        { Pure children need no ordering against a constant. Their own
+          first pass handles any nested expression. }
+        if not (haseffects or signedbound) and
+           (not hasindex or (op.left.nodetype=ordconstn) or (op.right.nodetype=ordconstn)) then
+          exit;
+        if haseffects or hasindex then
+          begin
+            result:=internalstatements(stat);
+            visit(op.left);
+            visit(op.right);
+          end;
+        if not signedbound then
+          begin
+            addstatement(stat,op.getcopy);
+            exit;
+          end;
+
+        { A negative bound decides the comparison before the unsigned
+          arithmetic, but after all calls, including those in the sum. }
+        relation:=op.nodetype;
+        if is_signed(op.left.resultdef) then
+          begin
+            op.swapleftright;
+            relation:=swap_relation[relation];
+          end;
+        u:=op.PruneKeepLeft;
+        s:=op.PruneKeepRight;
+        bound:=nil;
+        if not (s.nodetype in [loadn,ordconstn]) then
+          begin
+            if not assigned(result) then
+              result:=internalstatements(stat);
+            bound:=save_value(s);
+          end;
+        cmp:=caddnode.create(relation,u,ctypeconvnode.create_internal(s.getcopy,u64inttype));
+        if relation in [gtn,gten,unequaln] then
+          cmp:=caddnode.create(orn,caddnode.create(ltn,s,genintconstnode(0)),cmp)
+        else
+          cmp:=caddnode.create(andn,caddnode.create(gten,s,genintconstnode(0)),cmp);
+        include(taddnode(cmp).addnodeflags,anf_short_bool);
+        if assigned(bound) then
+          begin
+            answer:=ctempcreatenode.create(pasbool1type,pasbool1type.size,tt_persistent,true);
+            addstatement(stat,answer);
+            addstatement(stat,cassignmentnode.create(ctemprefnode.create(answer),cmp));
+            addstatement(stat,ctempdeletenode.create(bound));
+            addstatement(stat,ctempdeletenode.create_normal_temp(answer));
+            cmp:=ctemprefnode.create(answer);
+          end;
+        if assigned(result) then
+          addstatement(stat,cmp)
+        else
+          result:=cmp;
+      end;
+
+
     function taddnode.pass_typecheck:tnode;
       var
         rawbytestringconcat,
@@ -2888,6 +3146,104 @@ const
                 s128bit: inserttypeconv(n,u128inttype);
                 else
                   ;
+              end;
+          end;
+
+        function unsigned_origin(n:tnode):boolean;
+          begin
+            result:=not is_signed(n.resultdef) or
+              (n.transientflags*[tnf_unsigned_ordinal,tnf_unsigned_subset]<>[]);
+          end;
+
+        procedure widen_unsigned(var n:tnode);
+          begin
+            if is_signed(n.resultdef) then
+              inserttypeconv_explicit(n,get_unsigned_inttype(n.resultdef));
+            inserttypeconv_explicit(n,u64inttype);
+          end;
+
+        function unsigned_source(n:tnode):boolean;
+          begin
+            result:=is_integer(n.resultdef) and (n.resultdef.size<=4) and
+              not (tnf_pasbool_ord in n.transientflags) and (unsigned_origin(n) or
+               is_delphi_uint64_adopting_const(n));
+          end;
+
+        procedure widen_for_comparison(var n:tnode; other:tnode);
+          begin
+            if (n.transientflags*[tnf_unsigned_subset,tnf_unsigned_ordinal]=[]) or
+               not is_signed(n.resultdef) or not is_integer(other.resultdef) then
+              exit;
+            if other.resultdef.size>=8 then
+              inserttypeconv_explicit(n,get_unsigned_inttype(n.resultdef))
+            else if unsigned_source(other) then
+              begin
+                if (n.resultdef.size<4) and is_delphi_uint64_adopting_const(other) then
+                  begin
+                    if (n.resultdef.size=1) and (tordconstnode(other).value<=high(byte)) then
+                      inserttypeconv_explicit(n,u8inttype)
+                    else if tordconstnode(other).value<=high(word) then
+                      inserttypeconv_explicit(n,u16inttype)
+                    else
+                      inserttypeconv_explicit(n,u32inttype);
+                  end
+                else if n.resultdef.size>=other.resultdef.size then
+                  inserttypeconv_explicit(n,get_unsigned_inttype(n.resultdef))
+                else
+                  inserttypeconv_explicit(n,get_unsigned_inttype(other.resultdef));
+              end;
+          end;
+
+        function unsigned_compare(n,other:tnode):boolean;
+          begin
+            result:=is_mixed_u64_result(n) and is_integer(other.resultdef) and (other.resultdef.size<8);
+          end;
+
+        function mixed_op:tnode;
+          begin
+            inserttypeconv_explicit(left,u64inttype);
+            inserttypeconv_explicit(right,u64inttype);
+            result:=ctypeconvnode.create_internal(caddnode.create(nodetype,left,right),s64inttype);
+            include(ttypeconvnode(result).convnodeflags,tcnf_unsigned_eval);
+            left:=nil;
+            right:=nil;
+          end;
+
+        { ByteBool and WordBool use signed registers, but pick the unsigned
+          operand width for a bitwise operation. Extend to the selected
+          width before interpreting as unsigned, never via a shorter mask. }
+        procedure convert_boolean_bits(var value,mask:tnode);
+          var
+            dest:tdef;
+          begin
+            if not is_integer(mask.resultdef) or (tnf_pasbool_ord in mask.transientflags) then
+              exit;
+            if (tnf_pasbool_ord in value.transientflags) and ((mask.resultdef=s8inttype) or
+                 ((mask.resultdef.size<=4) and not is_signed(mask.resultdef) and not is_constintnode(mask))) and
+               not (tnf_unsigned_ordinal in mask.transientflags) then
+              begin
+                inserttypeconv_explicit(value,s8inttype);
+                exit;
+              end;
+            if not (tnf_unsigned_ordinal in value.transientflags) or (mask.resultdef.size>4) then
+              exit;
+            dest:=get_unsigned_inttype(value.resultdef);
+            if unsigned_source(mask) then
+              begin
+                if (mask.resultdef.size>dest.size) and not is_delphi_uint64_adopting_const(mask) then
+                  dest:=get_unsigned_inttype(mask.resultdef);
+                if is_delphi_uint64_adopting_const(mask) and (tordconstnode(mask).value>torddef(dest).high) then
+                  exit;
+                inserttypeconv_explicit(value,dest);
+                if is_signed(mask.resultdef) then
+                  inserttypeconv_explicit(mask,dest);
+              end
+            else if is_signed(mask.resultdef) and (mask.resultdef.size<=value.resultdef.size) then
+              begin
+                if value.resultdef.size=1 then
+                  inserttypeconv_explicit(value,s16inttype)
+                else
+                  inserttypeconv_explicit(value,s32inttype);
               end;
           end;
 
@@ -3270,14 +3626,58 @@ const
                 normalize_comparison_operand(left,right);
                 normalize_comparison_operand(right,left);
               end;
-            { Mixed UInt64 div/mod exposes Int64 but compares with narrower
-              integer operands in the unsigned arithmetic domain. }
-            if (is_unsigned_divmod_value(left) and is_integer(right.resultdef) and (right.resultdef.size<8)) or
-               (is_unsigned_divmod_value(right) and is_integer(left.resultdef) and (left.resultdef.size<8)) then
+            widen_for_comparison(left,right);
+            widen_for_comparison(right,left);
+            if unsigned_compare(left,right) or unsigned_compare(right,left) then
               begin
                 inserttypeconv_explicit(left,u64inttype);
                 inserttypeconv_explicit(right,u64inttype);
               end;
+          end;
+        if (m_delphi in current_settings.modeswitches) and (nodetype in [andn,orn,xorn]) then
+          begin
+            convert_boolean_bits(left,right);
+            convert_boolean_bits(right,left);
+          end;
+        if (m_delphi in current_settings.modeswitches) and
+           (nodetype in [addn,subn,muln,orn,xorn,andn]) then
+          begin
+            if is_u64bitint(left.resultdef) and (tnf_pasbool_ord in right.transientflags) then
+              inserttypeconv_explicit(right,s8inttype)
+            else if is_u64bitint(right.resultdef) and (tnf_pasbool_ord in left.transientflags) then
+              inserttypeconv_explicit(left,s8inttype);
+            if is_u64bitint(left.resultdef) and (tnf_unsigned_ordinal in right.transientflags) then
+              inserttypeconv_explicit(right,get_unsigned_inttype(right.resultdef))
+            else if is_u64bitint(right.resultdef) and (tnf_unsigned_ordinal in left.transientflags) then
+              inserttypeconv_explicit(left,get_unsigned_inttype(left.resultdef));
+            if (is_mixed_u64_result(left) and is_integer(right.resultdef) and (right.resultdef.size<=8)) or
+               (is_mixed_u64_result(right) and is_integer(left.resultdef) and (left.resultdef.size<=8)) then
+              begin
+                if (nodetype=andn) and
+                   (not is_signed(left.resultdef) or not is_signed(right.resultdef) or
+                    is_delphi_uint64_adopting_const(left) or is_delphi_uint64_adopting_const(right)) then
+                  begin
+                    inserttypeconv_explicit(left,u64inttype);
+                    inserttypeconv_explicit(right,u64inttype);
+                  end
+                else
+                  begin
+                    result:=mixed_op;
+                    exit;
+                  end;
+              end;
+
+            if (nodetype<>subn) and unsigned_source(left) and unsigned_source(right) and
+               (unsigned_origin(left) or unsigned_origin(right)) then
+              include(transientflags,tnf_unsigned_subset);
+            if is_u32bitint(left.resultdef) and (right.transientflags*[tnf_unsigned_subset,tnf_unsigned_ordinal]<>[]) then
+              inserttypeconv_explicit(right,u32inttype)
+            else if is_u32bitint(right.resultdef) and (left.transientflags*[tnf_unsigned_subset,tnf_unsigned_ordinal]<>[]) then
+              inserttypeconv_explicit(left,u32inttype);
+            if is_u64bitint(left.resultdef) and (tnf_unsigned_subset in right.transientflags) then
+              widen_unsigned(right)
+            else if is_u64bitint(right.resultdef) and (tnf_unsigned_subset in left.transientflags) then
+              widen_unsigned(left);
           end;
         { load easier access variables }
         rd:=right.resultdef;
@@ -3735,6 +4135,9 @@ const
                      (((torddef(rd).ordtype=u64bit) and is_signed(ld)) or
                       ((torddef(ld).ordtype=u64bit) and is_signed(rd))) then
                begin
+                 result:=order_checked_operands(self,true);
+                 if assigned(result) then
+                   exit;
                  inserttypeconv(left,s128inttype);
                  inserttypeconv(right,s128inttype);
                end
@@ -3751,15 +4154,24 @@ const
                begin
                  { both operands now have the UInt64 domain }
                end
-             { Delphi uses a signed 64-bit domain for mixed signed/UInt64
-               arithmetic and or/xor.  And, div and mod have separate rules. }
+             { Delphi presents a signed result even when the mixed operation
+               itself requires unsigned evaluation. AND, DIV and MOD differ. }
              else if (m_delphi in current_settings.modeswitches) and
                      (nodetype in [addn,subn,muln,orn,xorn]) and
                      (((torddef(rd).ordtype=u64bit) and is_signed(ld)) or
                       ((torddef(ld).ordtype=u64bit) and is_signed(rd))) then
                begin
-                 inserttypeconv(left,s64inttype);
-                 inserttypeconv(right,s64inttype);
+                 if (ld.size<=8) and (rd.size<=8) and
+                    not ((lt=ordconstn) and (rt=ordconstn)) then
+                   begin
+                     result:=mixed_op;
+                     exit;
+                   end
+                 else
+                   begin
+                     inserttypeconv(left,s64inttype);
+                     inserttypeconv(right,s64inttype);
+                   end;
                end
              { is there a signed 128 bit type ? }
              else if ((torddef(rd).ordtype=s128bit) or (torddef(ld).ordtype=s128bit)) then
@@ -4716,6 +5128,13 @@ const
                    include(transientflags,tnf_bool_byte_op);
                end;
              result:=simplify(false);
+             if assigned(result) and (m_delphi in current_settings.modeswitches) and is_integer(resultdef) then
+               begin
+                 if tnf_unsigned_subset in transientflags then
+                   include(result.transientflags,tnf_unsigned_subset)
+                 else
+                   exclude(result.transientflags,tnf_unsigned_subset);
+               end;
              if assigned(result) and (nodetype in [andn,orn,xorn]) then
                begin
                  if (tnf_pasbool_ord in result.transientflags) and not is_signed(ld) and not is_signed(rd) then
@@ -5976,7 +6395,9 @@ const
         constsetnode : tsetconstnode;
         trycreateinnodes : Boolean;
       begin
-         result:=nil;
+         result:=order_checked_operands(self);
+         if assigned(result) then
+           exit;
          { Can we optimize multiple string additions into a single call?
            This need to be done on a complete tree to detect the multiple
            add nodes and is therefor done before the subtrees are processed }

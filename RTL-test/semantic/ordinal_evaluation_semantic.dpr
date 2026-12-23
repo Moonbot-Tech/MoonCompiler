@@ -12,7 +12,7 @@ uses
   mormot.core.fpcx64mm,
   {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   {$ENDIF}
-  SysUtils, semordinaleval;
+  SysUtils, Variants, semordinaleval;
 
 var
   Cells: array[0..1] of UInt64;
@@ -141,13 +141,47 @@ var
 begin
   If Int64(U + (Byte(Ord(F)) or 1)) <> 256 then Halt(21);
   V := Int64(U + (Ord(F) or 1));
-  If V = 256 then exit;
-  {$IFDEF MOONCOMPILER_FULLVERSION}
-  If V <> 0 then Halt(20);
-  WriteLn('KNOWN signed ByteBool before unsigned sum');
-  {$ELSE}
-  Halt(20);
-  {$ENDIF}
+  If V <> 256 then Halt(20);
+end;
+
+function ChooseWide(X: Cardinal): Integer; overload;
+begin
+  Result := 1;
+end;
+
+function ChooseWide(X: UInt64): Integer; overload;
+begin
+  Result := 2;
+end;
+
+function ChooseSigned(X: Integer): Integer; overload;
+begin
+  Result := 1;
+end;
+
+function ChooseSigned(X: Cardinal): Integer; overload;
+begin
+  Result := 2;
+end;
+
+procedure CheckDestinations(A: Byte; K: Integer);
+var
+  V: Variant;
+  Amount: Currency;
+  Bits: Cardinal;
+  Number: Integer;
+begin
+  Bits := A shl K;
+  Number := A shl K;
+  If (Bits <> $80000000) or (Number <> Low(Integer)) then Halt(32);
+  V := A shl K;
+  If (VarType(V) <> varLongWord) or (Int64(V) <> 2147483648) then Halt(33);
+  Amount := A shl K;
+  If Amount <> 2147483648 then Halt(34);
+  If ChooseWide(A shl 1) <> 1 then Halt(35);
+  If ChooseSigned(Ord(A <> 0) shl 0) <> 1 then Halt(50);
+  If ChooseSigned(A shl 1) <> 1 then Halt(36);
+  If ChooseSigned(Cardinal(A shl 1)) <> 2 then Halt(37);
 end;
 
 procedure CheckWidth(A: Byte; K, Limit: Integer; Base: UInt64; Flag: ByteBool);
@@ -158,11 +192,83 @@ begin
   AsFloat := A shl K;
   Bits := A shl K;
   If (Bits <> 2147483648) or (AsFloat <> 2147483648.0) then Halt(9);
+  If ((A shl K) < Base) or (Base > (A shl K)) then Halt(22);
   If Base + (A + 1) < Limit then Halt(10);
   If Base + (Ord(Flag) or 1) < Limit then Halt(11);
 end;
 
+{$R-}{$Q-}
+procedure CheckIdentity(A, Divisor: Byte; W: Word; K: Integer);
+var
+  V: Int64;
 begin
+  V := (A shl K) div 1;
+  If (V <> 2147483648) or ((A shl K) div 1 <= 0) then Halt(38);
+  If V <> Int64((A shl K) div Divisor) then Halt(39);
+  If Int64(W * W div 1) <> 4294836225 then Halt(40);
+  If Int64(W * W + Integer(0)) <> -131071 then Halt(48);
+  { DCC64 can reuse a previous zero extension at O+. The typed divisor
+    selects a signed expression regardless of neighboring calculations. }
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  If Int64(W * W div Integer(1)) <> -131071 then Halt(49);
+  {$ELSE}
+    {$IFOPT O+}
+  If Int64(W * W div Integer(1)) <> 4294836225 then Halt(49);
+    {$ELSE}
+  If Int64(W * W div Integer(1)) <> -131071 then Halt(49);
+    {$ENDIF}
+  {$ENDIF}
+  If Int64((A shl K) div Integer(1)) <> Low(Integer) then Halt(41);
+end;
+
+procedure CheckPromotion(Flag: ByteBool; Mask: Word; U: UInt64; I: Integer);
+begin
+  If (Ord(Flag) and Mask) <> 256 then Halt(23);
+  If (Ord(Flag) and 256) <> 256 then Halt(24);
+  If Int64(not Ord(Flag) xor -1) <> -1 then Halt(25);
+  { The five-bit sample in Mega handoffs is unsigned until explicitly centered. }
+  If ((U + I) and 31) - 16 <> High(UInt64) - 14 then Halt(26);
+  If (Integer((U + I) and 31) - 16) / 8 <> -1.875 then Halt(27);
+end;
+
+procedure CheckBooleanWidth(F: ByteBool; W: WordBool; B: Boolean; A: Byte; N: Word; S: ShortInt);
+var
+  V: Int64;
+  Text: string;
+begin
+  If (Ord(F) <> A) or (N <> Ord(F)) or (Ord(W) <> N) then Halt(42);
+  If (Ord(F) or A) <> Ord(F) then Halt(43);
+  If (Ord(F) and not S <> -2) or (Ord(W) and not Ord(B) <> -2) then Halt(44);
+  If (SizeOf((Ord(F) and not S)) <> 2) or (SizeOf((Ord(W) and not S)) <> 4) then Halt(45);
+  V := (not (A + N)) + Integer(0);
+  If V <> -65791 then Halt(46);
+  Str(Ord(F), Text);
+  If Text <> '-1' then Halt(47);
+end;
+
+procedure CheckRemainder(P: Cardinal; B: Boolean; Divisor: Integer);
+var
+  V: Int64;
+begin
+  V := P or not Ord(B);
+  If V <> -1 - Ord(B) then Halt(28);
+  If ((P or not Ord(B)) div 256 <> 0) or ((P or not Ord(B)) mod Divisor <> V) then Halt(29);
+  If (P or not Ord(B)) and 255 <> 255 - Ord(B) then Halt(30);
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  If (P or not Ord(B)) mod 256 <> V then Halt(31);
+  {$ELSE}
+  { DCC64 uses the low byte only with the literal divisor. }
+  If (P or not Ord(B)) mod 256 <> 255 - Ord(B) then Halt(31);
+  {$ENDIF}
+end;
+
+begin
+  CheckBooleanWidth(True, True, True, 255, 65535, 1);
+  CheckDestinations(1, 31);
+  CheckIdentity(1, 1, 65535, 31);
+  CheckPromotion(True, 256, 1, 0);
+  CheckRemainder(512, False, 256);
+  CheckRemainder(512, True, 256);
   CheckEffects(1, 1, -1);
   CheckNested(5, -1);
   CheckImported(5, -1);
@@ -173,6 +279,6 @@ begin
   CheckByteFlag(1, True);
   Cells[0] := 1;
   CheckCell(0, 1, 4, 4);
-  CheckWidth(1, 31, -1, 0, False);
+  CheckWidth(1, 31, -1, 1, False);
   WriteLn('ORDINAL_EVALUATION_PASS');
 end.

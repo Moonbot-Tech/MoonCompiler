@@ -65,6 +65,97 @@ begin
   If (Less <> Expected) or (UCalls <> 1) or (ICalls <> 1) or (Calls <> 1) then Halt(8);
 end;
 
+procedure CheckAnnihilator(U: UInt64; I, Mask: Integer);
+var
+  X: Int64;
+begin
+  UCalls := 0;
+  try
+    X := (ReadU(U) - I) and Mask;
+    raise Exception.Create(IntToStr(X));
+  except
+    on EIntOverflow do If UCalls <> 1 then Halt(19);
+  end;
+  UCalls := 0;
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  try
+    X := (ReadU(U) - I) and 0;
+    raise Exception.Create(IntToStr(X));
+  except
+    on EIntOverflow do If UCalls <> 1 then Halt(20);
+  end;
+  {$ELSE}
+  { DCC64 drops the checked subtraction only with a constant mask. }
+  X := (ReadU(U) - I) and 0;
+  If (X <> 0) or (UCalls <> 1) then Halt(20);
+  {$ENDIF}
+end;
+
+function BoundAfter(U: UInt64; I, D: Integer): Integer;
+begin
+  Result := Ord(UInt64(U + I) < Succ(D));
+end;
+
+function BoundBefore(U: UInt64; I, D: Integer): Integer;
+begin
+  Result := Ord(Succ(D) > UInt64(U + I));
+end;
+
+procedure CheckBound(U: UInt64; I, D, Index: Integer; const S: string; B: Boolean);
+var
+  N: Integer;
+begin
+  N := 0;
+  If UInt64(U + Succ(AtomicIncrement(N))) < D then Halt(29);
+  If N <> 1 then Halt(30);
+  If SizeOf(Pred(Ord(B))) <> SizeOf(Integer) then Halt(31);
+  If SizeOf(Succ(Ord(B))) <> SizeOf(Integer) then Halt(32);
+  try
+    If UInt64(U + Succ(Ord(S[Index]))) < D then Halt(33);
+    Halt(34);
+  except
+    on ERangeError do ;
+  end;
+  If BoundAfter(U, I, D) <> 0 then Halt(21);
+  If BoundBefore(U, I, D) <> 0 then Halt(22);
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  { Direct branches must agree with the two materialized comparisons. }
+  If UInt64(U + I) < Succ(D) then Halt(27);
+  If Succ(D) > UInt64(U + I) then Halt(28);
+  {$ENDIF}
+  If Pred(Ord(B)) <> -1 then Halt(23);
+  If Succ(Ord(B)) <> 1 then Halt(24);
+  try
+    If Ord(UInt64(U + Ord(S[Index])) < D) <> 0 then Halt(25);
+    Halt(26);
+  except
+    on ERangeError do ;
+  end;
+end;
+
+procedure CheckReflected(U: UInt64; I: Integer; D: Int64);
+begin
+  { With an implicit Int64 result we evaluate the checked addition in
+    both directions. An explicit UInt64 cast is covered by CheckCall. }
+  try
+    If U + I > D then Halt(15);
+    Halt(16);
+  except
+    on EIntOverflow do ;
+  end;
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  try
+    If D < U + I then Halt(17);
+    Halt(18);
+  except
+    on EIntOverflow do ;
+  end;
+  {$ELSE}
+  { DCC64 skips the overflow only when the negative bound comes first. }
+  If not (D < U + I) then Halt(17);
+  {$ENDIF}
+end;
+
 {$Q-}{$R-}
 procedure CheckBranch(W: Word; B: Boolean; U: UInt64; D: Int64);
 var
@@ -74,7 +165,15 @@ begin
   If (not (W and not Ord(B))) = 0 then Halt(2);
   V := not (W and not Ord(B));
   If V = 0 then Halt(3);
+  V := ((U div Int64(1)) xor 31) div 2;
+  If V <> 9223372036854775792 then Halt(13);
+  If D > (((U div Int64(1)) xor 31) div 2) then Halt(14);
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  If ((((U div Int64(1)) xor 31) div 2) < D) <> (V < D) then Halt(4);
+  {$ELSE}
+  { DCC64 contradicts the reverse and stored comparisons on this branch. }
   If not ((((U div Int64(1)) xor 31) div 2) < D) then Halt(4);
+  {$ENDIF}
 end;
 
 {$Q+}{$R-}
@@ -120,6 +219,9 @@ begin
   CheckOrdering(0, -1);
   CheckOrdering(High(UInt64), 0);
   CheckOrdering(0, 0);
+  CheckAnnihilator(1, 3, 0);
+  CheckBound(5, -1, -2, 2, 'X', False);
+  CheckReflected(5, -1, -1);
   CheckCall(5, -1, -1, False);
   CheckCall(5, 1, 5, False);
   CheckCall(5, 1, 6, False);

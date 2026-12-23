@@ -5004,6 +5004,26 @@ implementation
                originally found/passed to the constructor because of overloads }
              addsymref(tprocdef(procdefinition).procsym,procdefinition);
 
+             { For Delphi Abs, reinterpret unsigned 32/64-bit input at its own
+               width before the selected System overload can widen it. }
+             if ((procdefinition.returndef=s128inttype) or (procdefinition.returndef=s64inttype)) and
+                (procdefinition.owner=systemunit) and
+                (m_delphi in current_settings.modeswitches) and (tprocdef(procdefinition).procsym.name='ABS') then
+               begin
+                 pt:=tcallparanode(left);
+                 if (pt.resultdef.typ=procvardef) and maybe_call_procvar(pt.left,true) then
+                   pt.resultdef:=pt.left.resultdef;
+                 if (is_u64bitint(pt.resultdef) and (procdefinition.returndef=s128inttype)) or
+                    (is_u32bitint(pt.resultdef) and (procdefinition.returndef=s64inttype)) then
+                   begin
+                     inserttypeconv_explicit(pt.left,get_signed_inttype(pt.resultdef));
+                     result:=geninlinenode(in_abs_long,false,pt.left);
+                     pt.left:=nil;
+                     set_para_callnode(nil);
+                     exit;
+                   end;
+               end;
+
              { ensure that the generic is considered as used as for an
                implicit specialization must only be called after the final
                overload was picked }
@@ -6869,7 +6889,10 @@ implementation
           complexpara then
           exit(true);
 
-        result:=false;
+        { An argument check belongs before the body, even if the formal
+          is never read, or only read conditionally. }
+        result:=not pushconstaddr and (para.parasym.varspez in [vs_value,vs_const]) and
+          is_ordinal(para.parasym.vardef) and tree_may_emit_runtime_check_call(para.left);
       end;
 
 
@@ -7977,7 +8000,12 @@ implementation
           editstmt.left:=cnothingnode.create;
           editstmt:=tstatementnode(stmts[stmts.count-1]);
           editstmt.left.free;
-          editstmt.left:=ctypeconvnode.create_internal(srcnode,destdef);
+          { A redundant internal cast marks its operand explicit, which
+            would silence the result assignment's implicit range check. }
+          if (srcnode.resultdef=destdef) and ordinal_conversion_needs_runtime_check(srcnode) then
+            editstmt.left:=srcnode
+          else
+            editstmt.left:=ctypeconvnode.create_internal(srcnode,destdef);
           { This conversion replaces an executed callee result assignment; a
             constant exposed by substitution therefore remains a runtime FP
             conversion rather than becoming a source constant expression. }

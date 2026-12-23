@@ -242,21 +242,6 @@ still select a different overload. For example, with Byte variables A and B,
 Delphi infers Byte in `for var N in [A, B and 2]` and MoonCompiler infers
 Integer. Declare the loop variable explicitly when its width matters.
 
-### Absolute distance between unsigned counters
-
-With overflow checks off and two UInt64 variables holding 1000 and 1001,
-`Abs(A - B) > 1000` is false in Delphi 12.2 Win64 and true in MoonCompiler.
-The subtraction wraps to `High(UInt64)`. Delphi interprets the bits as
-Int64 before taking the absolute value. MoonCompiler widens the unsigned
-value to Int128 and keeps it positive. For two Cardinal operands the
-corresponding widening is from Cardinal to Int64.
-
-For nonnegative ticks that fit in Int64, use `Abs(Int64(A) - Int64(B))`.
-For arbitrary UInt64 values, compare them first and subtract the smaller
-from the larger. With overflow checks enabled, unsigned subtraction
-itself can fail before `Abs` runs. See the
-[distance test](../RTL-test/semantic/ordinal_distance_semantic.dpr).
-
 ### Signed division overflow on Linux x86-64
 
 For variable operands `Low(Int64) div -1` with checks off, the quotient
@@ -266,161 +251,39 @@ if the caller needs to distinguish the two failures. The
 [division test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
 also requires an actual zero divisor to raise `EDivByZero`.
 
-### Mega arithmetic checks
-
-The [computation runner](../qualification/suite/tests/mega/computation/README.md)
-keeps the reference result for every input. The table describes the only
-additional rows accepted by [known.py](../qualification/suite/tests/mega/computation/known.py).
-The counts are observations per build mode on Win64 and Linux x86-64.
-They are not error budgets.
-
-| Family | Rows | Exact alternative | Controls that must still match |
-|---|---:|---|---|
-| `booleanord` | 1,824 | Only the implicit complement and its AND result retain the low eight bits. | Overload selection, explicit Integer mask and explicit Byte cases |
-| `zerowidth` | 874 | The folded shift reports size 8 and value −1, or the folded remainder reports size 8. | Size and value from a live shift operand, width with a variable divisor |
-| `unsignedtails` | 228 | The implicit quotient equals the signed reference for that input. | Both explicit signed and unsigned quotients |
-
-The [ordinal test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
-also checks argument evaluation, widening, overloads and exceptions. It
-prints `KNOWN` for the exact alternate results. A zero result after the
-second Word complement and a lost call on the right of a comparison remain
-[hard failures](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr).
-
 ### Mixed signed and unsigned arithmetic
 
-With `{$Q-}{$R-}`, take `A: UInt64 = $C000000000000001` and
-`D: Int64 = -2`. In `((A mod D) * 2) div 2`, MoonCompiler divides the
-product as a signed value and returns −4611686018427387903.
-Delphi 12.2 divides it as unsigned and returns 4611686018427387905.
-OR and XOR after a mixed division or remainder can also affect the
-interpretation of a later division.
-Choose the intended interpretation explicitly before the final division.
-Both compilers agree on `UInt64((A mod D) * 2) div 2` for the positive result
-and `Int64((A mod D) * 2) div 2` for the negative result.
+These notes refer to current sources. SDK 2.6.10 still has the older
+behavior for Boolean masks, unsigned distances, mixed expressions and
+checks in inlined functions. See the [integer rules and regression tests](INTEGER_EXPRESSIONS.md).
 
-For runtime operands `U: UInt64` and `I: Integer`, MoonCompiler can check
-the range of `U` before computing `U * I`. With range checking enabled,
-`High(UInt64)` times zero then raises `ERangeError`. With only overflow
-checking enabled, 5 times −1 returns −5 where Delphi raises `EIntOverflow`.
-With both checks off, `(U + V) < 0` for `V: Int64` can take the signed
-branch even when Delphi compares the sum as unsigned. With overflow checks
-on and runtime inputs 5 and −1, `UInt64(U + I) < 6` can return True where
-Delphi 12.2 Win64 raises `EIntOverflow`.
+Delphi 12.2 Win64 can change the outcome when an equivalent expression
+is written differently. MoonCompiler keeps the following distinctions.
 
-An early conversion to Int64 can change which exception is raised and
-whether a later call runs. The following examples use variable operands
-with range and overflow checks enabled unless specified.
+- With overflow checks enabled, `U: UInt64 = 5`, `I: Integer = -1` and
+  `D: Int64 = -1`, both `D < (U + I)` and `(U + I) > D` raise
+  `EIntOverflow`. Delphi can return True for the first and raise for the
+  second. An explicit `UInt64(U + I)` compared with a negative signed
+  bound can skip the addition. Delphi can also vary between a direct
+  branch and a materialized Boolean when the bound is `Succ(D)`.
+- For an overflowing subtraction, `(U - I) and 0` and `(U - I) or -1`
+  still check the subtraction. Delphi can omit the check with a constant
+  mask and raise with a variable holding the same mask. See the
+  [branch cases](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr).
+- For `P: Cardinal = 512` and `B: Boolean = False`, `P or not Ord(B)`
+  is the signed value −1. Its remainder after division by 256 is −1.
+  Delphi can return 255 for `mod 256` and −1 for `mod Divisor` when
+  `Divisor = 256`. A checked assignment of −1 to Byte raises `ERangeError`.
+  Use `and 255` to request a low byte.
+- With `W: Word = 65535`, `Int64(W * W div Integer(1))` gives −131071.
+  In the [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
+  Delphi can give 4294836225 with optimization on. `Int64(W * W div 1)`
+  uses an untyped divisor and gives 4294836225 in MoonCompiler too.
 
-| Operation | MoonCompiler | Delphi 12.2 Win64 |
-|---|---|---|
-| `High(UInt64)` or `2^63` combined with signed zero by `*`, `+`, `-`, `or` or `xor` under range checking alone | `ERangeError` | Zero for multiplication, original bits otherwise |
-| `High(UInt64) * ShortInt(Ord(B))`, B false | `ERangeError` | 0 |
-| `High(UInt64) * (Ord(B) - 1)`, B false | `ERangeError` | `EIntOverflow` |
-| UInt64 holding `High(Int64)` plus 1 | `EIntOverflow` | 9223372036854775808 |
-| `High(UInt64)` plus 2 | `ERangeError` | `EIntOverflow` |
-
-If the sum on the left of a comparison raises before the right operand
-runs, that operand's side effects are lost. Evaluate required calls in
-separate statements. The [comparison test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
-requires the right-hand call exactly once for `U = 5`, `I = -1`, limit 6.
-
-Choose the domain of both operands before computing. A cast of the final
-result cannot undo a failed operand check. See the
-[follow-up](BACKLOG.md#mixed-uint64-arithmetic) and [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr).
-
-With range checks alone, `V := Int64(U + I)` can raise `ERangeError`
-for `U = High(UInt64)`, `I: Integer = -1`. Delphi stores −2. The
-[consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr) also
-checks the next comparison if the assignment succeeds. For a runtime
-`D: Int64 = -1`, Delphi evaluates `(V div U) < D` as True.
-
-### Range checks in inlined functions
-
-With `{$R+}`, passing a runtime `UInt64` holding `High(UInt64)` to
-`function Pass(X: Int64): Int64` with body `Result := X` should raise
-`ERangeError`. At `-O3`, automatic inlining can return −1 instead.
-This also affects some narrower conversions. Check the value against
-the parameter type's bounds before calling. For this example,
-`-OoNOAUTOINLINE` restores the check. [Active work](BACKLOG.md#range-checks-during-inlining).
-
-An explicitly inlined function that ignores a value parameter can also
-enter its body without evaluating a required check. With `{$R+}{$Q+}`,
-passing a variable holding `High(UInt64)` to an Int64 parameter can lose
-`ERangeError`. Passing `D + 1` with `D: Int64` holding `High(Int64)` can lose
-`EIntOverflow`. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
-counts calls and entries into the function independently.
-
-An inline function returning Byte can also lose the check on
-`Result := X + 1`. With an Integer parameter holding 255 and range checks
-enabled, the function may return zero instead of raising `ERangeError`.
-For this calculation check that X is between −1 and 254 before adding.
-An explicit Byte cast requests truncation and does not restore the check.
-
-### Complement of a shifted narrow zero
-
-With a runtime `K: Integer`, folding a zero shifted left or right before
-applying `not` can give an eight-byte complement instead of four bytes.
-The affected operands are ShortInt, Byte, SmallInt, Word, Integer and
-Cardinal. For Byte, Word, Cardinal and an untyped zero the widened result
-can be −1 instead of 4294967295. This also affects comparison with zero,
-division, right shifts and overload selection. With overloads for Integer,
-Cardinal, Int64 and UInt64, `not (Byte(0) shl K)` can select Int64 instead
-of Integer. A live Byte shifted by K can select Cardinal instead of Integer.
-For a constant low 32-bit mask use `Int64(High(Cardinal))` when the count
-has no side effects.
-
-With overflow checks, subtracting a Word holding 1 from
-`not not (Cardinal(0) shr K)` can yield −1 instead of `EIntOverflow`.
-For 8- and 16-bit operands and Integer, the width of `not (I mod (-1))`
-can be 8 instead of 4. Use `SizeOf(Integer)` for a four-byte layout.
-
-### Further operations on a narrow Boolean mask
-
-MoonCompiler can evaluate `not Ord(B)` as a byte. For a runtime Boolean
-`B = False`, this gives 255 instead of −1 when widened to `Int64`.
-For True the result is 254 instead of −2. With an Integer mask of 4095,
-`Mask and not Ord(TrueFlag)` then returns 254 instead of 4094. This can
-also affect argument passing, multiplication and comparisons with zero.
-With `W: Word = 65535`, the expression `Int64(not (W and not Ord(B)))`
-gives 65280 instead of −65536 for False and 65281 instead of −65535 for True.
-The intermediate AND occupies two bytes instead of four.
-To request a signed 32-bit complement, use
-`Int64(not (Integer(W) and not Integer(Ord(B))))`.
-
-Also, `(not Ord(B)) shr 1` can yield 127 instead of 2147483647.
-Use `(not Integer(Ord(B))) shr 1` for a 32-bit mask. An explicit
-`Byte(Ord(B))` intentionally requests a byte.
-
-For a runtime `F: ByteBool = True` and `U: UInt64 = 1`, the expression
-`Int64(U + (Ord(F) or 1))` can return 0 instead of Delphi's 256.
-Use `Byte(Ord(F))` for the raw byte. For a logical 0 or 1, use
-`if F then N := 1 else N := 0`. The [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
-also checks signed uses where a blanket zero extension changes the answer.
-
-For an Integer variable `I = -1`, `(not Ord(B)) xor I` can produce
-−256 or −255 instead of 0 or 1. Storing the complement in an Integer
-before the XOR can give the same wrong result. Use `not Integer(Ord(B))`
-before the first assignment. A subsequent Byte argument may appear to
-work only because the inlined call lost its range check.
-
-For False, storing `Cardinal(not Ord(B)) xor High(Cardinal)` produces
-`$FFFFFF00` instead of zero. Widen before the complement with
-`Cardinal(not Integer(Ord(B)))`. The [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
-also checks the subsequent unsigned subtraction.
-
-With `Flags: Cardinal = 513` and a runtime Boolean `B = False`,
-`Flags and not Ord(B)` can return 1. Use `Flags and not Cardinal(Ord(B))`
-to preserve the upper bits and return 513. [Active work](BACKLOG.md#boolean-mask-width).
-
-### A signed type bound in Cardinal arithmetic
-
-With overflow checks on, `Int64(Flags * High(Integer))` can raise
-`EIntOverflow` for a Cardinal holding 513. Delphi 12.2 Win64 computes
-1101659110911. MoonCompiler treats this positive bound like an untyped
-constant and can multiply in 32 bits before widening. Use
-`Int64(Flags) * High(Integer)` to widen before multiplication.
-The [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
-checks both operations and the branch that consumes their product.
+Separate calls into statements when their order is part of the algorithm.
+A checked expression containing indexing and side effects can observe
+changes made between calls. In particular, replacing or clearing an array
+while another operand uses its index can cause a range check at the read.
 
 ### Checked subtraction from a literal zero
 
@@ -439,13 +302,25 @@ the branch. With normal Boolean values 0 and 1 the results agree.
 For external data, read a Byte and compare it with 1 before assigning
 the result to a Boolean.
 
-### Overload selection after a shift
+This also affects arithmetic on invalid Boolean representations. After
+copying bytes 255 and 0 directly into two Boolean variables B and T,
+`Succ(Ord(B) or Ord(T))` gives 256 here and 0 in Delphi 12.2 Win64.
+The previous compiler happened to wrap the result back to zero with
+checks disabled. Use Byte for raw data. Direct `Succ(Ord(B))` on 255
+gives 256 in both compilers.
 
-With overloads taking Byte, Integer and Cardinal, `Pick(Ord(B) shl 0)`
-for a runtime Boolean selects Cardinal in MoonCompiler and Integer in
-Delphi 12.2 Win64. Use `Pick(Integer(Ord(B) shl 0))` for the signed overload.
-The [ordinal test](../RTL-test/semantic/ordinal_consumers_semantic.dpr)
-covers direct ordinals, Byte masks and hidden receiver and result arguments.
+For a WordBool W, `SizeOf((W <> False))` is 2 here and 1 in Delphi.
+The truth value agrees. Use an explicit Boolean destination for a
+one-byte field. See the [Boolean test](../RTL-test/semantic/cbool_ord_domain_semantic.dpr).
+
+### Pred and Succ on restricted subranges
+
+With range checks on, `Pred(K)` for a variable of type `0..7` holding
+zero raises `ERangeError`. Delphi 12.2 Win64 promotes the operand to
+Integer and returns −1. Use `Pred(Integer(K))` when crossing the lower
+bound is intentional. The promotion in current sources covers full-width
+Byte, ShortInt, Word and SmallInt operands, leaving restricted subranges
+and enumerations checked against their declared bounds.
 
 ### Complement of a shifted Integer zero in Delphi Win64
 

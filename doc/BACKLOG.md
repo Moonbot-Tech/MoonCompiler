@@ -5,78 +5,12 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
-## Active integer fixes
-
-The three issues below remain open. The global arithmetic rewrite is on
-hold. Each fix must preserve correct branches, calls and exceptions in
-surrounding code, including when a value crosses a unit boundary. Check
-the generated code on common paths. Keep rare expressions as tests and
-avoid special rules for contradictory Delphi results.
-
-Use the [workload test](../RTL-test/semantic/ordinal_workload_semantic.dpr)
-to check deadlines, grouped delays, bitmaps, scaling bounds and time
-buckets. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
-also follows an inverted flag through storage and an inlined call.
-Restoring just the argument check can turn a correct low byte into an
-exception. Check both a variable XOR operand and a complement saved in
-a local, including when the next call returns an incremented Byte.
-Dropping just the operand check can give zero for
-`Int64((U + I) div 2)` with `U = High(UInt64)` and `I: Integer = 0`
-instead of `High(Int64)`.
-
-### Boolean mask width
-
-Preserve the upper bits of `Flags: Cardinal` in `Flags and not Ord(B)`.
-For 513 the result must be 513 when B is False and 512 when B is True.
-Keep an explicit Byte mask narrow. Check the value after storage and
-in subsequent arithmetic, including the checked product with
-`High(Integer)` in the [consumer test](../RTL-test/semantic/ordinal_consumers_semantic.dpr).
-See the [mask examples](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask).
-
-### Range checks during inlining
-
-With `{$R+}`, passing a runtime `High(UInt64)` to an Int64 parameter
-must raise `ERangeError` before the function body runs. Compare the same
-call with and without inlining, including a callee loaded from a PPU.
-Check that argument expressions run once and that conversions already
-known to fit incur no extra checks. See the [reproducer](KNOWN_ISSUES.md#range-checks-in-inlined-functions)
-and [evaluation tests](../RTL-test/semantic/ordinal_evaluation_semantic.dpr).
-
-### Mixed UInt64 arithmetic
-
-Fix the arithmetic domain before converting operands or checking the result.
-With `U = High(UInt64)` and `I: Integer = 0`, range checking can reject
-`U * I` before multiplication. Also check addition, subtraction, OR and XOR.
-With overflow checking, `UInt64(5) * Integer(-1)` at runtime should raise
-`EIntOverflow`. With both checks off, test the sign of `U + V` for
-`V: Int64` after assignment and across a call.
-
-The [semantic test](../RTL-test/semantic/mixed_integer_checks_semantic.dpr)
-runs in both qualification jobs. It accepts only the exact outcomes listed in
-[Known Issues](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic) or the correct result.
-
-Preserve the executed calls and the point of failure as well as the value.
-In Delphi 12.2 Win64 with overflow checks, runtime `U = 5` and `I = -1`,
-assigning `UInt64(U + I)` raises `EIntOverflow`. Comparing the same expression
-with a signed function returning −1 calls the function and returns False.
-A function returning 6 is also called, then the comparison raises.
-Check these [branch boundaries](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr)
-and the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
-through casts, assignments, overloads and additional arithmetic.
-Also preserve the exception and the call count in `(U - I) + Fail`
-with U = 1 and I = 3. The [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
-checks this separately from the numerical result of the subtraction.
-
 ## Additional application compatibility checks
 
-- [Unsigned counter distances](KNOWN_ISSUES.md#absolute-distance-between-unsigned-counters).
-  Compare direct calls, aliases, explicit Int128 input and overloads supplied
-  by the application. A signed interpretation fixes small backward steps
-  but changes the magnitude of full-width unsigned inputs. With overflow
-  checks enabled and U and V both holding 2^63 + 1, the
-  [distance test](../RTL-test/semantic/ordinal_distance_semantic.dpr)
-  requires an overflow on `V + Abs(U)` even when the absolute value
-  passes through an Int64 variable.
+- Keep the [integer regression tests](INTEGER_EXPRESSIONS.md) for Boolean
+  masks, mixed arithmetic, unsigned distances and checks during inlining.
+  Record new [compatibility differences](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic)
+  with the input, result type, value, branch, side effects and compiler flags.
 - [Concatenated ordinal lists](KNOWN_ISSUES.md#concatenating-ordinal-lists-in-a-for-in-loop).
   Preserve direct list order across `+` without changing set union or
   dynamic array concatenation. Check overload selection on computed elements.

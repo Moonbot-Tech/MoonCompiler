@@ -3455,6 +3455,13 @@ implementation
                if (def_from=def_to) then
                  eq:=te_exact
               else
+              { A promoted unsigned expression still matches Integer exactly.
+                Its full bit pattern also fits a Cardinal parameter. }
+               if assigned(currpara) and (currpara.varspez in [vs_value,vs_const]) and
+                  (def_from=s32inttype) and (tnf_unsigned_subset in currpt.left.transientflags) and
+                  is_u32bitint(def_to) and spans_entire_range(def_to) then
+                 eq:=te_equal
+              else
               { Delphi resolves a character literal to a character overload
                 before considering any string overload, even when narrowing a
                 WideChar literal to AnsiChar. Keep the exact character type
@@ -3494,6 +3501,9 @@ implementation
                   is_integer(def_from) and is_integer(def_to) then
                  begin
                    eq:=te_convert_l4;
+                   if (def_from=s32inttype) and (tnf_unsigned_subset in currpt.left.transientflags) and
+                      (def_to.size<4) and is_signed(def_to) then
+                     inc(hp^.ordinal_distance_secondary);
                    if torddef(def_from).low<torddef(def_to).low then
                      hp^.increment_ordinal_distance(ordinal_spread(torddef(def_to).low-torddef(def_from).low));
                    if torddef(def_from).high>torddef(def_to).high then

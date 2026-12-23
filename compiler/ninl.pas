@@ -496,6 +496,7 @@ implementation
 
             scurrency,s64bit,u64bit,s128bit,u128bit,s32bit,u32bit,s16bit,u16bit,s8bit,u8bit:
               begin
+                source.left.transientflags:=source.left.transientflags-[tnf_unsigned_subset,tnf_unsigned_ordinal];
                 intrinsiccode := in_str_x_string;
                 procname := procname + get_str_int_func(source.resultdef);
               end;
@@ -1000,6 +1001,10 @@ implementation
                     u64bit,
                     u128bit:
                       begin
+                        { Text I/O prints the promoted Integer, without the
+                          implicit widening used by the RTL helper call. }
+                        if not do_read then
+                          para.left.transientflags:=para.left.transientflags-[tnf_unsigned_subset,tnf_unsigned_ordinal];
                         get_read_write_int_func(para.left.resultdef,func_suffix,readfunctype);
                         name := procprefixes[do_read]+func_suffix;
                         if (m_isolike_io in current_settings.modeswitches) and do_read then
@@ -2223,6 +2228,8 @@ implementation
                   else
                     v:=torddef(def).high;
                   hp:=cordconstnode.create(v,def,true);
+                  if (m_delphi in current_settings.modeswitches) and is_integer(def) and is_signed(def) and (v>=0) then
+                    include(hp.flags,nf_explicit);
                   typecheckpass(hp);
                   do_lowhigh:=hp;
                end;
@@ -2698,7 +2705,10 @@ implementation
                       case torddef(left.resultdef).ordtype of
                         pasbool1,
                         pasbool8:
-                          result:=cordconstnode.create(tordconstnode(left).value,s8inttype,false);
+                          begin
+                            result:=cordconstnode.create(tordconstnode(left).value,s8inttype,false);
+                            include(result.transientflags,tnf_signed_bool_op);
+                          end;
                         pasbool16:
                           result:=cordconstnode.create(tordconstnode(left).value,s16inttype,false);
                         pasbool32:
@@ -2757,12 +2767,16 @@ implementation
                             begin
                               { change to shortint() }
                               result:=ctypeconvnode.create_internal(left,s8inttype);
+                              if m_delphi in current_settings.modeswitches then
+                                include(result.transientflags,tnf_unsigned_ordinal);
                               left:=nil;
                             end;
                           bool16bit :
                             begin
                               { change to smallint() }
                               result:=ctypeconvnode.create_internal(left,s16inttype);
+                              if m_delphi in current_settings.modeswitches then
+                                include(result.transientflags,tnf_unsigned_ordinal);
                               left:=nil;
                             end;
                           bool32bit :
@@ -3974,6 +3988,11 @@ implementation
               in_succ_x:
                 begin
                    set_varstate(left,vs_read,[vsf_must_be_valid]);
+                   { Delphi computes Pred and Succ of narrow integer values
+                     in Integer. Preserve enumeration and subrange bounds. }
+                   if (m_delphi in current_settings.modeswitches) and not (nf_internal in flags) and
+                      is_integer(left.resultdef) and (left.resultdef.size<4) and spans_entire_range(left.resultdef) then
+                     inserttypeconv(left,s32inttype);
                    resultdef:=left.resultdef;
                    if is_ordinal(resultdef) or is_typeparam(resultdef) then
                      begin

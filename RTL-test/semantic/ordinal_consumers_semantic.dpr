@@ -38,22 +38,6 @@ begin
   If not OK then raise Exception.Create(What);
 end;
 
-procedure Known(Matches: Boolean; const What: string);
-begin
-  {$IFDEF MOONCOMPILER_FULLVERSION}
-  If Matches then begin
-    WriteLn('KNOWN ', What);
-    exit;
-  end;
-  {$ENDIF}
-  raise Exception.Create(What);
-end;
-
-procedure CheckValue(Value, Expected, Previous: Int64; const What: string);
-begin
-  If Value <> Expected then Known(Value = Previous, What);
-end;
-
 function ReadIndex(I: Integer): Integer;
 begin
   Inc(Calls);
@@ -144,9 +128,9 @@ var
   Overflow: Boolean;
   Chooser: TChooser;
 begin
-  CheckValue(Mask and not Ord(A >= 0), 4094, 254, 'constant comparison');
+  Check((Mask and not Ord(A >= 0)) = 4094, 'constant comparison');
   Calls := 0;
-  CheckValue(not Ord(ReadFlag(B)) and Mask, Mask - Ord(B), 255 - Ord(B), 'inverted flag');
+  Check((not Ord(ReadFlag(B)) and Mask) = Mask - Ord(B), 'inverted flag');
   Check(Calls = 1, 'flag evaluation');
   Check(ByteKind(Ord(ReadFlag(B))) = 1, 'signed ordinal overload');
   Check(Calls = 2, 'argument evaluation');
@@ -173,11 +157,11 @@ begin
     Chooser.Free;
   end;
   V := not Ord(B);
-  CheckValue(V, -1 - Ord(B), 255 - Ord(B), 'signed assignment');
+  Check(V = -1 - Ord(B), 'signed assignment');
   Check(Int64(not Ord(B)) = V, 'signed widening');
   Check(((not Ord(B)) < 0) = (V < 0), 'comparison against zero');
   Check((0 > (not Ord(B))) = (V < 0), 'reversed comparison against zero');
-  CheckValue((not Ord(B)) shr 1, 2147483647, 127, 'shifted flag');
+  Check(((not Ord(B)) shr 1) = 2147483647, 'shifted flag');
   Check((not Integer(Ord(B))) shr 1 = 2147483647, 'explicit Integer mask');
   Check(Int64(Word(A) * (not Ord(B))) = A * V, 'narrow product');
   Check(AsSigned(not Ord(B)) = V, 'signed argument');
@@ -203,7 +187,7 @@ end;
 {$R-}{$Q-}
 procedure WordMask(W: Word; B: Boolean);
 begin
-  CheckValue(Int64(not (W and not Ord(B))), -65536 + Ord(B), 65280 + Ord(B), 'second Word complement');
+  Check((Int64(not (W and not Ord(B)))) = -65536 + Ord(B), 'second Word complement');
   Check(Int64(not (Integer(W) and not Integer(Ord(B)))) = -65536 + Ord(B), 'explicit Word mask');
 end;
 
@@ -235,18 +219,14 @@ var
 begin
   { Preserve each individual value as well as the observable branch.
     Widening only the mask caused a new overflow in this comparison. }
-  CheckValue(Flags and not Ord(ClearLow), 513, 1, 'Cardinal flag mask');
+  Check((Flags and not Ord(ClearLow)) = 513, 'Cardinal flag mask');
   Check((Flags and not Cardinal(Ord(ClearLow))) = 513, 'explicit Cardinal mask');
   Check(((Flags and not Ord(ClearLow)) * High(Integer)) > 0, 'flag product sign');
   Stored := Flags and not Ord(ClearLow);
   Check(Stored * High(Integer) > 0, 'stored flag product sign');
   V := Int64(Flags) * High(Integer);
   Check(V = 1101659110911, 'explicit wide product');
-  try
-    Check(Int64(Flags * High(Integer)) = V, 'typed bound product');
-  except
-    on EIntOverflow do Known(True, 'Cardinal times High(Integer) overflowed');
-  end;
+  Check(Int64(Flags * High(Integer)) = V, 'typed bound product');
 end;
 
 procedure CheckSignedByte(X: Byte);
@@ -272,7 +252,7 @@ begin
   { Fixing the subtraction alone can introduce overflow for False.
     The earlier complement must preserve the sign through assignment. }
   U := Cardinal(not Ord(B)) xor High(Cardinal);
-  CheckValue(U, 0, $FFFFFF00, 'complement stored before subtraction');
+  Check(U = 0, 'complement stored before subtraction');
   Check(((Cardinal(0) - U) and 255) = 0, 'subtraction after stored mask');
   Check(((Cardinal(0) - (Cardinal(not Ord(B)) xor High(Cardinal))) and 255) = 0, 'direct masked subtraction');
 end;
@@ -283,7 +263,7 @@ var
   Raised: Boolean;
 begin
   V := not (Cardinal(0) shr K);
-  CheckValue(V, High(Cardinal), -1, 'zero shift');
+  Check(V = High(Cardinal), 'zero shift');
   V := not not (Cardinal(0) shl K);
   Check(V = 0, 'second complement');
   Raised := False;
@@ -292,9 +272,9 @@ begin
   except
     on EIntOverflow do Raised := True;
   end;
-  If not Raised then Known(V = -1, 'subtraction after double complement');
+  Check(Raised, 'subtraction after double complement');
   Check(Int64(not not (Integer(0) shl K) or U) = -1, 'signed zero');
-  CheckValue(SizeOf(not (I mod (-1))), 4, 8, 'mod width');
+  Check((SizeOf(not (I mod (-1)))) = 4, 'mod width');
   Check(SizeOf(not (I mod Int64(-1))) = 8, 'wide divisor');
   Check(Int64(U or (0 shl K)) = -1, 'ordinary shift');
   Check(Int64(U or (I mod (-1))) = -1, 'ordinary remainder');
@@ -323,7 +303,7 @@ var
   Raised: Boolean;
 begin
   V := ((U div Int64(1)) or 1) div 2;
-  CheckValue(V, 4611686018427387905, -4611686018427387902, 'unsigned quotient');
+  Check(V = 4611686018427387905, 'unsigned quotient');
   Check(Kind(((U div Int64(1)) or 1) div 2) = 1, 'quotient overload');
   V := Int64((U div Int64(1)) or 1) div 2;
   Check(V = -4611686018427387902, 'explicit signed');
@@ -345,9 +325,33 @@ begin
 end;
 
 procedure CheckMixed(U: UInt64; I: Integer; D: Int64);
+var
+  Q: Int64;
 begin
   Check(Kind((U + I) and U) = 2, 'mixed and overload');
-  Check(((U + I) div D) < D, 'mixed signed divisor');
+  Q := (U + I) div D;
+  Check(Q = 0, 'unsigned division before comparison');
+  Check(not (Q < D), 'zero is not below minus one');
+  Check(not (D > ((U + I) div D)), 'reverse mixed comparison');
+  { Delphi 12.2 reports 0 < -1 only for this operand order. Both
+    directions in Moon must agree with the stored Int64 quotient. }
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  Check((((U + I) div D) < D) = (Q < D), 'direct mixed comparison');
+  {$ELSE}
+  Check(((U + I) div D) < D, 'Delphi direct comparison');
+  {$ENDIF}
+end;
+
+procedure CheckDifference(U: UInt64; I: Integer; D, Expected: Int64);
+var
+  Q: Int64;
+begin
+  Q := (U - I) div D;
+  Check(Q = Expected, 'difference quotient');
+  Check((((U - I) div D) < D) = (Q < D), 'signed quotient');
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  Check((D > ((U - I) div D)) = (Q < D), 'reverse signed quotient');
+  {$ENDIF}
 end;
 
 {$R+}
@@ -376,16 +380,15 @@ procedure CheckStoredDivision(U: UInt64; I: Integer; D: Int64);
 var
   V: Int64;
 begin
-  try
-    V := Int64(U + I);
-  except
-    on ERangeError do begin
-      Known((U = High(UInt64)) and (I = -1), 'range check before storing mixed sum');
-      exit;
-    end;
-  end;
+  V := Int64(U + I);
   Check(V = -2, 'stored mixed sum');
-  Check((V div U) < D, 'comparison after stored mixed sum');
+  Check((V div U) = 0, 'division after stored mixed sum');
+  Check(not (D > (V div U)), 'reverse comparison after stored mixed sum');
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  Check(not ((V div U) < D), 'comparison after stored mixed sum');
+  {$ELSE}
+  Check((V div U) < D, 'Delphi comparison after stored mixed sum');
+  {$ENDIF}
 end;
 
 {$Q+}
@@ -405,6 +408,8 @@ end;
 begin
   CheckNestedOverflow(High(Int64), 1);
   CheckMixed(5, -1, -1);
+  CheckDifference(1, 3, 1, -2);
+  CheckDifference(1, 3, 2, High(Int64));
   CheckSignedArgument(High(UInt64), 0);
   CheckStoredDivision(High(UInt64), -1, -1);
   Flags(5, True, 4095, 0);
@@ -418,6 +423,6 @@ begin
   CheckStoredMask(False);
   Zeros(High(Integer), 4, High(UInt64), 1);
   Quotients(UInt64($8000000000000003), -2);
-  CheckValue(UncheckedProduct(UInt64($C000000000000001), -2), 4611686018427387905, -4611686018427387903, 'unchecked product');
+  Check((UncheckedProduct(UInt64($C000000000000001), -2)) = 4611686018427387905, 'unchecked product');
   WriteLn('ORDINAL_CONSUMERS_PASS');
 end.

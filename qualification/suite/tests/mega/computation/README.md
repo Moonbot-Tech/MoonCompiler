@@ -42,23 +42,11 @@ seeded programs and cannot be combined with `--seed`.
 
 Each program gets a source file and the original reference in `expected.txt`.
 Each mode records the binary, `compile.log` and `run.log`. The runner writes
-accepted deviations to `known.txt` and unexpected differences to `errors.txt`.
-Both identify the procedure, inputs and complete expected and actual rows.
-An unexpected value, missing or extra row, timeout, compiler failure or runtime
-failure fails the command. The remaining programs still run, with at most four
-builds in parallel.
-
-Use `--strict` to fail on every difference, including the known ones.
-In normal mode [known.py](known.py) allows one exact alternative per reviewed
-input in [three arithmetic families](../../../../../doc/KNOWN_ISSUES.md#mega-arithmetic-checks).
-The alternative is computed from the independent reference before compilation.
-A changed control column fails even when the number of differences stays the same.
-The reference answer always passes.
-
-The checksums bind the generated Pascal source, procedure names, input vectors,
-reference values and alternatives. If a checksum changes, run the affected
-family with `--strict` and review the individual differences on both targets.
-Remove obsolete entries when a compiler fix becomes permanent.
+differences to `errors.txt` with the procedure, inputs and complete expected
+and actual rows. Every row must match the independent reference. The old
+`--strict` flag remains accepted for scripts. A missing or extra row, timeout,
+compiler failure or runtime failure fails the command. The remaining programs
+still run, with at most four builds in parallel.
 
 When the compiler reports errors on specific generated procedures, the driver
 keeps the original failure and tries the rest in a separate `retry-N` directory.
