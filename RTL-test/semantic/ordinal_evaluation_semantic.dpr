@@ -96,6 +96,60 @@ begin
   end;
 end;
 
+procedure CheckSibling(U: UInt64; I: Integer; D: Int64);
+var
+  V: Int64;
+begin
+  { A new unsigned overflow check must not preempt the sibling call. }
+  Calls := 0;
+  try
+    V := Int64((U - I) + Fail);
+    raise Exception.Create(IntToStr(V));
+  except
+    on EArgumentException do If Calls <> 1 then Halt(12);
+  end;
+  Calls := 0;
+  try
+    V := Int64((U + D) + Fail);
+    raise Exception.Create(IntToStr(V));
+  except
+    on EArgumentException do If Calls <> 1 then Halt(13);
+  end;
+end;
+
+{$Q-}{$R-}
+procedure CheckFlags(U: UInt64; B: Boolean; F: ByteBool; W: WordBool);
+begin
+  { Do not extend a signed Boolean ordinal as an unsigned subexpression. }
+  If Integer(Ord(F)) <> -1 then Halt(14);
+  If Cardinal(Ord(W)) <> High(Cardinal) then Halt(15);
+  If Int64(U + Ord(F) * Ord(B)) <> 0 then Halt(16);
+  If Int64(U + (Ord(F) xor Ord(B))) <> -1 then Halt(17);
+  If Abs(U + (Ord(F) xor 128)) <> 128 then Halt(18);
+end;
+
+procedure CheckSubtotal(U: UInt64; A, B: Byte; Limit: Integer; Expected: Boolean);
+begin
+  { The positive subtotal must not turn 7 < -1 into an unsigned comparison. }
+  If (U + (A + B + 1) < Limit) <> Expected then Halt(19);
+end;
+
+{$Q+}{$R+}
+procedure CheckByteFlag(U: UInt64; F: ByteBool);
+var
+  V: Int64;
+begin
+  If Int64(U + (Byte(Ord(F)) or 1)) <> 256 then Halt(21);
+  V := Int64(U + (Ord(F) or 1));
+  If V = 256 then exit;
+  {$IFDEF MOONCOMPILER_FULLVERSION}
+  If V <> 0 then Halt(20);
+  WriteLn('KNOWN signed ByteBool before unsigned sum');
+  {$ELSE}
+  Halt(20);
+  {$ENDIF}
+end;
+
 procedure CheckWidth(A: Byte; K, Limit: Integer; Base: UInt64; Flag: ByteBool);
 var
   AsFloat: Double;
@@ -112,6 +166,11 @@ begin
   CheckEffects(1, 1, -1);
   CheckNested(5, -1);
   CheckImported(5, -1);
+  CheckSibling(1, 3, -1);
+  CheckFlags(1, True, True, True);
+  CheckSubtotal(1, 2, 3, -1, False);
+  CheckSubtotal(1, 2, 3, 8, True);
+  CheckByteFlag(1, True);
   Cells[0] := 1;
   CheckCell(0, 1, 4, 4);
   CheckWidth(1, 31, -1, 0, False);

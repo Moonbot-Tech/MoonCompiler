@@ -18,7 +18,9 @@ to check deadlines, grouped delays, bitmaps, scaling bounds and time
 buckets. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
 also follows an inverted flag through storage and an inlined call.
 Restoring just the argument check can turn a correct low byte into an
-exception. Dropping just the operand check can give zero for
+exception. Check both a variable XOR operand and a complement saved in
+a local, including when the next call returns an incremented Byte.
+Dropping just the operand check can give zero for
 `Int64((U + I) div 2)` with `U = High(UInt64)` and `I: Integer = 0`
 instead of `High(Int64)`.
 
@@ -61,13 +63,20 @@ A function returning 6 is also called, then the comparison raises.
 Check these [branch boundaries](../RTL-test/semantic/ordinal_branch_boundaries_semantic.dpr)
 and the [narrow masks](KNOWN_ISSUES.md#further-operations-on-a-narrow-boolean-mask)
 through casts, assignments, overloads and additional arithmetic.
+Also preserve the exception and the call count in `(U - I) + Fail`
+with U = 1 and I = 3. The [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
+checks this separately from the numerical result of the subtraction.
 
 ## Additional application compatibility checks
 
 - [Unsigned counter distances](KNOWN_ISSUES.md#absolute-distance-between-unsigned-counters).
   Compare direct calls, aliases, explicit Int128 input and overloads supplied
   by the application. A signed interpretation fixes small backward steps
-  but changes the magnitude of full-width unsigned inputs.
+  but changes the magnitude of full-width unsigned inputs. With overflow
+  checks enabled and U and V both holding 2^63 + 1, the
+  [distance test](../RTL-test/semantic/ordinal_distance_semantic.dpr)
+  requires an overflow on `V + Abs(U)` even when the absolute value
+  passes through an Int64 variable.
 - [Concatenated ordinal lists](KNOWN_ISSUES.md#concatenating-ordinal-lists-in-a-for-in-loop).
   Preserve direct list order across `+` without changing set union or
   dynamic array concatenation. Check overload selection on computed elements.

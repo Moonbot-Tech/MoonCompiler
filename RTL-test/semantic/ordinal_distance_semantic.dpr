@@ -71,6 +71,27 @@ begin
   end;
 end;
 
+procedure CheckedSum(U, V: UInt64);
+var
+  S, X: Int64;
+begin
+  { A corrected Abs alone made both additions silently return zero.
+    The actual sum after applying the Delphi Abs rule is 2^64. }
+  try
+    X := Int64(V + Abs(U));
+    raise Exception.Create('unchecked direct sum ' + IntToStr(X));
+  except
+    on EIntOverflow do ;
+  end;
+  S := Int64(Abs(U));
+  try
+    X := Int64(V + S);
+    raise Exception.Create('unchecked stored sum ' + IntToStr(X));
+  except
+    on EIntOverflow do ;
+  end;
+end;
+
 begin
   CheckWidths(9999, 10000, 9999, 10000);
   Check(10000, 10000, 0);
@@ -81,5 +102,6 @@ begin
   Check(11001, 10000, 1001);
   Check(8999, 10000, 1001);
   CheckedDifference(9999, 10000);
+  CheckedSum(UInt64($8000000000000001), UInt64($8000000000000001));
   WriteLn('ORDINAL_DISTANCE_PASS');
 end.

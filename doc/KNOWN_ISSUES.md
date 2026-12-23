@@ -350,6 +350,12 @@ passing a variable holding `High(UInt64)` to an Int64 parameter can lose
 `EIntOverflow`. The [checked consumer test](../RTL-test/semantic/ordinal_checked_consumers_semantic.dpr)
 counts calls and entries into the function independently.
 
+An inline function returning Byte can also lose the check on
+`Result := X + 1`. With an Integer parameter holding 255 and range checks
+enabled, the function may return zero instead of raising `ERangeError`.
+For this calculation check that X is between −1 and 254 before adding.
+An explicit Byte cast requests truncation and does not restore the check.
+
 ### Complement of a shifted narrow zero
 
 With a runtime `K: Integer`, folding a zero shifted left or right before
@@ -384,6 +390,18 @@ To request a signed 32-bit complement, use
 Also, `(not Ord(B)) shr 1` can yield 127 instead of 2147483647.
 Use `(not Integer(Ord(B))) shr 1` for a 32-bit mask. An explicit
 `Byte(Ord(B))` intentionally requests a byte.
+
+For a runtime `F: ByteBool = True` and `U: UInt64 = 1`, the expression
+`Int64(U + (Ord(F) or 1))` can return 0 instead of Delphi's 256.
+Use `Byte(Ord(F))` for the raw byte. For a logical 0 or 1, use
+`if F then N := 1 else N := 0`. The [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
+also checks signed uses where a blanket zero extension changes the answer.
+
+For an Integer variable `I = -1`, `(not Ord(B)) xor I` can produce
+−256 or −255 instead of 0 or 1. Storing the complement in an Integer
+before the XOR can give the same wrong result. Use `not Integer(Ord(B))`
+before the first assignment. A subsequent Byte argument may appear to
+work only because the inlined call lost its range check.
 
 For False, storing `Cardinal(not Ord(B)) xor High(Cardinal)` produces
 `$FFFFFF00` instead of zero. Widen before the complement with

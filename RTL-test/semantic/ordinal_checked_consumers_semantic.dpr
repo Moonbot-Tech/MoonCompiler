@@ -54,6 +54,72 @@ begin
   If (Identity(U) and 255) <> Ord(B) then Halt(2);
 end;
 
+function Sink(X: Byte): Integer; inline;
+begin
+  Inc(Entries);
+  Result := 7;
+end;
+
+function NextByte(X: Integer): Byte; inline;
+begin
+  Inc(Entries);
+  Result := X + 1;
+end;
+
+procedure CheckComplement(B: Boolean; Negative: Integer);
+var
+  T, X: Integer;
+begin
+  { Test both sides of a storage boundary. Repairing only the literal
+    XOR or only the parameter check used to prevent entry into Sink. }
+  Entries := 0;
+  T := not Ord(B);
+  X := T xor Negative;
+  If (X <> Ord(B)) or (T <> -1 - Ord(B)) then begin
+    {$IFDEF MOONCOMPILER_FULLVERSION}
+    If (X <> Ord(B) - 256) or (T <> 255 - Ord(B)) then Halt(14);
+    WriteLn('KNOWN stored byte complement before XOR');
+    {$ELSE}
+    Halt(14);
+    {$ENDIF}
+  end;
+  If Sink(X) <> 7 then Halt(15);
+  X := (not Ord(B)) xor Negative;
+  If X <> Ord(B) then begin
+    {$IFDEF MOONCOMPILER_FULLVERSION}
+    If X <> Ord(B) - 256 then Halt(16);
+    WriteLn('KNOWN byte complement before variable XOR');
+    {$ELSE}
+    Halt(16);
+    {$ENDIF}
+  end;
+  If Sink(X) <> 7 then Halt(17);
+  If Entries <> 2 then Halt(18);
+  If not B then begin
+    If NextByte(T) <> 0 then Halt(19);
+    If Entries <> 3 then Halt(20);
+  end;
+  If (Byte(not Ord(B)) xor Negative) <> Ord(B) - 256 then Halt(21);
+end;
+
+procedure CheckResult(X: Integer);
+var
+  V: Byte;
+begin
+  Entries := 0;
+  try
+    V := NextByte(X);
+    {$IFDEF MOONCOMPILER_FULLVERSION}
+    If (V <> 0) or (Entries <> 1) then Halt(22);
+    WriteLn('KNOWN unchecked increment in byte result');
+    {$ELSE}
+    Halt(22);
+    {$ENDIF}
+  except
+    on ERangeError do If Entries <> 1 then Halt(23);
+  end;
+end;
+
 procedure CheckUnused(U: UInt64; D: Int64);
 var
   V: Integer;
@@ -140,6 +206,9 @@ end;
 begin
   CheckStored(False);
   CheckStored(True);
+  CheckComplement(False, -1);
+  CheckComplement(True, -1);
+  CheckResult(255);
   CheckUnused(High(UInt64), High(Int64));
   CheckQuotient(High(UInt64), 0);
   CheckDivision(Low(Int64), -1);

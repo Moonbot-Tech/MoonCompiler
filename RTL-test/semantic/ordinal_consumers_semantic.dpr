@@ -230,6 +230,7 @@ end;
 {$R+}{$Q+}
 procedure CheckFlagProduct(Flags: Cardinal; ClearLow: Boolean);
 var
+  Stored: Cardinal;
   V: Int64;
 begin
   { Preserve each individual value as well as the observable branch.
@@ -237,6 +238,8 @@ begin
   CheckValue(Flags and not Ord(ClearLow), 513, 1, 'Cardinal flag mask');
   Check((Flags and not Cardinal(Ord(ClearLow))) = 513, 'explicit Cardinal mask');
   Check(((Flags and not Ord(ClearLow)) * High(Integer)) > 0, 'flag product sign');
+  Stored := Flags and not Ord(ClearLow);
+  Check(Stored * High(Integer) > 0, 'stored flag product sign');
   V := Int64(Flags) * High(Integer);
   Check(V = 1101659110911, 'explicit wide product');
   try
