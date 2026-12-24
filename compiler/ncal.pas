@@ -3146,7 +3146,9 @@ implementation
             begin
               { rare optimization opportunity which takes some extra time,
                 so check only at level 3+ }
-              if not(cs_opt_level3 in current_settings.optimizerswitches) then
+              { After the first pass a managed out argument can point
+                into a temporary owned by this call's initialization. }
+              if not(cs_opt_level3 in current_settings.optimizerswitches) or assigned(callinitblock) then
                 exit;
               { If n is a constant, attempt to convert, for example:
                   "Str(5, Output);" to "Output := '5';" }
