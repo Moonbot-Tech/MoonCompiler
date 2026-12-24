@@ -17,6 +17,22 @@ type
     Values: TValues;
     U: UInt64;
   end;
+  TOuter = record
+    Inner: TRec;
+  end;
+  TToken = class(TInterfacedObject)
+    destructor Destroy; override;
+  end;
+  TReading = record
+    Token: IInterface;
+    Value: Integer;
+  end;
+  TReadings = array[0..1] of TReading;
+  TSample = record
+    Counts: array[0..1] of Integer;
+    class operator Initialize(out Dest: TSample);
+    class operator Finalize(var Dest: TSample);
+  end;
   TRef = ^UInt64;
   TSource = class
     U: UInt64;
@@ -26,6 +42,8 @@ var
   A: array[0..1] of UInt64;
   D, Other: TValues;
   G: TRec;
+  Nested: TOuter;
+  Cells: array[0..1] of TRec;
   P: TRef;
   Trace, Idx: Integer;
   Obj: TSource;
@@ -65,6 +83,8 @@ begin
   Obj.U := 13;
   D := Other;
   G.Values := Other;
+  Nested.Inner.Values := Other;
+  Cells[0].Values := Other;
   Result := 1;
 end;
 
@@ -81,6 +101,8 @@ begin
   SetLength(D, 2);
   D[0] := 1;
   G.Values := D;
+  Nested.Inner.Values := D;
+  Cells[0].Values := D;
 end;
 
 function FailText: string;
@@ -99,6 +121,88 @@ function Lower: Integer;
 begin
   Trace := Trace * 10 + 3;
   Result := -1;
+end;
+
+destructor TToken.Destroy;
+begin
+  Trace := Trace * 10 + 6;
+  inherited;
+end;
+
+function ReadItems: TReadings;
+begin
+  Trace := Trace * 10 + 1;
+  Result[0].Token := TToken.Create;
+  Result[0].Value := -1;
+end;
+
+procedure ReadAndFail(U: UInt64);
+begin
+  If UInt64(U + ReadItems[GetIndex].Value) < Fail then Halt(30);
+end;
+
+class operator TSample.Initialize(out Dest: TSample);
+begin
+  Trace := Trace * 10 + 7;
+end;
+
+class operator TSample.Finalize(var Dest: TSample);
+begin
+  Trace := Trace * 10 + 8;
+end;
+
+function Sample: TSample;
+begin
+  Trace := Trace * 10 + 1;
+  Result.Counts[0] := 0;
+  Result.Counts[1] := 2;
+end;
+
+{$R-}
+procedure ReadSample(U: UInt64);
+begin
+  { Change sets Idx to 1 before the unchecked element read. }
+  If UInt64(U + Sample.Counts[Idx]) < Change then Halt(41);
+end;
+{$R+}
+
+procedure CheckLifetime;
+begin
+  Reset(0);
+  ReadSample(0);
+  If Trace <> 7158 then Halt(42);
+  Reset(0);
+  try
+    ReadAndFail(5);
+    Halt(31);
+  except
+    on EArgumentException do If Trace <> 1346 then Halt(32);
+  end;
+  Reset(2);
+  try
+    ReadAndFail(5);
+    Halt(33);
+  except
+    on ERangeError do If Trace <> 136 then Halt(34);
+  end;
+end;
+
+procedure CheckOffsets(var Ref: TOuter; I, J: Integer);
+begin
+  Reset(0);
+  If Int64((Nested.Inner.Values[GetIndex] - I) + Change) <> 13 then Halt(35);
+  If Trace <> 35 then Halt(36);
+  Reset(0);
+  If Int64((Cells[0].Values[GetIndex] - I) + Change) <> 13 then Halt(37);
+  If Trace <> 35 then Halt(38);
+  Reset(0);
+  D[0] := 7;
+  If Int64((Cells[J].Values[GetIndex] - I) + Change) <> 5 then Halt(39);
+  If Trace <> 35 then Halt(40);
+  Reset(0);
+  D[0] := 7;
+  If Int64((Ref.Inner.Values[GetIndex] - I) + Change) <> 5 then Halt(43);
+  If Trace <> 35 then Halt(44);
 end;
 
 procedure CheckShort(U: UInt64; K: Integer);
@@ -202,6 +306,8 @@ begin
     Other[0] := 15;
     Other[1] := 16;
     CheckShort(High(UInt64), 1);
+    CheckLifetime;
+    CheckOffsets(Nested, 3, 0);
     CheckText(5, 1);
     CheckWrapped(1, 3);
     Check(3, -1);

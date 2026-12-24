@@ -2738,6 +2738,12 @@ const
       function save_value(var n: tnode): ttempcreatenode;
         begin
           result:=ctempcreatenode.create(n.resultdef,n.resultdef.size,tt_persistent,true);
+          { The function writes directly to this fresh result slot, as
+            in tcallnode.maybe_create_funcret_node. Reinitialization would
+            run the caller's management operators twice. }
+          if (n.nodetype=calln) and (is_record(n.resultdef) or is_normal_array(n.resultdef)) and
+             is_managed_type(n.resultdef) then
+            result.includetempflag(ti_nofini);
           addstatement(stat,result);
           addstatement(stat,cassignmentnode.create(ctemprefnode.create(result),n));
           n:=ctemprefnode.create(result);
@@ -2778,6 +2784,17 @@ const
             end;
         end;
 
+      { Only record fields and constant indices of static arrays keep
+        a fixed offset into the original storage across another call. }
+      function fixed_storage(n: tnode): boolean;
+        begin
+          while ((n.nodetype=subscriptn) and is_record(tsubscriptnode(n).left.resultdef)) or
+                ((n.nodetype=vecn) and is_normal_array(tvecnode(n).left.resultdef) and
+                 (tvecnode(n).right.nodetype=ordconstn)) do
+            n:=tunarynode(n).left;
+          result:=(n.nodetype=loadn) and not tloadnode(n).is_addr_param_load;
+        end;
+
       { First identify a checked operand. Only a matching expression is
         visited again to save values before inlining. }
       function visit(var n: tnode): boolean;
@@ -2802,7 +2819,7 @@ const
             calln:
               begin
                 if not (is_ordinal(n.resultdef) or is_pointer(n.resultdef) or is_class(n.resultdef) or
-                        (is_record(n.resultdef) and not is_managed_type(n.resultdef))) then
+                        is_record(n.resultdef) or is_normal_array(n.resultdef)) then
                   blocked:=true;
                 haseffects:=true;
                 if assigned(stat) then
@@ -2838,9 +2855,7 @@ const
                     exit;
                   end;
                 base:=nil;
-                if dynamic and (v.left.nodetype<>loadn) and
-                   not ((v.left.nodetype=subscriptn) and (tsubscriptnode(v.left).left.nodetype=loadn) and
-                        is_record(tsubscriptnode(v.left).left.resultdef) and not might_have_sideeffects(v.left,[])) and
+                if dynamic and not fixed_storage(v.left) and
                    ((cs_check_range in n.localswitches) or (v.left.nodetype=calln)) then
                   begin
                     haseffects:=haseffects or might_have_sideeffects(v.left,[]);
