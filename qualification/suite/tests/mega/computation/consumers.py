@@ -248,4 +248,162 @@ end;
 {{$R-}}{{$Q-}}""", rows
 
 
-CONSUMERS = {ordering: 128, evaluations: 192, versions: 512, shiftjoins: 432, narrowcmp: 122, quotientpeers: 48}
+def inplacecounts(t, types, vectors):
+    """Narrow a wide shift back into its own field. Preserve both adjacent bytes."""
+    if t.bits >= 64:
+        return
+    counts = [("32", lambda k: 32), ("63", lambda k: 63), ("K + 32", lambda k: k + 32),
+              ("K and 31", lambda k: k & 31), ("K or 32", lambda k: k | 32)]
+    for op, (count, evaluate) in product(("shr", "shl"), counts):
+        rows = []
+        for a, b, k in vectors:
+            n = evaluate(k)
+            x = types[-1].cast(a)
+            value = t.cast(x >> n if op == "shr" else x << n)
+            rows.append((value, int(value == 0), int(value < a), 37, b & 255))
+        yield f"""type Row_ID = packed record
+  Head: Byte;
+  Value: {t.name};
+  Tail: Byte;
+end;
+procedure Update_ID(var R: Row_ID; K: Integer); {{$IFDEF FPC}}noinline;{{$ENDIF}}
+begin
+  R.Value := {t.name}(Int64(R.Value) {op} ({count}));
+end;
+procedure Form(A, B: {t.name}; K: Integer);
+var R: Row_ID;
+begin
+  R.Head := 37;
+  R.Value := A;
+  R.Tail := Byte(B);
+  Update_ID(R, K);
+  WriteLn(Int64(R.Value), ' ', Ord(R.Value = 0), ' ', Ord(R.Value < A), ' ', R.Head, ' ', R.Tail);
+end;""", rows
+
+
+def arithmeticpaths(t, types, vectors):
+    """Observe the consumer after a type, mask or operand changed representation."""
+    if t.name != "UInt64":
+        return
+    # The visible type is Int64. Check the unsigned bits before a cast, and signed division after it.
+    # Check_ID returns 0 for zero, 1 for overflow and 2 for an unexpected nonzero result.
+    for suffix, transform in [
+        ("", lambda x: x), (" div 1", lambda x: x), (" div UInt64(1)", lambda x: x),
+        (" div 2", lambda x: x // 2), (" mod 5", lambda x: x % 5),
+        (" shl 1", lambda x: t.cast(x << 1)), (" shr 1", lambda x: x >> 1),
+    ]:
+        expr = f"((U + I){suffix})"
+        rows = []
+        for a, b, _ in vectors:
+            x = transform((a & 4095) + (b & 6))
+            bits = t.cast(-x)
+            rows.append((bits // 2, bits % 5, int(bits < 3), -(x // 2), int(x != 0)))
+        yield f"""{{$Q+}}{{$R+}}
+function Check_ID(U: UInt64; I: Integer): Integer;
+var X: Int64;
+begin
+  try
+    X := -{expr};
+    Result := Ord(X <> 0) * 2;
+  except
+    on E: EIntOverflow do Result := 1;
+  end;
+end;
+{{$Q-}}{{$R-}}
+procedure Form(A, B: UInt64; K: Integer);
+var U: UInt64; I: Integer;
+begin
+  U := A and 4095;
+  I := Integer(B and 6);
+  WriteLn((-{expr}) div 2, ' ', (-{expr}) mod 5, ' ', Ord((-{expr}) < 3), ' ',
+          (-Int64({expr})) div 2, ' ', Check_ID(U, I));
+end;""", rows
+
+    for name, delta in (("Pred", -1), ("Succ", 1)):
+        rows = []
+        for a, b, _ in vectors:
+            x = t.cast(a + (b & 1) - 1 + delta)
+            rows.append((x // 2, x % 5, x // 2))
+        yield f"""procedure Form(A, B: UInt64; K: Integer);
+var I: Integer;
+begin
+  I := Integer(B and 1) - 1;
+  WriteLn({name}(A + I) div 2, ' ', {name}(A + I) mod 5, ' ', ((A + I) + ({delta})) div 2);
+end;""", rows
+
+    # ByteBool and WordBool True carry all ones. Do not inject raw data into Boolean.
+    for kind in ("ByteBool", "WordBool"):
+        for mask in (1, 255):
+            rows = []
+            for a, _, _ in vectors:
+                x = -int(bool(a))
+                rows.append((x & ~mask, x ^ ~mask, int((x & ~mask) == 0), x & ~mask))
+            yield f"""procedure Form(A, B: UInt64; K: Integer);
+var Flag: {kind}; M: Integer;
+begin
+  Flag := A <> 0;
+  M := {mask};
+  WriteLn(Int64(Ord(Flag) and not {mask}), ' ', Int64(Ord(Flag) xor not {mask}), ' ',
+          Ord((Ord(Flag) and not {mask}) = 0), ' ', Int64(Ord(Flag) and not M));
+end;""", rows
+
+    # A negative bound settles the comparison, but both operand calls must run.
+    for kind, checked, reverse, bound, amount in product(
+            ("plain", "managed", "array"), "+-", (False, True), (-1, 9), (1, -1)):
+        if kind == "array":
+            fields = "array[1..3] of Integer"
+            item = "[Index_ID]"
+            init = f"  Result[1] := {amount};"
+            index = """function Index_ID: Integer;
+begin
+  Trace_ID := Trace_ID * 10 + 2;
+  Result := 1;
+end;
+"""
+            trace = 321 if reverse else 132
+        else:
+            fields = "record Amount: Integer; end"
+            item = ".Amount"
+            init = f"  Result.Amount := {amount};"
+            if kind == "managed":
+                fields = "record Amount: Integer; Name: UnicodeString; end"
+                init += "\n  Result.Name := 'item';"
+            index = ""
+            trace = 21 if reverse else 12
+        value = f"UInt64(A + Read_ID{item})"
+        expr = f"{value} < Bound_ID" if reverse else f"Bound_ID > {value}"
+        rows = []
+        for a, _, _ in vectors:
+            total = a + t.cast(amount)
+            overflow = bound >= 0 and total >= (1 << 64)
+            rows.append((2 if overflow else int(total < bound), trace))
+        yield f"""{{$Q+}}{{$R{checked}}}
+type Info_ID = {fields};
+var Trace_ID: Integer;
+function Bound_ID: Integer;
+begin
+  Trace_ID := Trace_ID * 10 + 1;
+  Result := {bound};
+end;
+{index}function Read_ID: Info_ID;
+begin
+  Trace_ID := Trace_ID * 10 + {3 if index else 2};
+{init}
+end;
+procedure Form(A, B: UInt64; K: Integer);
+var X: Integer;
+begin
+  Trace_ID := 0;
+  try
+    X := Ord({expr});
+  except
+    on E: EIntOverflow do X := 2;
+    on E: ERangeError do X := 3;
+  end;
+  Emit(X, Trace_ID);
+end;
+{{$Q-}}{{$R-}}""", rows
+
+
+CONSUMERS = {ordering: 128, evaluations: 192, versions: 512, shiftjoins: 432, narrowcmp: 122, quotientpeers: 48,
+             inplacecounts: 60, arithmeticpaths: 61}

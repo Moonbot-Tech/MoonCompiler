@@ -32,7 +32,7 @@ python3 tests/mega/computation/run.py /path/to/fpc /path/to/moon-base.cfg /tmp/m
 python tests/mega/computation/run.py $Compiler $Config $NewOutputDir
 ```
 
-The default runs all 75 programs at O2 and O3. Repeat `--option` to select modes,
+The default runs all 77 programs at O2 and O3. Repeat `--option` to select modes,
 for example `--option O- --option O2`. Passing `--seed 4` runs only the mixed
 program for seed 4. Additional `--seed` arguments select more such programs.
 Use the same Python version to regenerate a specific random sequence.
@@ -57,8 +57,8 @@ map. A successful retry never turns a failed build into a pass.
 
 ## Coverage and independent checks
 
-The default generates 39,762 procedures, each exercised with 19 input triples.
-That is 755,478 result rows per mode. The generator rejects repeated bodies
+The default generates 39,883 procedures, each exercised with 19 input triples.
+That is 757,777 result rows per mode. The generator rejects repeated bodies
 inside a program and checks its procedure count before compiling it.
 
 | Programs | Calculation and reference |
@@ -69,6 +69,8 @@ inside a program and checks its procedure count before compiling it.
 | `liverotations`, `maskedstores` | Observe each floating-point copy across swaps, rotations and a call. Check narrow updates through aliases, including surrounding cells and flags before and after the update. |
 | `ordering`, `evaluations` | [consumers.py](consumers.py) checks all six relations in both directions and counts calls and exceptions in complete and short-circuit expressions. |
 | `narrowcmp`, `quotientpeers` | Compare zero-extended values before and after arithmetic, including a live result. Use constants and variables in mixed division and compare the result against narrower signed and unsigned values. |
+| `inplacecounts` | Shift a widened field back into the same packed record. Check the bits, comparison with the original value, zero and both adjacent bytes for counts on either side of 32. |
+| `arithmeticpaths` | Consume a mixed result after negation, Pred or Succ. Compare constant and variable masks on ByteBool and WordBool. Record call order and the first exception when a function returns an array or record used in a checked comparison. |
 | `versions`, `shiftjoins` | Observe every copy of a floating-point extremum after independent updates and calls. Check shifts before narrowing, after a packed store and at a subsequent branch. |
 | `bounds` | Check inclusive ranges and their complements for all integer widths, reversed operands, redundant limits, unchecked assignments outside subranges, overflow and division by zero. |
 | `snapshots` | Copy a selected value into several locals, then update them separately across calls. Compare the sum and a position-weighted sum to catch lost copies and swapped values. |
