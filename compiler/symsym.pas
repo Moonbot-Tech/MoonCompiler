@@ -467,12 +467,14 @@ interface
          3: (valuews : tcompilerwidestring);
        end;
 
+       { The first two values preserve the old Delphi plus marker. }
+       tordinalorigin = (co_ordinary,co_positive,co_mask,co_cardinalmask,co_typed);
        tconstsym = class(tstoredsym)
           constdef    : tdef;
           constdefderef : tderef;
           consttyp    : tconsttyp;
           explicitdef : boolean;
-          delphiplus  : boolean;
+          ordinalorigin : tordinalorigin;
           delphi_currency_literal : boolean;
           value       : tconstvalue;
           literalbytes : TAnsiCharDynArray;
@@ -3003,7 +3005,7 @@ implementation
          constdef:=nil;
          consttyp:=tconsttyp(ppufile.getbyte);
          explicitdef:=ppufile.getbyte<>0;
-         delphiplus:=ppufile.getbyte<>0;
+         ordinalorigin:=tordinalorigin(ppufile.getbyte);
          delphi_currency_literal:=ppufile.getboolean;
          hasliteralbytes:=ppufile.getliteralbytes(literalbytes);
          fillchar(value, sizeof(value), #0);
@@ -3137,7 +3139,7 @@ implementation
          inherited ppuwrite(ppufile);
          ppufile.putbyte(byte(consttyp));
          ppufile.putbyte(byte(explicitdef));
-         ppufile.putbyte(byte(delphiplus));
+         ppufile.putbyte(byte(ordinalorigin));
          ppufile.putboolean(delphi_currency_literal);
          ppufile.putliteralbytes(hasliteralbytes,literalbytes);
          case consttyp of

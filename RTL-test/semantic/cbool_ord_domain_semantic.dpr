@@ -48,7 +48,93 @@ begin
   end;
 end;
 
+procedure CheckMasks(F: ByteBool; W: WordBool; I: Integer; L: Int64; B: Byte; N: Word; H: SmallInt);
+const
+  Clear = not $FF;
+var
+  Text: string;
+begin
+  Check('mask-const', Ord(F) and Clear, -256);
+  Check('mask-runtime', Ord(F) and not I, -256);
+  Check('mask-wide', Ord(F) and not L, 0);
+  Check('mask-cast', Ord(F) and Int64(not 1), 254);
+  Check('mask-cardinal', Ord(F) and not Cardinal(1), 4294967294);
+  Check('mask-all-bits', Ord(F) or not High(Cardinal), 255);
+  Check('mask-word-all-bits', Ord(W) xor not $FFFFFFFF, 65535);
+  Check('mask-shift', not (1 shl 8) and Ord(W), 65279);
+  Check('mask-shift-cardinal', not (Cardinal(1) shl 8) and Ord(W), 65279);
+  Check('mask-shift-next', (not (1 shl 8) and Ord(W)) div 3, 21759);
+  Check('mask-smallint', (not (1 shl 8) and Ord(F)) xor H, -258);
+  Check('mask-word', (not (1 shl 8) and Ord(W)) xor H, 65278);
+  Check('mask-word-width', SizeOf(((not 256 and Ord(F)) xor N)), 2);
+  Check('mask-word-next', (not 256 and Ord(F)) xor N, 256);
+  Check('mask-word-boundary', Ord(F) xor 32768, 32767);
+  Check('mask-word-high', Ord(F) xor High(Word), 0);
+  Check('mask-word-high-not', not (-((Ord(F) xor High(Word)) + 1)), 0);
+  Check('pred-of-sum', Pred(Ord(W) + 1), -1);
+  Check('succ-of-difference', Succ(Ord(F) - 1), -1);
+  If Pred(1 + Ord(F)) >= 0 then Halt(54);
+  Check('mask-low-word', not Low(Word) and Ord(F), 65535);
+  Check('mask-high-bit', Ord(F) and not (1 shl 31), 2147483647);
+  Check('mask-leading-signed', not Low(Integer) xor Ord(F), -2147483648);
+  Check('mask-signed-size', SizeOf((not Integer(1) xor Ord(F))), 4);
+  Check('mask-widen', Integer(Ord(F) xor 256), 65279);
+  Check('mask-rank', (Ord(F) xor not $FFFFFEFF) shr 1, 32639);
+  Check('mask-div', (Ord(F) xor not $FFFFFEFF) div 3, 21759);
+  Str(Ord(F) xor 256, Text);
+  If Text <> '65279' then Halt(51);
+  Str(Ord(F), Text);
+  If Text <> '-1' then Halt(52);
+  Str(Ord(F) and not High(Cardinal), Text);
+  If Text <> '0' then Halt(53);
+  Check('mask-leading-wide', not Cardinal($FFFFFFFE) xor Ord(F), 4294967294);
+  Check('mask-grouped-wide', (not Cardinal($FFFFFFFE)) xor Ord(F), 254);
+  Check('mask-leading-byte', not 1 and Ord(F), 254);
+  Check('mask-leading-word', not 1 and Ord(W), 65534);
+  Check('mask-parenthesized', (not 1) and Ord(F), -2);
+  Check('mask-left-typed', not Integer(1) and Ord(F), -2);
+  Check('mask-size', SizeOf((Ord(F) and not $FF)), 2);
+  Check('word-mask-size', SizeOf((Ord(W) and not $FF)), 4);
+  Check('signed-subtraction', -1 - (B + 1), -3);
+  Check('negated-sum', -(B + Word(B)) - 1, -3);
+  Check('negated-increment', -((B + Word(B)) + 1), -3);
+  Check('negated-prefix', -(1 + (B + Word(B))), -3);
+  Check('signed-double-not', -1 - not (N * N), -131071);
+  Check('outer-not', not (-1 - (N * N)), -131071);
+  Check('source-double-not', not not (N * N), 4294836225);
+  Check('signed-promotion', not (+SmallInt(1)) and Ord(F), -2);
+  Check('plus-shift', not (+(1 shl 8)) and Ord(F), 4294967039);
+  Check('xor-reordered', (not (+1) xor Ord(F)) xor 1, 0);
+  Check('xor-reordered-shift', (not (1 shl 16) xor Ord(F)) xor (1 shl 16), 0);
+  Check('unsigned-complement', not (B + 1), 4294967293);
+end;
+
 {$R+}
+procedure CheckWordStore(F: ByteBool; SignedMask: SmallInt; B: Byte);
+var
+  Value: Word;
+  Narrow: SmallInt;
+begin
+  Narrow := not (B xor (1 shl 8));
+  If Narrow <> -512 then Halt(58);
+  Value := Ord(F) xor (1 shl 8);
+  If Value <> 65279 then Halt(55);
+  Value := Ord(F) xor 256;
+  If Value <> 65279 then Halt(56);
+  try
+    Narrow := Ord(F) xor (+256);
+    Halt(59);
+  except
+    on ERangeError do ;
+  end;
+  try
+    Value := Ord(F) xor SignedMask;
+    Halt(57);
+  except
+    on ERangeError do Exit;
+  end;
+end;
+
 procedure CheckSubrange(K: TSmall);
 var
   N: Integer;
@@ -89,6 +175,8 @@ begin
 end;
 
 begin
+  CheckMasks(True, True, 255, 255, 1, 65535, 1);
+  CheckWordStore(True, 256, 255);
   CheckSubrange(0);
   CheckRaw(255, 0);
   { constant domain (DCC): pasbool keeps the signed value, ByteBool and

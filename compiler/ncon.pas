@@ -62,7 +62,8 @@ interface
        end;
        trealconstnodeclass = class of trealconstnode;
 
-       tdelphisign = (ds_none,ds_negative,ds_positive);
+       tdelphisign = (ds_none,ds_negative,ds_positive,ds_typed,ds_mask,ds_notword,ds_rankednot,ds_notplus,
+                      ds_notsigned16,ds_notsigned32,ds_notcardinal,ds_cardinalmask);
 
        tordconstnode = class(tconstnode)
           typedef : tdef;
@@ -482,10 +483,14 @@ implementation
         if p.explicitdef and
            (m_delphi in current_settings.modeswitches) then
           include(p1.flags,nf_explicit);
-        if p.delphiplus and
-           (m_delphi in current_settings.modeswitches) and
-           (p1.nodetype=ordconstn) then
-          tordconstnode(p1).delphisign:=ds_positive;
+        if (m_delphi in current_settings.modeswitches) and (p1.nodetype=ordconstn) then
+          case p.ordinalorigin of
+            co_positive: tordconstnode(p1).delphisign:=ds_positive;
+            co_typed: tordconstnode(p1).delphisign:=ds_typed;
+            co_mask: tordconstnode(p1).delphisign:=ds_mask;
+            co_cardinalmask: tordconstnode(p1).delphisign:=ds_cardinalmask;
+            else ;
+          end;
         genconstsymtree:=p1;
       end;
 

@@ -3204,7 +3204,8 @@ implementation
            (is_64bitint(resultdef) or (resultdef.typ=floatdef) or
             ((tnf_unsigned_subset in left.transientflags) and
              ((resultdef.typ=variantdef) or is_currency(resultdef) or
-              (is_u32bitint(resultdef) and not (nf_explicit in flags))))) then
+              ((left.resultdef.size<4) and is_32bitint(resultdef)) or
+              (is_integer(resultdef) and (resultdef.size<=4) and not (nf_explicit in flags))))) then
           inserttypeconv_explicit(left,get_unsigned_inttype(left.resultdef));
         if target_specific_general_typeconv then
           exit;

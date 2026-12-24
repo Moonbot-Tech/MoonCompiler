@@ -34,8 +34,12 @@ begin
   WB := WordBool(True);
   LB := LongBool(True);
   Check(Ord(B), 1);
-  Check(Ord(BB), -1);
-  Check(Ord(WB), -1);
+  { Direct widening to Int64 reads the storage bits. An intermediate
+    Integer still sign-extends the same byte or word. }
+  Check(Ord(BB), 255);
+  Check(Ord(WB), 65535);
+  Check(Integer(Ord(BB)), -1);
+  Check(Integer(Ord(WB)), -1);
   Check(Ord(LB), -1);
   Check(Ord(WB) + Ord(BB) + Ord(LB), -3);
   Check(Ord(WB <> False), 1);

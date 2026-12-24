@@ -6530,7 +6530,11 @@ implementation
                    end;
                  if p1.nodetype=ordconstn then
                    begin
-                     if tordconstnode(p1).delphisign=ds_negative then
+                     if tordconstnode(p1).delphisign in [ds_notword,ds_rankednot,ds_notplus,ds_notsigned16,ds_notsigned32] then
+                       tordconstnode(p1).delphisign:=ds_mask
+                     else if tordconstnode(p1).delphisign=ds_notcardinal then
+                       tordconstnode(p1).delphisign:=ds_cardinalmask
+                     else if tordconstnode(p1).delphisign=ds_negative then
                        tordconstnode(p1).delphisign:=ds_none;
                    end
                  else if p1.nodetype=unaryminusn then

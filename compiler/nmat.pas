@@ -125,6 +125,7 @@ interface
     { Mixed Delphi operations expose Int64 for overloads but can feed
       unsigned arithmetic until a cast or a store selects the final type. }
     function is_mixed_u64_result(n: tnode): boolean;
+    function signed_complement(n: tnode): tnode;
 
 implementation
 
@@ -1576,12 +1577,12 @@ implementation
           begin
             if is_constintnode(taddnode(left).right) and (tordconstnode(taddnode(left).right).value=1) then
               begin
-                result:=cnotnode.create(taddnode(left).left.getcopy);
+                result:=signed_complement(taddnode(left).left);
                 exit;
               end
             else if is_constintnode(taddnode(left).left) and (tordconstnode(taddnode(left).left).value=1) then
               begin
-                result:=cnotnode.create(taddnode(left).right.getcopy);
+                result:=signed_complement(taddnode(left).right);
                 exit;
               end;
           end;
@@ -1857,7 +1858,7 @@ implementation
         then
           begin
             if (m_delphi in current_settings.modeswitches) and
-               (left.nodetype=ordconstn) then
+               (left.nodetype=ordconstn) and (tordconstnode(left).delphisign<>ds_typed) then
               tordconstnode(left).delphisign:=ds_positive;
             result:=left;
             left:=nil;
@@ -1913,6 +1914,15 @@ implementation
         gten,gtn,lten,ltn,unequaln,equaln
       );
 
+    { -1-x and -(x+1) have signed results even if the equivalent
+      source NOT would preserve the unsigned domain of x. }
+    function signed_complement(n: tnode): tnode;
+      begin
+        result:=cnotnode.create(n.getcopy);
+        exclude(tnotnode(result).left.transientflags,tnf_unsigned_subset);
+      end;
+
+
     constructor tnotnode.create(expr : tnode);
       begin
          inherited create(notn,expr);
@@ -1930,6 +1940,10 @@ implementation
           begin
             { Double not. Remove both }
             result:=Tnotnode(left).left;
+            { A cast or signed subtraction can have ended the unsigned
+              domain on the inner NOT. Do not recreate it here. }
+            if not (tnf_unsigned_subset in left.transientflags) then
+              exclude(result.transientflags,tnf_unsigned_subset);
             tnotnode(left).left:=nil;
             exit;
           end;
@@ -1964,6 +1978,35 @@ implementation
              else if (tnf_signed_bool_op in left.transientflags) and is_integer(left.resultdef) and (left.resultdef.size<4) then
                int_to_type(v,def);
              result:=cordconstnode.create(v,def,false);
+             { Remember a folded Delphi NOT for Ord(ByteBool/WordBool).
+               Other integer consumers retain the original type and value. }
+             if not forinline and (m_delphi in current_settings.modeswitches) and
+                is_integer(left.resultdef) and (left.resultdef.size<=4) and (def.size>4) then
+               begin
+                 def:=left.resultdef;
+                 if is_signed(def) and ((tordconstnode(left).delphisign=ds_typed) or
+                    not is_delphi_uint64_adopting_const(left)) then
+                   begin
+                     if (def.size=4) or (tordconstnode(left).delphisign=ds_positive) then
+                       tordconstnode(result).delphisign:=ds_notsigned32
+                     else
+                       tordconstnode(result).delphisign:=ds_notsigned16;
+                   end
+                 else
+                   begin
+                     if is_delphi_uint64_adopting_const(left) and
+                        (is_signed(def) or (tordconstnode(left).value<>0)) then
+                       int_to_type(tordconstnode(left).value,def);
+                     if is_u32bitint(def) then
+                       tordconstnode(result).delphisign:=ds_notcardinal
+                     else if tordconstnode(left).delphisign=ds_positive then
+                       tordconstnode(result).delphisign:=ds_notplus
+                     else if (def.size=2) and not is_signed(def) then
+                       tordconstnode(result).delphisign:=ds_notword
+                     else
+                       tordconstnode(result).delphisign:=ds_rankednot;
+                   end;
+               end;
              if tnf_signed_bool_op in left.transientflags then
                include(result.transientflags,tnf_signed_bool_op);
              exit;

@@ -279,6 +279,16 @@ implementation
       end;
 {$endif DEBUG_NODE_XML}
 
+    { Text helpers widen to a native integer. Keep a narrow unsigned
+      expression unsigned, but print direct C ordinals and full Integer
+      results in their signed domain. }
+    procedure prepare_text_integer(n: tnode);
+      begin
+        if (n.resultdef.size>=4) or (tnf_unsigned_ordinal in n.transientflags) then
+          n.transientflags:=n.transientflags-[tnf_unsigned_subset,tnf_unsigned_ordinal];
+      end;
+
+
     function get_str_int_func(def: tdef): string;
     var
       ordtype: tordtype;
@@ -496,7 +506,7 @@ implementation
 
             scurrency,s64bit,u64bit,s128bit,u128bit,s32bit,u32bit,s16bit,u16bit,s8bit,u8bit:
               begin
-                source.left.transientflags:=source.left.transientflags-[tnf_unsigned_subset,tnf_unsigned_ordinal];
+                prepare_text_integer(source.left);
                 intrinsiccode := in_str_x_string;
                 procname := procname + get_str_int_func(source.resultdef);
               end;
@@ -1001,10 +1011,8 @@ implementation
                     u64bit,
                     u128bit:
                       begin
-                        { Text I/O prints the promoted Integer, without the
-                          implicit widening used by the RTL helper call. }
                         if not do_read then
-                          para.left.transientflags:=para.left.transientflags-[tnf_unsigned_subset,tnf_unsigned_ordinal];
+                          prepare_text_integer(para.left);
                         get_read_write_int_func(para.left.resultdef,func_suffix,readfunctype);
                         name := procprefixes[do_read]+func_suffix;
                         if (m_isolike_io in current_settings.modeswitches) and do_read then
@@ -2944,6 +2952,10 @@ implementation
                                 result:=left;
                                 left:=nil;
                               end;
+                            { The arithmetic now represents the typed Pred/Succ
+                              result. Preserve its signed widening. }
+                            if assigned(result) and is_s32bitint(resultdef) then
+                              exclude(result.transientflags,tnf_unsigned_subset);
                           end;
                       end;
                     else
@@ -3120,6 +3132,8 @@ implementation
                         result:=cordconstnode.create((-tordconstnode(left).value),resultdef,false)
                       else
                         result:=cordconstnode.create((tordconstnode(left).value),resultdef,false);
+                      if not forinline and (m_delphi in current_settings.modeswitches) and is_s32bitint(resultdef) then
+                        tordconstnode(result).delphisign:=ds_typed;
                     end
                 end;
               in_sqr_real :

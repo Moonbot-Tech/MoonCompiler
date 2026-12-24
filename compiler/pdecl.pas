@@ -220,9 +220,14 @@ implementation
           begin
             hp.explicitdef:=(p.nodetype=ordconstn) and
               (nf_explicit in p.flags);
-            hp.delphiplus:=not hp.explicitdef and
-              (p.nodetype=ordconstn) and
-              (tordconstnode(p).delphisign=ds_positive);
+            if not hp.explicitdef and (p.nodetype=ordconstn) then
+              case tordconstnode(p).delphisign of
+                ds_positive: hp.ordinalorigin:=co_positive;
+                ds_typed: hp.ordinalorigin:=co_typed;
+                ds_notword,ds_rankednot,ds_notplus,ds_notsigned16,ds_notsigned32,ds_mask: hp.ordinalorigin:=co_mask;
+                ds_notcardinal,ds_cardinalmask: hp.ordinalorigin:=co_cardinalmask;
+                else ;
+              end;
           end;
         { transfer generic param flag from node to symbol }
         if assigned(hp) and (nf_generic_para in p.flags) then

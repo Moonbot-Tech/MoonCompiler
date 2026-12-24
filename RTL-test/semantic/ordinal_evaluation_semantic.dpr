@@ -262,7 +262,43 @@ begin
   {$ENDIF}
 end;
 
+procedure CheckFoldedMasks(F, G: ByteBool; U: UInt64);
+var
+  V: Variant;
 begin
+  If Int64(SignBit xor Ord(F)) <> -32769 then Halt(55);
+  If Int64(not LowBit or Ord(G)) <> -2 then Halt(56);
+  If Int64(Ord(F) xor PromotedBit) <> 4294934527 then Halt(57);
+  If Int64(not (Ord(F) xor ShiftedBit)) <> 32768 then Halt(58);
+  V := U + LowBit;
+  If (VarType(V) <> varUInt64) or (V <> 4) then Halt(59);
+  If Int64(Ord(F) xor (+LowBit)) <> -2 then Halt(60);
+  If Int64(Ord(F) xor (1 shl 8)) <> 65279 then Halt(61);
+  If Int64(not (+1) xor Ord(G)) <> 4294967294 then Halt(62);
+  If Int64((not (+1)) xor Ord(G)) <> -2 then Halt(63);
+  If Int64(not (+ShortInt(1)) and Ord(F)) <> -2 then Halt(64);
+  If Int64(Pred((not (+1) xor Ord(G)) and Ord(G))) <> -1 then Halt(65);
+end;
+
+procedure CheckImportedMasks(F: ByteBool; U: UInt64; I: Integer);
+var
+  Value: Int64;
+begin
+  If Int64(Ord(F) and ClearLow) <> -2 then Halt(51);
+  If Int64(Ord(F) and WideClearLow) <> 254 then Halt(52);
+  If Int64(Ord(F) and UnsignedClearLow) <> 4294967294 then Halt(53);
+  If CheckPrevious(U, I) <> High(Int64) then Halt(54);
+  try
+    Value := CheckPrevious(0, I);
+    raise Exception.Create(IntToStr(Value));
+  except
+    on EIntOverflow do Exit;
+  end;
+end;
+
+begin
+  CheckFoldedMasks(True, False, 3);
+  CheckImportedMasks(True, UInt64(1) shl 63, 0);
   CheckBooleanWidth(True, True, True, 255, 65535, 1);
   CheckDestinations(1, 31);
   CheckIdentity(1, 1, 65535, 31);

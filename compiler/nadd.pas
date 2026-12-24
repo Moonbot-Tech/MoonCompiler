@@ -877,6 +877,8 @@ const
             constant pair inside an otherwise non-constant expression. }
           if foldruntimeconstants then
             include(left.transientflags,tnf_runtime_expression);
+          { The new operand pair must establish its own unsigned domain. }
+          exclude(left.transientflags,tnf_unsigned_subset);
           left.resultdef:=nil;
           do_typecheckpass(left);
           hp2:=left.simplify(forinline);
@@ -1400,7 +1402,7 @@ const
             { transform -1-x into not(x) }
             if is_signed(rd) and is_constintnode(left) and (tordconstnode(left).value=-1)  then
               begin
-                result:=cnotnode.create(right.getcopy);
+                result:=signed_complement(right);
                 exit;
               end
 
@@ -1437,7 +1439,7 @@ const
               (tordconstnode(right).value=1) and (left.nodetype=unaryminusn) and
               ((localswitches*[cs_check_overflow,cs_check_range])=[]) then
               begin
-                result:=cnotnode.create(tunaryminusnode(left).left.getcopy);
+                result:=signed_complement(tunaryminusnode(left).left);
                 exit;
               end;
           end;
@@ -3230,6 +3232,7 @@ const
         procedure convert_boolean_bits(var value,mask:tnode);
           var
             dest:tdef;
+            rank: TConstExprInt;
           begin
             if not is_integer(mask.resultdef) or (tnf_pasbool_ord in mask.transientflags) then
               exit;
@@ -3240,15 +3243,89 @@ const
                 inserttypeconv_explicit(value,s8inttype);
                 exit;
               end;
-            if not (tnf_unsigned_ordinal in value.transientflags) or (mask.resultdef.size>4) then
-              exit;
+            { A signed overload rank can still carry the full Word
+              domain. A second mask of type Word preserves that width. }
+            if (tnf_unsigned_subset in value.transientflags) and is_signed(value.resultdef) and
+               (value.resultdef.size=mask.resultdef.size) and (mask.resultdef.size<4) and not is_signed(mask.resultdef) then
+              inserttypeconv_explicit(value,get_unsigned_inttype(value.resultdef));
+            if not (tnf_unsigned_ordinal in value.transientflags) then
+              begin
+                if is_integer(value.resultdef) and not is_signed(value.resultdef) and (value.resultdef.size<4) and
+                   not is_constintnode(value) and is_delphi_uint64_adopting_const(mask) and
+                   (mask.resultdef.size>value.resultdef.size) and (tordconstnode(mask).delphisign=ds_none) and
+                   (tordconstnode(mask).value>0) then
+                  begin
+                    int_to_type(tordconstnode(mask).value,dest);
+                    if dest.size<mask.resultdef.size then
+                      inserttypeconv(mask,dest);
+                  end;
+                exit;
+              end;
+            if is_constintnode(mask) and (tordconstnode(mask).delphisign=ds_typed) then
+              include(mask.flags,nf_explicit);
+            if mask.resultdef.size>4 then
+              begin
+                if not is_constintnode(mask) or (nf_explicit in mask.flags) then
+                  exit;
+                { An unparenthesized leading NOT selects its width before
+                  complementing. On the right, rank the folded mask. }
+                if not (tordconstnode(mask).delphisign in [ds_mask..ds_cardinalmask]) then
+                  exit;
+                if tordconstnode(mask).delphisign in [ds_notcardinal,ds_cardinalmask] then
+                  tordconstnode(mask).value:=cardinal(tordconstnode(mask).value.svalue);
+                dest:=nil;
+                rank:=tordconstnode(mask).value;
+                if mask=left then
+                  case tordconstnode(mask).delphisign of
+                    ds_notword: dest:=u16inttype;
+                    ds_notsigned16: dest:=s16inttype;
+                    ds_notsigned32: dest:=s32inttype;
+                    ds_notcardinal: dest:=u32inttype;
+                    ds_rankednot: rank:=not rank.svalue;
+                    ds_notplus:
+                      begin
+                        dest:=s32inttype;
+                        include(transientflags,tnf_unsigned_subset);
+                      end;
+                    else ;
+                  end;
+                if not assigned(dest) then
+                  begin
+                    int_to_type(rank,dest);
+                    if rank>=0 then
+                      begin
+                        if dest.size<=value.resultdef.size then
+                          dest:=get_unsigned_inttype(value.resultdef)
+                        else if is_signed(dest) then
+                          include(transientflags,tnf_unsigned_subset);
+                      end;
+                  end;
+                inserttypeconv_explicit(mask,dest);
+              end;
             dest:=get_unsigned_inttype(value.resultdef);
             if unsigned_source(mask) then
               begin
-                if (mask.resultdef.size>dest.size) and not is_delphi_uint64_adopting_const(mask) then
-                  dest:=get_unsigned_inttype(mask.resultdef);
-                if is_delphi_uint64_adopting_const(mask) and (tordconstnode(mask).value>torddef(dest).high) then
-                  exit;
+                if is_delphi_uint64_adopting_const(mask) then
+                  begin
+                    { A leading plus promotes the expression to Integer.
+                      Otherwise both operands must have the chosen width. }
+                    if tordconstnode(mask).delphisign=ds_positive then
+                      exit;
+                    if tordconstnode(mask).value>torddef(dest).high then
+                      int_to_type(tordconstnode(mask).value,dest);
+                    if (mask.resultdef.size>dest.size) and (tordconstnode(mask).value<>0) then
+                      inserttypeconv(mask,dest);
+                    if is_signed(dest) then
+                      exit;
+                  end
+                else if mask.resultdef.size>dest.size then
+                  begin
+                    { Unsigned bits alone do not change the wider expression's
+                      signed overload rank or the type of a later Pred. }
+                    if is_signed(mask.resultdef) and (tnf_unsigned_subset in mask.transientflags) then
+                      exit;
+                    dest:=get_unsigned_inttype(mask.resultdef);
+                  end;
                 inserttypeconv_explicit(value,dest);
                 if is_signed(mask.resultdef) then
                   inserttypeconv_explicit(mask,dest);
