@@ -3988,6 +3988,17 @@ implementation
               in_succ_x:
                 begin
                    set_varstate(left,vs_read,[vsf_must_be_valid]);
+                   { Select the domain before a folded dividend loses its origin. }
+                   if (m_delphi in current_settings.modeswitches) and not (nf_internal in flags) and
+                      is_mixed_u64_result(left) then
+                     begin
+                       if inlinenumber=in_succ_x then
+                         result:=caddnode.create(addn,left,genintconstnode(1))
+                       else
+                         result:=caddnode.create(subn,left,genintconstnode(1));
+                       left:=nil;
+                       exit;
+                     end;
                    { Delphi computes Pred and Succ of narrow integer values
                      in Integer. Preserve enumeration and subrange bounds. }
                    if (m_delphi in current_settings.modeswitches) and not (nf_internal in flags) and

@@ -1634,7 +1634,7 @@ implementation
                    resultdef:=torddef(sinttype);
                end;
            end;
-         if (left.nodetype=typeconvn) and (tcnf_unsigned_eval in ttypeconvnode(left).convnodeflags) then
+         if (m_delphi in current_settings.modeswitches) and is_mixed_u64_result(left) then
            begin
              inserttypeconv_explicit(left,u64inttype);
              result:=ctypeconvnode.create_internal(caddnode.create(subn,cordconstnode.create(0,u64inttype,true),left),s64inttype);
