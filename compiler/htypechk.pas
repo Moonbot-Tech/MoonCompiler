@@ -232,7 +232,7 @@ implementation
        cutils,verbose,
        symtable,symutil,
        defutil,defcmp,
-       nbas,ncnv,nld,nmem,ncal,nmat,ninl,nutils,procinfo,
+       nbas,ncnv,ncon,nld,nmem,ncal,nmat,ninl,nutils,procinfo,
        pass_1,
        pgenutil
        ;
@@ -3216,6 +3216,46 @@ implementation
 {$endif EXTDEBUG}
 
 
+    function next_visible_para(const candidate:pcandidate;var paraidx:integer):tparavarsym;
+      begin
+        while (paraidx>=0) and
+              (vo_is_hidden_para in tparavarsym(candidate^.data.paras[paraidx]).varoptions) do
+          dec(paraidx);
+        if paraidx<0 then
+          result:=nil
+        else
+          begin
+            result:=tparavarsym(candidate^.data.paras[paraidx]);
+            dec(paraidx);
+          end;
+      end;
+
+    { A 64-bit constant in the common range can adopt the domain
+      of the other argument. Do not change its stored type. }
+    function fits_signed_and_unsigned_64(n:tnode):boolean;
+      begin
+        result:=is_constintnode(n) and (n.resultdef.size=8) and
+          (tordconstnode(n).value>=0) and (tordconstnode(n).value<=high(int64));
+      end;
+
+    function other_argument(first:tnode;pt:tcallparanode):tnode;
+      begin
+        if first=pt then
+          result:=tcallparanode(pt.right).left
+        else
+          result:=tcallparanode(first).left;
+      end;
+
+    function distinct_full_width_64(arg:tnode):boolean;
+      var
+        def:tdef;
+      begin
+        def:=arg.resultdef;
+        result:=not fits_signed_and_unsigned_64(arg) and (def<>s64inttype) and (def<>u64inttype) and
+          is_64bitint(def) and spans_entire_range(def);
+      end;
+
+
     procedure tcallcandidates.get_information;
       var
         hp       : pcandidate;
@@ -3453,7 +3493,17 @@ implementation
               else
               { same definition -> exact }
                if (def_from=def_to) then
-                 eq:=te_exact
+                 begin
+                   { A folded constant must not outrank the full range
+                     of a distinct Int64 or UInt64 argument. }
+                   if (FParaLength=2) and (m_delphi in current_settings.modeswitches) and
+                      (def_from=s64inttype) and not (nf_explicit in currpt.left.flags) and
+                      fits_signed_and_unsigned_64(currpt.left) and
+                      distinct_full_width_64(other_argument(FParaNode,pt)) then
+                     eq:=te_equal
+                   else
+                     eq:=te_exact;
+                 end
               else
               { A promoted unsigned expression still matches Integer exactly.
                 Its full bit pattern also fits a Cardinal parameter. }
@@ -3753,20 +3803,6 @@ implementation
       end;
 
     function tcallcandidates.compare_delphi_character_argument(currpd,bestpd:pcandidate):integer;
-      function next_visible_para(const candidate:pcandidate;var paraidx:integer):tparavarsym;
-        begin
-          while (paraidx>=0) and
-                (vo_is_hidden_para in tparavarsym(candidate^.data.paras[paraidx]).varoptions) do
-            dec(paraidx);
-          if paraidx<0 then
-            result:=nil
-          else
-            begin
-              result:=tparavarsym(candidate^.data.paras[paraidx]);
-              dec(paraidx);
-            end;
-        end;
-
       function is_character(def:tdef):boolean;
         begin
           result:=is_char(def) or is_widechar(def);
@@ -3844,6 +3880,8 @@ implementation
           ld,
           rd : tdef;
         begin
+          if (p.nodetype=typeconvn) and is_mixed_u64_result(p) then
+            exit(true);
           result:=false;
           if not (p.nodetype in [addn,subn,muln,orn,xorn,divn,modn]) or
              not is_integer(p.resultdef) or
@@ -3866,6 +3904,57 @@ implementation
              ((torddef(rd).ordtype=u64bit) and is_signed(ld)));
         end;
 
+      function accepts_constant(candidate:pcandidate; first:boolean; other:tnode):boolean;
+        var
+          idx:integer;
+          para:tparavarsym;
+        begin
+          idx:=candidate^.firstparaidx;
+          para:=next_visible_para(candidate,idx);
+          if first then
+            para:=next_visible_para(candidate,idx);
+          result:=assigned(para) and not (para.varspez in [vs_var,vs_out]) and
+            is_integer(para.vardef) and
+            (torddef(para.vardef).low<=tordconstnode(other).value) and
+            (torddef(para.vardef).high>=tordconstnode(other).value);
+        end;
+
+      function argument_score(candidate:pcandidate;pt:tcallparanode):integer;
+        var
+          other: tnode;
+        begin
+          if FParaLength=2 then
+            begin
+              other:=other_argument(FParaNode,pt);
+              if is_mixed_u64_result(pt.left) then
+                begin
+                  { Low(UInt64) can adopt Int64, UInt64(0) cannot. }
+                  if fits_signed_and_unsigned_64(other) and is_u64bitint(other.resultdef) and not (nf_explicit in other.flags) then
+                    exit(-1);
+                  exit(1);
+                end;
+              if is_mixed_u64_result(other) then
+                exit(0);
+              { When both conversions can lose range, retain the normal
+                ranking. Otherwise the constant must fit its parameter.
+                Prefer a fixed operand over a flexible constant. With two
+                flexible operands an explicit cast takes precedence, then
+                the signed type if both were inferred. }
+              if (candidate^.te_count[te_convert_l4]<2) and fits_signed_and_unsigned_64(other) and
+                 accepts_constant(candidate,FParaNode=pt,other) and
+                 (not fits_signed_and_unsigned_64(pt.left) or
+                  (not (nf_explicit in other.flags) and
+                   ((nf_explicit in pt.left.flags) or is_s64bitint(pt.left.resultdef)))) then
+                begin
+                  if is_s64bitint(pt.left.resultdef) then
+                    exit(-1);
+                  if is_u64bitint(pt.left.resultdef) then
+                    exit(1);
+                end;
+            end;
+          result:=ord(contextual_uint64_expression(pt.left));
+        end;
+
       function score(candidate:pcandidate):integer;
         var
           paraidx : integer;
@@ -3874,30 +3963,44 @@ implementation
         begin
           result:=0;
           paraidx:=candidate^.firstparaidx;
-          while (paraidx>=0) and
-                (vo_is_hidden_para in tparavarsym(candidate^.data.paras[paraidx]).varoptions) do
-            dec(paraidx);
           pt:=tcallparanode(FParaNode);
-          while assigned(pt) and (paraidx>=0) do
+          while assigned(pt) do
             begin
-              currpara:=tparavarsym(candidate^.data.paras[paraidx]);
-              if not (currpara.varspez in [vs_var,vs_out]) and
-                 is_integer(currpara.vardef) and
-                 (torddef(currpara.vardef).ordtype=u64bit) and
-                 contextual_uint64_expression(pt.left) then
-                inc(result);
+              currpara:=next_visible_para(candidate,paraidx);
+              if not assigned(currpara) then
+                break;
+              if not (currpara.varspez in [vs_var,vs_out]) and is_u64bitint(currpara.vardef) then
+                inc(result,argument_score(candidate,pt));
               pt:=tcallparanode(pt.right);
-              repeat
-                dec(paraidx);
-              until (paraidx<0) or
-                not (vo_is_hidden_para in tparavarsym(candidate^.data.paras[paraidx]).varoptions);
             end;
         end;
 
+      var
+        ci,bi:integer;
+        cp,bp:tparavarsym;
       begin
         result:=0;
-        if m_delphi in current_settings.modeswitches then
-          result:=score(currpd)-score(bestpd);
+        if not (m_delphi in current_settings.modeswitches) then
+          exit;
+        { A runtime Integer, including Abs(Cardinal), widens to UInt64
+          in a tie with Cardinal. A constant can fit the narrower type. }
+        if (FParaLength=1) and (tcallparanode(FParaNode).left.resultdef=s32inttype) and
+           not is_constintnode(tcallparanode(FParaNode).left) then
+          begin
+            ci:=currpd^.firstparaidx;
+            bi:=bestpd^.firstparaidx;
+            cp:=next_visible_para(currpd,ci);
+            bp:=next_visible_para(bestpd,bi);
+            if assigned(cp) and assigned(bp) and not (cp.varspez in [vs_var,vs_out]) and
+               not (bp.varspez in [vs_var,vs_out]) then
+              begin
+                if (cp.vardef=u32inttype) and (bp.vardef=u64inttype) then
+                  exit(-1);
+                if (cp.vardef=u64inttype) and (bp.vardef=u32inttype) then
+                  exit(1);
+              end;
+          end;
+        result:=score(currpd)-score(bestpd);
       end;
 
 
@@ -4001,20 +4104,6 @@ implementation
 
 
     function tcallcandidates.compare_delphi_same_width_integer_pair(currpd,bestpd:pcandidate):integer;
-      function next_visible_para(const candidate:pcandidate;var paraidx:integer):tparavarsym;
-        begin
-          while (paraidx>=0) and
-                (vo_is_hidden_para in tparavarsym(candidate^.data.paras[paraidx]).varoptions) do
-            dec(paraidx);
-          if paraidx<0 then
-            result:=nil
-          else
-            begin
-              result:=tparavarsym(candidate^.data.paras[paraidx]);
-              dec(paraidx);
-            end;
-        end;
-
       function pair_preference(const source,currtarget,besttarget:tdef):integer;
         var
           signedtarget : tdef;
