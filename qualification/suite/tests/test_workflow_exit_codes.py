@@ -128,13 +128,14 @@ class SmokeExitCodes(unittest.TestCase):
                 command = ['bash', '-e', '-o', 'pipefail']
                 script = work / 'probe.sh'
             script.write_text(prefix + body + suffix, encoding='utf-8')
+            # PowerShell can write localized errors in the console code page.
             done = subprocess.run(command + [str(script)], cwd=work, capture_output=True,
-                                  text=True, timeout=30,
+                                  timeout=30,
                                   creationflags=0x08000000 if windows else 0)
             invoked = trace.read_text().splitlines() if trace.exists() else []
             self.assertEqual(len(invoked), failing or calls, done.stdout + done.stderr)
             self.assertEqual(done.returncode == 0, failing == 0, done.stdout + done.stderr)
-            self.assertEqual('SMOKE_STEP_COMPLETE' in done.stdout, failing == 0)
+            self.assertEqual(b'SMOKE_STEP_COMPLETE' in done.stdout, failing == 0)
 
 
 class StandChainContracts(unittest.TestCase):
