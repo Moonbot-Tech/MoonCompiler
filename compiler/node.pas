@@ -305,7 +305,9 @@ interface
          tnf_signed_bool_op, { signed AND, OR or XOR result, even after folding }
          tnf_pasbool_ord, { Ord(Boolean) without a user-specified byte cast }
          tnf_unsigned_subset, { unsigned bit pattern in a promoted Integer expression }
-         tnf_unsigned_ordinal { raw Ord(ByteBool/WordBool) before an explicit cast }
+         tnf_unsigned_ordinal, { raw Ord(ByteBool/WordBool) before an explicit cast }
+         tnf_integer_bound, { direct 64-bit Low or High }
+         tnf_wide_ord { Ord of a 64-bit integer has a narrower type in Delphi }
        );
 
        TTransientNodeFlags = set of TTransientNodeFlag;

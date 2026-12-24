@@ -5,7 +5,7 @@ program tdelphimixeduint641;
 {$endif}
 
 uses
-  math;
+  sysutils, math;
 
 const
   untypedone=1;
@@ -91,6 +91,108 @@ function unsignedwidth(a:uint64):byte;overload;
 type
   TTick=type uint64;
   TDelta=type int64;
+  TNumbers=array of integer;
+  TReadCounter=function:int64;
+  TCounter=record
+    value:int64;
+  end;
+  TCounterHelper=record helper for TCounter
+    function readvalue:int64;
+    property current:int64 read readvalue;
+  end;
+  TBase=class
+    class function choose(a,b:int64):byte; overload;
+    class function choose(a,b:uint64):byte; overload;
+  end;
+  TChild=class(TBase)
+    class function choose(const a,b:uint64):byte; reintroduce; overload;
+  end;
+  TGrandchild=class(TChild)
+    class function choose(a,b:uint64):byte; reintroduce; overload;
+  end;
+  TReader=class
+    class function pick(a,b:int64; c:integer=7):uint64; overload;
+    class function pick(a:integer; b:uint64; c:integer=7):uint64; overload;
+  end;
+
+class function TBase.choose(a,b:int64):byte;
+  begin
+    result:=1;
+  end;
+
+class function TBase.choose(a,b:uint64):byte;
+  begin
+    result:=2;
+  end;
+
+class function TChild.choose(const a,b:uint64):byte;
+  begin
+    result:=3;
+  end;
+
+class function TGrandchild.choose(a,b:uint64):byte;
+  begin
+    result:=4;
+  end;
+
+function TCounterHelper.readvalue:int64;
+  begin
+    result:=value;
+  end;
+
+function sample:int64;
+  begin
+    result:=(int64(1) shl 40)+1;
+  end;
+
+class function TReader.pick(a,b:int64; c:integer):uint64;
+  begin
+    halt(64);
+    result:=0;
+  end;
+
+class function TReader.pick(a:integer; b:uint64; c:integer):uint64;
+  begin
+    if (a<>1) or (c<>7) then
+      halt(65);
+    result:=b;
+  end;
+
+function boundary(a:uint64; b:integer):integer; overload;
+  begin
+    if a<>uint64(high(int64)) then
+      halt(66);
+    result:=b;
+  end;
+
+function boundary(a:integer; b:uint64):integer; overload;
+  begin
+    halt(67);
+    result:=0;
+  end;
+
+function inputkind(a:uint64; b:integer; mask:uint64=0):byte; overload;
+  begin
+    result:=1;
+  end;
+
+function inputkind(a:integer; b:int64; mask:uint64=0):byte; overload;
+  begin
+    result:=2;
+  end;
+
+function withtag(a:int64; b:integer; c:integer=7):uint64; overload;
+  begin
+    halt(71);
+    result:=0;
+  end;
+
+function withtag(a:cardinal; b:uint64; c:integer=7):uint64; overload;
+  begin
+    if (a<>1) or (c<>7) then
+      halt(72);
+    result:=b;
+  end;
 
 function tag(a:int64; b:cardinal):byte;overload;
   begin
@@ -139,7 +241,88 @@ procedure checktick(a:TTick; x:uint64; divisor:integer);
     if narrow(abs(uint64(1)),x)<>high(uint64) then
       halt(62);
   end;
+
+procedure checkoverloads(t:TTick; v:int64);
+  begin
+    if boundary(high(int64),v)<>-9 then
+      halt(68);
+    if TReader.pick(abs(uint64(1)),t)<>high(uint64) then
+      halt(69);
+    if TReader.pick(abs(uint64(1)),TTick(high(uint64)),7)<>high(uint64) then
+      halt(70);
+    if (TBase.choose(high(int64),t)<>2) or (TChild.choose(high(int64),t)<>3) then
+      halt(89);
+    if TGrandchild.choose(high(int64),t)<>4 then
+      halt(93);
+  end;
+
+procedure checksources(readcounter:TReadCounter);
+  const
+    large=high(uint64)-1;
+  var
+    counter:TCounter;
+  begin
+    counter.value:=readcounter();
+    if inputkind(uint64(1),readcounter())<>2 then
+      halt(94);
+    if inputkind(uint64(1),counter.current)<>2 then
+      halt(95);
+    if inputkind(uint64(1),counter.value,uint64(1) shl 40)<>2 then
+      halt(96);
+    if inputkind(uint64(1),counter.value,large)<>2 then
+      halt(97);
+  end;
+
+procedure checkinputs(const txt:unicodestring; const numbers:TNumbers;
+  const view:array of integer; x:int64);
+  begin
+    if withtag(uint64(1),x)<>high(int64) then
+      halt(73);
+    if withtag(uint64(1),x,7)<>high(int64) then
+      halt(74);
+    if withtag(uint64(1),x,integer(7))<>high(int64) then
+      halt(75);
+    if inputkind(uint64(1),length(txt))<>1 then
+      halt(76);
+    if inputkind(uint64(1),high(txt))<>1 then
+      halt(77);
+    if inputkind(uint64(1),pos('b',txt))<>1 then
+      halt(78);
+    if inputkind(uint64(1),int64(length(txt)))<>2 then
+      halt(79);
+    if inputkind(uint64(1),length(numbers))<>2 then
+      halt(80);
+    if inputkind(uint64(1),length(view))<>2 then
+      halt(81);
+    if inputkind(uint64(1),high(numbers))<>2 then
+      halt(86);
+    if inputkind(uint64(1),high(view))<>2 then
+      halt(87);
+    if inputkind(uint64(1),x-1)<>2 then
+      halt(88);
+    if (inputkind(uint64(1),txt.length)<>1) or (inputkind(uint64(1),txt.length+1)<>1) then
+      halt(90);
+    if inputkind(uint64(1),int64(txt.length))<>2 then
+      halt(91);
+    if inputkind(uint64(1),txt.ToInt64)<>2 then
+      halt(92);
+  end;
+{$ifdef FPC}{$r-}{$q-}{$endif}
+procedure checkord(t:TTick; n:nativeuint; x:int64);
+  begin
+    if min(high(int64),t)<>uint64(high(int64)) then
+      halt(82);
+    if max(high(int64),t)<>high(uint64) then
+      halt(83);
+    if (min(high(int64),ord(t))<>-1) or (max(high(int64),ord(n))<>high(int64)) then
+      halt(84);
+    if (inputkind(uint64(1),x)<>2) or (inputkind(uint64(1),ord(x))<>1) then
+      halt(85);
+  end;
 {$ifdef FPC}{$pop}{$endif}
+
+var
+  numbers:TNumbers;
 
 begin
   s:=-1;
@@ -241,6 +424,11 @@ begin
     halt(47);
   if swapped(s,(u+i) shr 1)<>2 then
     halt(48);
+  setlength(numbers,3);
+  checksources(sample);
+  checkinputs('4294967297',numbers,numbers,high(int64));
+  checkord(high(TTick),high(nativeuint),-9);
+  checkoverloads(high(TTick),-9);
   checkdistance(100,240,3,-1);
   checktick(high(TTick),high(uint64),2);
   if pairkind(uint64(0),int64(u div i))<>1 then

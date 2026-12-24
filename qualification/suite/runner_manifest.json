@@ -3220,6 +3220,22 @@
           "asm": []
         },
         {
+          "id": "delphi_integer_different_positions",
+          "state": "active",
+          "source_root": "suite",
+          "source": "tests/smoke/delphi_integer_different_positions.pas",
+          "profiles": [
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "fail",
+            "diagnostic": "Can't determine which overloaded function to call"
+          },
+          "asm": []
+        },
+        {
           "id": "inline_const_reassign_fail",
           "state": "active",
           "source_root": "suite",

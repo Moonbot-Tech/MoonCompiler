@@ -59,6 +59,8 @@ interface
          saved_validity : boolean;
 {$endif}
          wrongparanr : byte;
+         ordinal_fits : smallint;
+         full_width_conversion : boolean;
          procedure increment_ordinal_distance(by: uint64);
       end;
 
@@ -3274,8 +3276,110 @@ implementation
         pdtemp,
         pdoper   : tprocdef;
         releasecurrpt, check_valid_var : boolean;
+        rank_set, rank_candidate, literal_out_of_range : boolean;
+        first_fit, lossless : pcandidate;
+        viable : integer;
+        has_fixed_operand, candidate_has_fixed_operand : boolean;
         cdoptions : tcompare_defs_options;
         n : tnode;
+
+        { Follow a known 64-bit source through simple operations. A folded
+          or imported constant can have lost its Ord origin. Only trust
+          values unchanged by Integer conversion, or a direct Low/High. }
+        function known_integer_source(arg:tnode):boolean;
+          function known_constant(n:tnode):boolean;
+            begin
+              result:=(tnf_integer_bound in n.transientflags) or
+                ((tordconstnode(n).value>=low(longint)) and (tordconstnode(n).value<=high(longint)));
+            end;
+          var
+            proc : tabstractprocdef;
+          begin
+            if is_mixed_u64_result(arg) then
+              exit(false);
+            while is_64bitint(arg.resultdef) and not (tnf_wide_ord in arg.transientflags) do
+              begin
+                if arg.nodetype=ordconstn then
+                  exit(known_constant(arg));
+                if nf_explicit in arg.flags then
+                  exit(true);
+                case arg.nodetype of
+                  loadn,derefn,subscriptn,vecn:
+                    exit(true);
+                  calln:
+                    begin
+                      proc:=tcallnode(arg).procdefinition;
+                      if not assigned(proc) or (proc.returndef<>arg.resultdef) or (proc.owner=systemunit) then
+                        exit(false);
+                      { SizeInt also names results such as PosEx and the
+                        string helper's Length, both Integer in Delphi. }
+                      if arg.resultdef<>sizesinttype then
+                        exit(true);
+                      exit((proc.maxparacount=0) and
+                           not ((nf_isproperty in arg.flags) and assigned(tcallnode(arg).methodpointer) and
+                             is_string(tcallnode(arg).methodpointer.resultdef)));
+                    end;
+                  inlinen:
+                    case tinlinenode(arg).inlinenumber of
+                      in_length_x,in_high_x:
+                        exit(tinlinenode(arg).left.resultdef.typ=arraydef);
+                      in_pred_x,in_succ_x,in_abs_long:
+                        arg:=tinlinenode(arg).left;
+                      else
+                        exit(false);
+                    end;
+                  addn,subn:
+                    if is_constintnode(tbinopnode(arg).right) and
+                       not (tnf_wide_ord in tbinopnode(arg).right.transientflags) and
+                       known_constant(tbinopnode(arg).right) then
+                      arg:=tbinopnode(arg).left
+                    else
+                      exit(false);
+                  else
+                    exit(false);
+                end;
+              end;
+            result:=false;
+          end;
+
+        { One policy for the whole overload set. A matching argument
+          (including a common tag) has no bearing on integer conversion. }
+        procedure rank_integer_conversion;
+          begin
+            rank_candidate:=assigned(currpara) and (currpara.varspez in [vs_value,vs_const]);
+            if not rank_candidate then
+              exit;
+            { Widening a small literal, e.g. an explicitly supplied default,
+              does not participate in the choice of a 64-bit domain. }
+            if (eq=te_equal) and is_constintnode(currpt.left) and (def_from.size<8) and
+               is_integer(def_to) and is_in_limit(def_from,def_to) then
+              exit;
+            rank_candidate:=is_64bitint(def_from) and spans_entire_range(def_from) and
+              known_integer_source(currpt.left) and
+              (is_real_or_cextended(def_to) or
+               (is_integer(def_to) and (def_to.size<=8) and spans_entire_range(def_to)));
+            if not rank_candidate then
+              exit;
+            if not fits_signed_and_unsigned_64(currpt.left) then
+              candidate_has_fixed_operand:=true;
+            if (eq<>te_convert_l4) or not is_integer(def_to) then
+              exit;
+            if not is_constintnode(currpt.left) then
+              begin
+                if is_64bitint(def_to) then
+                  hp^.full_width_conversion:=true;
+                exit;
+              end;
+            if (tordconstnode(currpt.left).value<torddef(def_to).low) or
+               (tordconstnode(currpt.left).value>torddef(def_to).high) then
+              begin
+                literal_out_of_range:=true;
+                exit;
+              end;
+            inc(hp^.ordinal_fits);
+            if not assigned(first_fit) then
+              first_fit:=hp;
+          end;
 
         { Rank one visible Ord(Boolean) argument before normal overload
           resolution. Mixing it with Byte skips ShortInt. Keep the
@@ -3362,6 +3466,12 @@ implementation
                 pt.resultdef:=def_to;
               end;
           end;
+        rank_set:=(FProcCnt>1) and (FParaLength>1) and (FOperator=NOTOKEN) and
+          (m_delphi in current_settings.modeswitches);
+        has_fixed_operand:=false;
+        viable:=0;
+        lossless:=nil;
+        first_fit:=nil;
         { process all procs }
         hp:=FCandidateProcs;
         while assigned(hp) do
@@ -3369,6 +3479,9 @@ implementation
            { We compare parameters in reverse order (right to left),
              the firstpara is already pointing to the last parameter
              were we need to start comparing }
+           rank_candidate:=rank_set;
+           literal_out_of_range:=false;
+           candidate_has_fixed_operand:=false;
            currparanr:=FParalength;
            paraidx:=hp^.firstparaidx;
            while (paraidx>=0) and (vo_is_hidden_para in tparavarsym(hp^.data.paras[paraidx]).varoptions) do
@@ -3710,6 +3823,8 @@ implementation
                     eq:=te_incompatible;
                 end;
 
+              if rank_candidate and (eq<>te_exact) then
+                rank_integer_conversion;
               { increase correct counter }
               if eq<>te_incompatible then
                 inc(hp^.te_count[eq])
@@ -3757,9 +3872,40 @@ implementation
            if not(hp^.invalid) and
               (assigned(pt) or (paraidx>=0) or (currparanr<>0)) then
              internalerror(200212141);
+           if rank_set and not hp^.invalid then
+             begin
+               rank_set:=rank_candidate;
+               if rank_set then
+                 begin
+                   if literal_out_of_range then
+                     hp^.ordinal_fits:=0;
+                   has_fixed_operand:=has_fixed_operand or candidate_has_fixed_operand;
+                   inc(viable);
+                   if hp^.ordinal_fits=hp^.te_count[te_convert_l4] then
+                     if not assigned(lossless) then
+                       lossless:=hp
+                     else
+                       { choose_best resolves the owner of an inherited method.
+                         Reintroducing the same signature adds no new conversion. }
+                       rank_set:=(hp^.ordinal_fits<>0) and (hp^.ordinal_fits=lossless^.ordinal_fits) and
+                         assigned(hp^.data.struct) and assigned(lossless^.data.struct) and
+                         (hp^.data.struct<>lossless^.data.struct) and
+                         (compare_paras(hp^.data.paras,lossless^.data.paras,cp_value_equal_const,[cpo_ignorehidden])=te_exact);
+                 end;
+             end;
            { next candidate }
            hp:=hp^.next;
          end;
+        { Prefer a unique lossless match. If neither of two signatures
+          preserves everything, compare only the same two conversions
+          in a final tie. Otherwise keep the original ranking. }
+        if not rank_set or not has_fixed_operand or
+           (not assigned(lossless) and (viable<>2)) then
+          while assigned(first_fit) do
+            begin
+              first_fit^.ordinal_fits:=0;
+              first_fit:=first_fit^.next;
+            end;
       end;
 
 
@@ -3975,6 +4121,36 @@ implementation
             end;
         end;
 
+      { Equal conversion counts can refer to different positions.
+        Ignore only common exact arguments and harmless widenings. }
+      function same_conversion_pair:boolean;
+        var
+          i,j,active : integer;
+          a,b : tparavarsym;
+          pt : tcallparanode;
+        begin
+          if currpd^.te_count[te_convert_l4]<>2 then
+            exit(false);
+          if FParaLength=2 then
+            exit(true);
+          i:=currpd^.firstparaidx;
+          j:=bestpd^.firstparaidx;
+          pt:=tcallparanode(FParaNode);
+          active:=0;
+          while assigned(pt) do
+            begin
+              a:=next_visible_para(currpd,i);
+              b:=next_visible_para(bestpd,j);
+              if not assigned(a) or not assigned(b) then
+                exit(false);
+              if (a.vardef<>b.vardef) or (a.varspez<>b.varspez) or
+                 ((pt.resultdef<>a.vardef) and not is_in_limit(pt.resultdef,a.vardef)) then
+                inc(active);
+              pt:=tcallparanode(pt.right);
+            end;
+          result:=active=2;
+        end;
+
       var
         ci,bi:integer;
         cp,bp:tparavarsym;
@@ -4001,6 +4177,14 @@ implementation
               end;
           end;
         result:=score(currpd)-score(bestpd);
+        { Break a residual tie between narrowing conversions only. }
+        if (result=0) and ((currpd^.ordinal_fits<>0) or (bestpd^.ordinal_fits<>0)) and
+           same_conversion_pair then
+          begin
+            result:=currpd^.ordinal_fits-bestpd^.ordinal_fits;
+            if (result=0) and (currpd^.ordinal_fits=1) then
+              result:=ord(currpd^.full_width_conversion)-ord(bestpd^.full_width_conversion);
+          end;
       end;
 
 
@@ -4208,6 +4392,12 @@ implementation
         { less cl5 parameters? }
         is_better_candidate:=bestpd^.te_count[te_convert_l5]-currpd^.te_count[te_convert_l5];
         if is_better_candidate<>0 then
+          exit;
+        { A literal conversion that preserves its value need not force
+          narrowing a different argument. Keep the usual ranks for ties. }
+        result:=ord(currpd^.te_count[te_convert_l4]=currpd^.ordinal_fits)-
+                ord(bestpd^.te_count[te_convert_l4]=bestpd^.ordinal_fits);
+        if result<>0 then
           exit;
         { less cl4 parameters? }
         is_better_candidate:=bestpd^.te_count[te_convert_l4]-currpd^.te_count[te_convert_l4];

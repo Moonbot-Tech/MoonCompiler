@@ -1,6 +1,6 @@
 """Keep every consumer observable when arithmetic, comparisons and storage interact."""
 
-from itertools import product
+from itertools import permutations, product
 from random import Random
 
 
@@ -405,5 +405,52 @@ end;
 {{$Q-}}{{$R-}}""", rows
 
 
+def overloadcalls(t, types, vectors):
+    """Move the two competing arguments while keeping all other parameters exact."""
+    if t.name != "UInt64":
+        return
+    neighbors = (("Integer", "K"), ("Int64", "S"), ("UInt64", "A"), ("AnsiString", "AnsiString('tag')"))
+    for length in (2, 3, 4):
+        for x, y in permutations(range(length), 2):
+            for neighbor, arg in (neighbors[:1] if length == 2 else neighbors):
+                for signed, reverse in product((False, True), repeat=2):
+                    if signed:
+                        # Only the first signature can take the constant.
+                        choices = (("UInt64", "Integer"), ("Integer", "UInt64"))
+                        first, second = "High(Int64)", "S"
+                        rows = [(1, (1 << 63) - 1, (b & 255) - 128) for _, b, _ in vectors]
+                    else:
+                        # A folded Int64 literal must not force a UInt64 tick through Int64.
+                        choices = (("Integer", "UInt64"), ("Int64", "Int64"))
+                        first, second = "Abs(UInt64(1))", "TTick_ID(A)"
+                        rows = [(1, 1, a) for a, _, _ in vectors]
+
+                    def positions(left, right, common):
+                        values = [common] * length
+                        values[x], values[y] = left, right
+                        return values
+
+                    declarations = []
+                    for label, signature in enumerate(choices, 1):
+                        params = positions(*signature, neighbor)
+                        formal = "; ".join(f"V{i}: {kind}" for i, kind in enumerate(params))
+                        declarations.append(f"""procedure Pick_ID({formal}); overload;
+begin
+  WriteLn({label}, ' ', Int64(V{x}), ' ', Int64(V{y}));
+end;
+""")
+                    if reverse:
+                        declarations.reverse()
+                    actual = ", ".join(positions(first, second, arg))
+                    yield f"""type TTick_ID = type UInt64;
+{''.join(declarations)}
+procedure Form(A, B: UInt64; K: Integer);
+var S: Int64;
+begin
+  S := Integer(B and 255) - 128;
+  Pick_ID({actual});
+end;""", rows
+
+
 CONSUMERS = {ordering: 128, evaluations: 192, versions: 512, shiftjoins: 432, narrowcmp: 122, quotientpeers: 48,
-             inplacecounts: 60, arithmeticpaths: 61}
+             inplacecounts: 60, arithmeticpaths: 61, overloadcalls: 296}

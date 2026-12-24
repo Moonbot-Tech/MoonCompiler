@@ -61,6 +61,22 @@ To preserve an unsigned magnitude above `High(Int64)` in MoonCompiler,
 widen it explicitly to Int128 before `Abs`. See the
 [distance tests](../RTL-test/semantic/ordinal_distance_semantic.dpr).
 
+## Integer overloads
+
+In Delphi mode the compiler checks whether a 64-bit constant fits a
+parameter before using its declared width to rank an overload. With
+`P(Int64, Integer)` and `P(Cardinal, UInt64)`, `P(UInt64(1), S)` for
+`S: Int64` selects the second overload. The constant fits Cardinal and
+the other parameter retains 64 bits. A negative S can still raise
+`ERangeError` when converted to UInt64 with range checks enabled.
+
+The compiler evaluates conversions across the viable signatures. When
+two signatures tie and both may lose range, the final comparison must
+concern the same argument positions. A common parameter can still
+require a checked conversion. The [overload test](../tests/test/cg/tdelphimixeduint641.pp)
+checks both the function invoked and the values received. See
+[remaining differences](KNOWN_ISSUES.md#mixed-signed-and-unsigned-arithmetic).
+
 ## Inlining and compatibility
 
 A checked value argument is evaluated before entering the function,

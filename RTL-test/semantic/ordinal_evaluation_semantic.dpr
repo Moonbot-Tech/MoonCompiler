@@ -12,7 +12,7 @@ uses
   mormot.core.fpcx64mm,
   {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   {$ENDIF}
-  SysUtils, Variants, semordinaleval;
+  SysUtils, Variants, Math, semordinaleval;
 
 var
   Cells: array[0..1] of UInt64;
@@ -296,7 +296,35 @@ begin
   end;
 end;
 
+procedure CheckTickSource(T: TTick; Expected: UInt64);
+var
+  Source: TTickSource;
 begin
+  Source.Value := T;
+  Calls := 0;
+  If Min(High(Int64), Source.Direct) <> Expected then Halt(71);
+  If Min(High(Int64), Source.Current) <> Expected then Halt(72);
+  If Min(High(Int64), FetchTick(T)) <> Expected then Halt(73);
+  If Calls <> 2 then Halt(74);
+end;
+
+procedure CheckOrdinalSource(N: NativeUInt);
+const
+  LocalOrdinal = Ord(High(NativeUInt));
+begin
+  If Min(Int64(1), N) <> 1 then Halt(75);
+  If Max(Int64(1), High(NativeUInt)) <> High(UInt64) then Halt(76);
+  If Min(Int64(1), Ord(N)) <> -1 then Halt(77);
+  If Min(Int64(1), LocalOrdinal) <> -1 then Halt(78);
+  If Min(Int64(1), StoredOrdinal) <> -1 then Halt(79);
+  If Max(Int64(1), Ord(High(NativeUInt)) shr 0) <> 1 then Halt(80);
+  If Max(Int64(1), not not Ord(High(NativeUInt))) <> 1 then Halt(81);
+end;
+
+begin
+  CheckOrdinalSource(High(NativeUInt));
+  CheckTickSource(High(TTick), High(Int64));
+  CheckTickSource(41, 41);
   CheckFoldedMasks(True, False, 3);
   CheckImportedMasks(True, UInt64(1) shl 63, 0);
   CheckBooleanWidth(True, True, True, 255, 65535, 1);

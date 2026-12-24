@@ -307,12 +307,60 @@ The following older cases still require an explicit choice of type.
   and `I: Integer`, Delphi selects Int64 in both calls. Convert all four
   values to the intended type.
 - Overloads mixing widths or distinct integer types can still disagree
-  about folded constants. For example, with `P(Int64, Integer)` and
-  `P(Cardinal, UInt64)`, `P(UInt64(1), S)` for `S: Int64` can be ambiguous
-  where Delphi chooses the second overload. With `P(Int64, UInt64)` and
-  `P(UInt64, Int64)`, MoonCompiler can accept
+  about folded constants. For `P(Int64, Int64)` and `P(UInt64, Integer)`,
+  `P(Abs(UInt64(1)), I)` with `I: Integer` selects the first overload.
+  Delphi 12.2 Win64 and SDK 2.6.10 select the second. Use
+  `P(UInt64(Abs(UInt64(1))), I)` to select the second on both compilers.
+  This choice can also narrow a different argument. For example, with
+  `P(Int64, Integer)` and `P(Integer, UInt64)`, the call
+  `P(Abs(UInt64(1)), S)` can pass 1 instead of 1099511627777 for
+  `S: Int64` or raise `ERangeError` before entering the function.
+  Use `P(Integer(Abs(UInt64(1))), S)` to select the second overload
+  while retaining the implicit range check on S with range checks enabled.
+  With `P(Int64, UInt64)` and `P(UInt64, Int64)`, MoonCompiler can accept
   `P(High(Int64), Abs(UInt64(1)))` where Delphi reports ambiguity.
-  Specify both parameter types explicitly when the choice matters.
+- With `P(Int64, UInt64, Integer)` and `P(UInt64, Int64, Integer)`,
+  `P(Int64(1), S, S)` with `S: Int64` remains ambiguous. Delphi selects
+  the first overload and checks the conversion of the second argument
+  when range checks are enabled. Specify the intended parameter types
+  after validating the values.
+- If a descendant redeclares only the narrower overload, the compiler
+  can prefer it to a wider inherited method. With the pair
+  `P(Int64, Integer)` and `P(Cardinal, UInt64)`, a descendant redeclaring
+  the first can receive 1 for the second argument of `P(UInt64(1), S)`
+  when `S: Int64` is 4294967297 and range checks are off. Use
+  `P(Cardinal(1), UInt64(S))` after checking that S is nonnegative.
+- MoonCompiler retains the width of a 64-bit integer passed to `Ord`.
+  Delphi 12.2 Win64 returns a signed 32-bit Integer. For example,
+  `Ord(Int64(1) shl 40)` can give 1099511627776 instead of zero.
+  Use `Integer(S)` for the low 32 bits or pass `S` directly for all 64.
+  A large `Ord` constant can trigger a range diagnostic when passed
+  to an Int64 parameter with range checks enabled. Convert the original
+  operand before using it in an expression.
+  String lengths and positions also have different widths. Convert
+  `Length(Text)`, `High(Text)` or `Pos(Sub, Text)` to the intended type
+  before passing the result to competing 32-bit and 64-bit overloads.
+- A signed Int64 result of a function with parameters can have the
+  same representation as an RTL SizeInt result. With `P(Integer, Int64)`
+  and `P(UInt64, Integer)`, `P(UInt64(1), Source(S))` can narrow the
+  result of `Source(V: Int64): Int64`. This also affects
+  `StrToInt64(Text)` and custom Int64 properties of string helpers.
+  For example, 4294967297 can arrive as 1 or raise `ERangeError`.
+  Store the result in `J: Int64` first. If a third
+  `P(Variant, Variant)` overload is present, the
+  variable alone does not help. Use `P(Integer(1), Int64(J))`.
+- On 64-bit targets the declared results of `TBits.Size`, `TBits.OpenBit`,
+  `TObject.InstanceSize`, `TObject.GetHashCode`, `TValue.DataSize` and
+  `TRttiArrayType.TotalElementCount` are wider than in Delphi 12.2 Win64.
+  For example, with `P(UInt64, Integer)` and `P(Integer, Int64)`,
+  `P(UInt64(1), Bits.Size)` now selects the second overload, even for a
+  size of 64. Delphi and earlier MoonCompiler releases select the first.
+  If the value fits and a 32-bit parameter is intended, use
+  `P(UInt64(1), Integer(Bits.Size))`.
+- With range checks enabled Delphi 12.2 Win64 can raise `ERangeError`
+  for `Pred(T)` near the top of a distinct UInt64 type, even when the
+  predecessor is representable. MoonCompiler returns that predecessor.
+  For `T > 0`, use `T - 1` for the same value on both compilers.
 - For `TTick = type UInt64`, with overflow checks off, the wrapped
   difference of two ticks can select a signed overload. For example,
   with `A = 100` and `B = 240`, `Max(A - B, Int64(100))` gives 100

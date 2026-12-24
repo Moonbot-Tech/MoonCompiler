@@ -2236,6 +2236,8 @@ implementation
                   else
                     v:=torddef(def).high;
                   hp:=cordconstnode.create(v,def,true);
+                  if (m_delphi in current_settings.modeswitches) and is_64bitint(def) then
+                    include(hp.transientflags,tnf_integer_bound);
                   if (m_delphi in current_settings.modeswitches) and is_integer(def) and is_signed(def) and (v>=0) then
                     include(hp.flags,nf_explicit);
                   typecheckpass(hp);
@@ -2803,8 +2805,11 @@ implementation
                             CGMessage1(type_e_ordinal_expr_expected,left.resultdef.typename);
                           else
                             begin
-                              { all other orddef need no transformation }
+                              { The Delphi result of Ord(Int64/UInt64) is Integer.
+                                Do not count this as a declared 64-bit argument. }
                               result:=left;
+                              if (m_delphi in current_settings.modeswitches) and is_64bitint(left.resultdef) then
+                                include(result.transientflags,tnf_wide_ord);
                               left:=nil;
                             end;
                         end;
