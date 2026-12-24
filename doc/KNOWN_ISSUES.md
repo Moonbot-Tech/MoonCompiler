@@ -258,12 +258,10 @@ also requires an actual zero divisor to raise `EDivByZero`.
 
 ### Mixed signed and unsigned arithmetic
 
-These notes refer to current sources. SDK 2.6.10 still has the older
-behavior for Boolean masks, unsigned distances, mixed expressions and
-checks in inlined functions. See the [integer rules and regression tests](INTEGER_EXPRESSIONS.md).
-
-Delphi 12.2 Win64 can change the outcome when an equivalent expression
-is written differently. MoonCompiler keeps the following distinctions.
+See the [integer rules and regression tests](INTEGER_EXPRESSIONS.md)
+for the changes in 2.6.11. Delphi 12.2 Win64 can change the outcome
+when an equivalent expression is written differently. MoonCompiler
+keeps the following distinctions.
 
 - With overflow checks enabled, `U: UInt64 = 5`, `I: Integer = -1` and
   `D: Int64 = -1`, both `D < (U + I)` and `(U + I) > D` raise
@@ -280,6 +278,15 @@ is written differently. MoonCompiler keeps the following distinctions.
   Delphi can return 255 for `mod 256` and −1 for `mod Divisor` when
   `Divisor = 256`. A checked assignment of −1 to Byte raises `ERangeError`.
   Use `and 255` to request a low byte.
+- With `F: ByteBool = True`, `not (not 255 and Ord(F))` produces
+  the byte 255. Delphi can widen this to −1 even though division by 3
+  gives 85. Similarly, `Ord(F) or not Low(Cardinal)` produces 4294967295.
+  Delphi can store −1 in an Int64 while comparing the expression as
+  nonnegative. Store the mask in a variable of the intended width first.
+  The same issue applies to an outer `not` after a mask has reduced the
+  operand to zero. MoonCompiler complements the chosen operand width.
+  For example, `not ((not 256 and Ord(F)) and Word(256))` is 65535,
+  while Delphi can pass −1 to an Int64 parameter.
 - With `W: Word = 65535`, `Int64(W * W div Integer(1))` gives −131071.
   In the [evaluation test](../RTL-test/semantic/ordinal_evaluation_semantic.dpr)
   Delphi can give 4294836225 with optimization on. `Int64(W * W div 1)`
@@ -289,6 +296,33 @@ Separate calls into statements when their order is part of the algorithm.
 A checked expression containing indexing and side effects can observe
 changes made between calls. In particular, replacing or clearing an array
 while another operand uses its index can cause a range check at the read.
+
+The following older cases still require an explicit choice of type.
+
+- The two-argument rule for shifts and `not` does not generalize to
+  three or more supplied arguments, even if the third argument just
+  repeats a default. With overloads taking four Int64 values or
+  four UInt64 values, `P(U, U, S, (U + I) shl 1)` can be ambiguous, and
+  `P(U, U, S, U + I)` can select UInt64. For `U: UInt64`, `S: Int64`
+  and `I: Integer`, Delphi selects Int64 in both calls. Convert all four
+  values to the intended type.
+- Overloads mixing widths or distinct integer types can still disagree
+  about folded constants. For example, with `P(Int64, Integer)` and
+  `P(Cardinal, UInt64)`, `P(UInt64(1), S)` for `S: Int64` can be ambiguous
+  where Delphi chooses the second overload. With `P(Int64, UInt64)` and
+  `P(UInt64, Int64)`, MoonCompiler can accept
+  `P(High(Int64), Abs(UInt64(1)))` where Delphi reports ambiguity.
+  Specify both parameter types explicitly when the choice matters.
+- For `TTick = type UInt64`, with overflow checks off, the wrapped
+  difference of two ticks can select a signed overload. For example,
+  with `A = 100` and `B = 240`, `Max(A - B, Int64(100))` gives 100
+  while Delphi compares the wrapped unsigned value. For a signed
+  difference between ticks in the Int64 range, subtract `Int64(B)`
+  from `Int64(A)`. For unsigned wraparound, pass both values as UInt64.
+- With `N: Word = 65535` and `W: WordBool = True`, the expression
+  `((N div 4) or Ord(W)) div 3` gives 0 instead of Delphi's 1431655765.
+  Use `(Cardinal(N div 4) or Cardinal(Integer(Ord(W)))) div 3` to request
+  unsigned division explicitly.
 
 ### Checked subtraction from a literal zero
 

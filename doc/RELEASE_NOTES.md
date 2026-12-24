@@ -1,3 +1,23 @@
+# MoonCompiler 2.6.11
+
+- Delphi-mode integer expressions preserve the intended width and sign through
+  masks, mixed UInt64 arithmetic, division, shifts, comparisons and overloads.
+  Checked inline arguments and results keep their range checks.
+- Checked comparisons preserve operand calls when a function returns a record
+  or an array. The compiler now distinguishes reading a fixed field from
+  reading an element through a changing index.
+- Fixed an internal compiler error at `-O3` when the integer argument to
+  `Str` became constant after the compiler prepared a managed destination.
+- Direct ordinal lists in Delphi-mode for-in loops preserve source order
+  and repetitions. See [remaining differences](KNOWN_ISSUES.md#concatenating-ordinal-lists-in-a-for-in-loop).
+- The x86 optimizer preserves memory destinations when simplifying a
+  Boolean comparison into a constant store.
+- Rebuild application units and dependent packages from source to pick up
+  the new constant and inline information in PPUs. The minimum MoonORMot
+  version remains 19. See [integer expressions](INTEGER_EXPRESSIONS.md).
+
+---
+
 # MoonCompiler 2.6.10
 
 - Concurrent Boolean conversions now publish complete default lists on
