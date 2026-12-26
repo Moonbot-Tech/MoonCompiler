@@ -313,6 +313,9 @@ def write_report(output: Path, machines: dict[str, dict | None]) -> None:
         if result.get("elapsed_seconds"):
             lines.append(f"{machine}: проход занял {result['elapsed_seconds'] / 60:.1f} мин, из них замер "
                          f"{result.get('measurement_seconds', 0) / 60:.1f} мин (остальное — сборка программ и разбор).")
+        if result.get("coverage_restored_pairs"):
+            lines.append(f"{machine}: из прерванного прохода восстановлено пар — "
+                         f"{result['coverage_restored_pairs']}. Время выше относится к текущему запуску.")
         rejections = result.get("runner_rejections")
         if rejections:
             rule = result.get("core_watch")

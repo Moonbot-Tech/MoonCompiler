@@ -222,7 +222,12 @@ def execute(job: dict, platform: str, head: str, run_dir: Path,
             log.write("COMMAND " + json.dumps(command) + "\n")
             log.flush()
             flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-            process = subprocess.Popen(command, cwd=cwd, stdout=log,
+            # Leave the current pair and the power-settings finally block time
+            # to finish before the hard process-tree timeout.
+            env = None
+            if name == "pulse_report" and job["timeout"] > 120:
+                env = dict(os.environ, MOON_PULSE_DEADLINE=str(started + job["timeout"] - 120))
+            process = subprocess.Popen(command, cwd=cwd, stdout=log, env=env,
                                        stderr=subprocess.STDOUT,
                                        creationflags=flags,
                                        start_new_session=os.name != "nt")
@@ -588,7 +593,8 @@ def main() -> int:
                             seen[name] = stream.tell()
                         for line in chunk.splitlines():
                             if line.startswith(("DEVIL_PROGRESS", "DEVIL_BUDGET_",
-                                                "PULSE_PROGRESS", "PULSE_START",
+                                                "PULSE_PROGRESS", "PULSE_START", "PULSE_COVERAGE",
+                                                "PULSE_CPU_PLAN", "PULSE_ADVISORY", "PULSE_STAGE_DONE",
                                                 "PULSE_RESULT", "PULSE_FAIL", "PULSE_REPORT_READY", "PULSE_CONFIRM",
                                                 "ARCHIVE_START", "ARCHIVE_PASS",
                                                 "ARCHIVE_SMOKE_FAIL")):

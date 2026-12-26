@@ -16,6 +16,9 @@ class PulseCompletionWiring(unittest.TestCase):
         self.assertIn("qualification/release/pulse_completion.py", original["pulse_report"]["source_inputs"])
         self.assertIn("qualification/release/pulse_roundto_oracle.py", original["pulse_report"]["source_inputs"])
         self.assertEqual(original["pulse_report"]["timeout"], 7200)
+        for platform in ("win64", "linux"):
+            command = original["pulse_report"]["commands"][platform]
+            self.assertEqual(command[command.index("--checkpoint-dir") + 1], "{checkpoint_dir}")
         sha = "a" * 64
         changed = {job["id"]: job for job in qualify.load_matrix(
             MATRIX, "win64", "full", pulse_single_cpus="4,6,12,14",

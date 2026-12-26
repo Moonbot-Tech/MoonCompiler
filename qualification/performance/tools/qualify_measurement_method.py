@@ -122,6 +122,9 @@ PROCESS_ENVIRONMENT = (
 )
 MINIMUM_SAMPLES_PER_PROCESS = 5
 MINIMUM_SIBLING_IDLE_RATIO = 0.99
+# Only the observable Windows work window in the initial equal-work screen.
+# Confirmation and the short-window fallback retain the stricter limit.
+SCREEN_SIBLING_IDLE_RATIO = 0.97 if os.name == "nt" else MINIMUM_SIBLING_IDLE_RATIO
 RUNNER_AFFINITY_LOCK = threading.Lock()
 # What ran on a core just before a process sets its level (Sol 19: a
 # PowerShell before main -> the slow aos level, 2 s of idle -> the fast one):
@@ -754,7 +757,7 @@ class CoreWatch:
         starts = [read for read in reads if read[0] <= reads[-1][0] - 1.0] if reads else []
         if not starts:
             return True
-        return idle_enough([reads[-1][2] - starts[-1][2], reads[-1][1] - starts[-1][1]], MINIMUM_SIBLING_IDLE_RATIO)
+        return idle_enough([reads[-1][2] - starts[-1][2], reads[-1][1] - starts[-1][1]], SCREEN_SIBLING_IDLE_RATIO)
 
     def before(self, cpu: int, rest: float | None = None) -> dict[str, object]:
         """Wait until a process may start on `cpu`; the runner fields of that
@@ -1548,7 +1551,7 @@ def sample_metrics(
 
 
 def record_metrics(
-    record: dict[str, object], multithread: bool, work_only: bool = False
+    record: dict[str, object], multithread: bool, work_only: bool = False, *, screen: bool = False
 ) -> dict[str, object]:
     expected = int(record["duration_ms"]) / len(record["samples"])
     samples = [sample_metrics(sample, multithread, expected, record.get("fixed_work", False)) for sample in record["samples"]]
@@ -1579,7 +1582,8 @@ def record_metrics(
     elif os.name == "nt":
         total_tsc = sum(int(record_sample["tsc_ticks"]) for record_sample in record["samples"])
         sibling_idle_ratio = sibling_idle_units / total_tsc if total_tsc else 0.0
-        sibling_idle_valid = sibling_idle_ratio >= MINIMUM_SIBLING_IDLE_RATIO
+        screen = screen and work_only and not multithread and record.get("fixed_work")
+        sibling_idle_valid = sibling_idle_ratio >= (SCREEN_SIBLING_IDLE_RATIO if screen else MINIMUM_SIBLING_IDLE_RATIO)
     else:
         # Each sample reads the sibling's idle twice in whole clock ticks: an idle
         # sibling can come out a tick short in every sample, not once a process

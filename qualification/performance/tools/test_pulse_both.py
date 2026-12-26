@@ -50,7 +50,7 @@ class PulseBothTests(unittest.TestCase):
                 shutil.copyfile(BOTH.ROOT / relative, target)
             tools = directory / "qualification/performance/tools"
             subprocess.run([sys.executable, "-I", "-c",
-                            "import sys; sys.path.insert(0,sys.argv[1]); import qualify_measurement_method",
+                            "import sys; sys.path.insert(0,sys.argv[1]); import pulse_full",
                             str(tools)], check=True, capture_output=True, text=True)
 
     def test_gain_on_one_machine_and_same_on_other_preserves_gain(self) -> None:

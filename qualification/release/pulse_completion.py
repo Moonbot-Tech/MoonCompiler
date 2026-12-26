@@ -222,6 +222,12 @@ def verify_binaries(raw: dict, baseline: Path, candidate: Path,
     return built
 
 
+def needs_confirmation_retry(raw: dict) -> bool:
+    return (not (raw.get("confirmation_preflight") or {}).get("passed") or
+            any(row["confirmation"]["final"]["valid_pairs"] != 12
+                for row in raw["cases"].values() if "confirmation" in row))
+
+
 def freeze_missing(raw: dict, pair_count: int = 12) -> tuple[dict[tuple[str, int], list[dict]], dict[tuple[str, str], tuple[int, int]]]:
     missing: dict[tuple[str, int], list[dict]] = {}
     iterations: dict[tuple[str, str], tuple[int, int]] = {}
@@ -255,7 +261,7 @@ def freeze_missing(raw: dict, pair_count: int = 12) -> tuple[dict[tuple[str, int
             refuse(f"analysis and raw validity disagree: {name}")
         for repeat in bad:
             missing[name, repeat] = by_repeat[repeat]
-    if not missing:
+    if not missing and not (raw.get("confirmation_preflight") and needs_confirmation_retry(raw)):
         refuse("source has no missing clean pairs")
     return missing, iterations
 
@@ -506,7 +512,7 @@ def resume_pairs(output: Path, plan: dict, missing: dict, iterations: dict) -> t
                     if row["category"] != old["category"]:
                         refuse(f"resumed category differs: {name}")
                     multithread = row["category"] == "multithread"
-                    metrics = method.record_metrics(row, multithread, work_only=not multithread)
+                    metrics = method.record_metrics(row, multithread, work_only=not multithread, screen=True)
                     if metrics != row["derived"]:
                         refuse(f"resumed metrics differ from original raw counters: {name}")
                 if not all(row["derived"]["valid"] for row in pair):
@@ -710,9 +716,7 @@ def complete(source: Path, source_sha: str, source_logs_sha: str, output: Path,
             row["verdict"] = full.verdict(cases[name], final)
         needed = shortlist(result)
         original_confirmed = set(result["completion"]["original_confirmations"])
-        repeat_confirmations = (not (raw.get("confirmation_preflight") or {}).get("passed") or
-                                any(row["final"]["valid_pairs"] != 12
-                                    for row in result["completion"]["original_confirmations"].values()))
+        repeat_confirmations = needs_confirmation_retry(raw)
         confirmation_names = needed | original_confirmed if repeat_confirmations else needed - original_confirmed
         new_confirmations = [cases[name] for name in sorted(confirmation_names) if name in result["cases"]]
         if new_confirmations:
@@ -720,7 +724,8 @@ def complete(source: Path, source_sha: str, source_logs_sha: str, output: Path,
             confirm_images = full.image_copies(directory, built,
                                                sorted({case.program for case in new_confirmations}), 12)
             confirm_preflight = full.run_fast_preflight(
-                built, single_cpus, multithread_cpus, directory, raw["stack_phase"], max_attempts=MAX_PAIR_ATTEMPTS)
+                built, single_cpus, multithread_cpus, directory, raw["stack_phase"],
+                max_attempts=MAX_PAIR_ATTEMPTS, confirmation=True)
             result["completion"]["confirmation_preflight"] = confirm_preflight
             (output / "COMPLETION_CONFIRMATION_PREFLIGHT.json").write_text(
                 json.dumps(confirm_preflight, ensure_ascii=False, indent=2) + "\n",
@@ -737,7 +742,8 @@ def complete(source: Path, source_sha: str, source_logs_sha: str, output: Path,
                 measured = full.run_stage(
                     group, 0, 12, policy.initial_ms, confirm_images, single_cpus,
                     multithread_cpus, iterations, directory, category,
-                    batch_processes=False, stack_plan=raw["stack_phase"], max_attempts=MAX_PAIR_ATTEMPTS)
+                    stack_plan=raw["stack_phase"], max_attempts=MAX_PAIR_ATTEMPTS,
+                    confirmation=True)
                 (output / f"COMPLETION_CONFIRMATION_{category}.json").write_text(
                     json.dumps(measured, ensure_ascii=False, separators=(",", ":")) + "\n",
                     encoding="utf-8",

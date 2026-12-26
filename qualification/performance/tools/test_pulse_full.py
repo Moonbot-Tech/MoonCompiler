@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -670,14 +671,20 @@ class PulseFullTests(unittest.TestCase):
         sample.update(wall_ns=20_000_000, thread_cpu_ns=20_000_000, process_cpu_ns=20_000_000,
                       context_switches=0, sibling_cpu=1)
 
-        def judged(wall_ns: int, sibling_idle: int, lifetime: list[float]) -> dict[str, object]:
+        def judged(wall_ns: int, sibling_idle: int, lifetime: list[float], screen=False) -> dict[str, object]:
             measured = {**sample, "wall_ns": wall_ns, "sibling_idle_cycles": sibling_idle}
             return FULL.method.record_metrics({
                 "duration_ms": 60, "samples": [measured] * 3, "fixed_work": True,
                 "runner": {"core_idle": [100, 100], "core_rest": [100, 100], "sibling_idle": lifetime},
-            }, False, work_only=True)
+            }, False, work_only=True, screen=screen)
 
-        with mock.patch.object(FULL.method.os, "name", "nt"):
+        with mock.patch.object(FULL.method.os, "name", "nt"), mock.patch.object(
+            FULL.method, "SCREEN_SIBLING_IDLE_RATIO", 0.97
+        ):
+            self.assertTrue(judged(20_000_000, 97, [95, 100], True)["valid"])
+            self.assertFalse(judged(20_000_000, 96, [100, 100], True)["valid"])
+            self.assertFalse(judged(20_000_000, 98, [100, 100])["valid"])
+            self.assertFalse(judged(16_666_666, 100, [98, 100], True)["valid"])
             observed_clean = judged(20_000_000, 100, [97, 100])
             self.assertTrue(observed_clean["sibling_idle_observable"])
             self.assertFalse(observed_clean["lifetime_sibling_valid"])
@@ -704,7 +711,7 @@ class PulseFullTests(unittest.TestCase):
 
         with mock.patch.object(FULL.method.os, "name", "posix"), \
                 mock.patch.object(FULL.method.os, "sysconf", return_value=100, create=True):
-            linux = judged(20_000_000, 100, [97, 100])
+            linux = judged(20_000_000, 100, [97, 100], True)
             self.assertTrue(linux["sibling_idle_observable"])
             self.assertFalse(linux["sibling_guard_valid"])
             self.assertFalse(linux["valid"])
@@ -894,6 +901,7 @@ class PulseFullTests(unittest.TestCase):
 
         def fake_run_stage(cases, start, count, duration, images, single, multi,
                            cache, output, tag, **kwargs):
+            self.assertTrue(kwargs["confirmation"])
             stages_called.append(kwargs.get("stack_plan"))
             return []
 
@@ -921,13 +929,14 @@ class PulseFullTests(unittest.TestCase):
         with (
             mock.patch.object(FULL, "run_stage", side_effect=fake_run_stage),
             mock.patch.object(FULL, "image_copies", return_value={}),
-            mock.patch.object(FULL, "run_fast_preflight", return_value={"passed": True}),
+            mock.patch.object(FULL, "run_fast_preflight", return_value={"passed": True}) as control,
             mock.patch.object(FULL.pulse_assessment, "ranked_changes",
                               return_value=[("codegen", "codegen/dep-add", 1.1)]),
         ):
             FULL.confirm_changes(result, built, case_list, (0, 2), (0,), {}, Path("out"),
                                  stack_plan="grid")
         self.assertTrue(stages_called)
+        self.assertTrue(control.call_args.kwargs["confirmation"])
         self.assertTrue(all(plan == "grid" for plan in stages_called))
 
     def test_run_fast_preflight_passes_stack_plan(self) -> None:
@@ -935,7 +944,7 @@ class PulseFullTests(unittest.TestCase):
 
         def fake_run_stage(cases, start, count, duration, images, single, multi,
                            cache, output, tag, **kwargs):
-            stages_called.append(kwargs.get("stack_plan"))
+            stages_called.append((kwargs["stack_plan"], kwargs["confirmation"]))
             return records([100.0] * 6)
 
         built = {"moon-candidate": {"calibration": Path("c.exe")}, "moon-baseline": {}}
@@ -945,7 +954,8 @@ class PulseFullTests(unittest.TestCase):
             mock.patch("shutil.copymode"),
         ):
             FULL.run_fast_preflight(built, (0, 2), (0,), Path("out"), stack_plan="fixed")
-        self.assertEqual(stages_called, ["fixed"])
+            FULL.run_fast_preflight(built, (0, 2), (0,), Path("out"), confirmation=True)
+        self.assertEqual(stages_called, [("fixed", False), ("grid", True)])
 
     def test_runner_judges_the_core_before_and_the_sibling_during_the_process(self) -> None:
         for work_only in (True, False):
@@ -1412,6 +1422,90 @@ class PulseFullTests(unittest.TestCase):
             started = time.monotonic()
             self.assertEqual(pool.take(), (0, 1))
             self.assertGreaterEqual(time.monotonic() - started, 0.1)
+
+    def test_controller_deadline_stops_before_the_next_process(self):
+        case = FULL.Case("calibration", "add", "calibration", "instruction", "single-cpu", 0.0)
+        with mock.patch.dict(os.environ, MOON_PULSE_DEADLINE="0"):
+            with self.assertRaisesRegex(TimeoutError, "Pulse paused"):
+                FULL.run_pair(case, 0, 100, {}, (0, 2), (), {}, Path("out"), "one", True, 0)
+            with self.assertRaisesRegex(TimeoutError, "Pulse paused"):
+                FULL.run_case_batch_pair([case], 0, 100, {}, (0, 2), Path("out"), "batch", 0, {})
+
+    def test_progress_arrives_before_round_end_and_results_keep_plan_order(self):
+        later_done = threading.Event()
+
+        def work(index, task, pair):
+            if index == 0:
+                self.assertTrue(later_done.wait(3))
+            return task
+
+        pool = FULL.PairPool([(0, 2), (4, 6)], quiet=lambda cpu: True)
+        rows = FULL.on_cpu_pairs([0, 1], pool, work, completed=lambda value: later_done.set() if value else None)
+        self.assertEqual(rows, [0, 1])
+
+    def test_single_windows_pair_keeps_measured_checks_without_waiting_for_an_alternative(self):
+        with mock.patch.object(FULL.os, "name", "nt"):
+            pool = FULL.PairPool([(0, 2)], quiet=mock.Mock(side_effect=AssertionError))
+            self.assertEqual(pool.take(), (0, 2))
+
+    def test_interrupted_coverage_keeps_calibration_order_rejections_and_move_context(self):
+        ordinary = FULL.Case("calibration", "add", "calibration", "instruction", "single-cpu", 0.0)
+        cases = [ordinary, FULL.replace(ordinary, name="other", l2_misses_per_kcycle=None)]
+        cases += [FULL.replace(ordinary, program="move", name=name) for name in ("a", "b")]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            def measure(group, repeat, cache, folder):
+                log = folder / "logs" / f"{group[0].name}-{repeat}.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_bytes(b"evidence")
+                rows = []
+                for case in group:
+                    key = case.program, case.name
+                    if not repeat:
+                        cache[key] = 101, 100
+                    self.assertEqual(cache[key], (101, 100))
+                    for system in FULL.SYSTEMS:
+                        rows.append(dict(program=case.program, case=case.name, variant=system,
+                                         repeat=repeat, fixed_work=True, iterations=101, duration_ms=100,
+                                         log=str(log), executable=str(folder / "images" / system),
+                                         rejected_pair_attempts=[{"log": str(log)}]))
+                return rows
+
+            def run(folder, cache, **changes):
+                plan = dict(host="same", pairs=3, **changes)
+                cp = FULL.pulse_checkpoint.Coverage(root / "cache", folder, plan)
+                with mock.patch.object(FULL, "PairPool", functools.partial(FULL.PairPool, quiet=lambda c: True)):
+                    rows = FULL.run_stage(cases, 0, 3, 100, {}, (0, 2), (0,), cache, folder, "x", checkpoints=cp)
+                return cp, rows
+
+            def one(case, repeat, ms, images, cpus, multi, cache, folder, *args):
+                if folder.name == "first" and case.name == "add" and repeat == 1:
+                    raise KeyboardInterrupt
+                return measure([case], repeat, cache, folder)
+
+            def batch(group, repeat, ms, images, cpus, folder, tag, swap, cache, *args):
+                return measure(group, repeat, cache, folder)
+
+            with mock.patch.object(FULL, "run_pair", one), mock.patch.object(FULL, "run_case_batch_pair", batch):
+                with self.assertRaises(KeyboardInterrupt):
+                    run(root / "first", {})
+                new = root / "second"
+                cp, rows = run(new, {})
+                self.assertGreaterEqual(cp.restored, 7)
+                self.assertLess(cp.restored, 12)
+                self.assertEqual(len(rows), 24)
+                self.assertEqual(len({(r["program"], r["case"], r["variant"], r["repeat"]) for r in rows}), 24)
+                for row in FULL.pulse_checkpoint.evidence(rows):
+                    self.assertTrue(Path(row["log"]).is_relative_to(new))
+                    self.assertEqual(Path(row["log"]).read_bytes(), b"evidence")
+                self.assertTrue(all(Path(r["executable"]).is_relative_to(new) for r in rows))
+                with self.assertRaisesRegex(ValueError, "calibrated work"):
+                    run(root / "different", {("move", "a"): (100, 100)})
+                other, _ = run(root / "different-plan", {}, image="different")
+                self.assertEqual(other.restored, 0)
+                cp.finish()
+                fresh, _ = run(root / "fresh", {})
+                self.assertEqual(fresh.restored, 0)
 
     def test_a_case_spreads_its_pairs_over_the_stage(self) -> None:
         cases = [FULL.Case("codegen", f"c{index}", "codegen", "compiler", "single-cpu", 0.0) for index in range(3)]

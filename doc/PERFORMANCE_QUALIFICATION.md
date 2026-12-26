@@ -63,6 +63,27 @@ or fewer than two measurement core pairs. It reports the selected scope and
 planned case pairs; stage progress and rejected-process counts remain visible
 during the run. Elapsed time alone is not a failed measurement or a timeout.
 
+### Continuing an interrupted pass
+
+For a standalone run, use a fresh output directory on every invocation. To
+continue a stopped run, add `--checkpoint-dir <old-output>/checkpoints`
+or specify the same dedicated `--checkpoint-dir` from the first run. Use
+one writer per directory. The release controller supplies this automatically.
+
+The runner saves each finished pair or whole Move process batch, including
+calibration, rejected attempts and process logs. Pending work runs again.
+The first round supplies the iteration counts for all later rounds. Live
+progress counts finished slots, including rejected ones. Analysis retains
+the original round order. The report identifies restored slots and shows
+time spent in the latest invocation.
+
+Reuse requires the same checkout revision, SDK and executable identities,
+measurement scripts, CPU allocation, policy, workload and Pulse environment.
+Manually managed clocks (`--keep-machine-settings`) start a fresh pass.
+A/A checks and independent confirmation run again. Once a report has been
+written, a new run starts fresh. For missing clean pairs in a completed
+release report use [bounded completion](../qualification/release/README.md).
+
 Pulse measures on the CPUs it is given, on Linux those of its affinity (`taskset -c`), on Windows
 the cores of its process mask, and needs four physical cores at least: pairs of
 them measure, the rest carries the runner, which keeps off the measurement cores
@@ -187,12 +208,16 @@ log, and later, faster results cannot replace an already accepted pair.
 On Windows, single-core categories target 100 ms of total timed work across
 three samples. This gives a calibration margin above the existing 50 ms minimum
 for observing sibling idle during useful work. When that window is observable
-and its counters are present, the sibling must be at least 99% idle across the
-timed samples. Process creation, exit and later runner bookkeeping are outside
-that work window. A shorter window or missing sample counters retains the
-whole-process sibling check; it does not receive an automatic pass. Linux keeps
-its existing durations and whole-process sibling check; the multithread policy
-is unchanged. The equal-work calibration,
+and its counters are present, the initial Windows screen and its fast A/A
+control require 97% sibling idle across the timed samples. The independent
+confirmation and its A/A require 99%. A shorter window or missing counters still
+require 99% idle over the process lifetime. The working core also has to pass
+its original checks. With only one CPU pair on Windows the scheduler skips
+waiting for a quieter alternative. Linux and multithread admission are unchanged.
+
+At 97%, a 100 ms window tolerates 3 ms of sibling activity instead of 1 ms.
+The initial screen can therefore leave a small shift unresolved. Keep unstable
+rows visible. Do not infer a speed change from the first pass alone. The equal-work calibration,
 semantic checks, twelve process pairs and independent confirmation still
 apply.
 

@@ -101,6 +101,14 @@ prior logs and unaffected functional results. Bounded completion still uses its
 original CPU plan. No path changes the 12 pairs, semantic checks, A/A, idle
 guards or confirmation.
 
+An interrupted coverage pass uses the job's checkpoint directory on the next
+attempt with matching inputs. The controller gives Pulse a two-minute margin
+before the hard timeout to stop launching measurements and restore the host.
+Only a finished task (one pair or one Move process batch) is reusable.
+If the initial twelve pairs were clean and only independent confirmation
+failed admission, bounded completion can repeat confirmation without replacing
+the original screen. See [Pulse resume](../../doc/PERFORMANCE_QUALIFICATION.md#continuing-an-interrupted-pass).
+
 ## Optimizer and object-format contracts
 
 Medium (including Light) and the two platform CI jobs run these installed-toolchain checks:

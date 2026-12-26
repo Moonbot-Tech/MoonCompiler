@@ -67,6 +67,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--baseline-mm-source", type=Path)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--checkpoint-dir", type=Path)
     parser.add_argument("--single-cpus", default="", help="physical CPU pairs for single-CPU Pulse cases")
     parser.add_argument("--complete-from", type=Path,
                         help="original full Pulse output whose rejected pairs are to be completed")
@@ -92,6 +93,8 @@ def main() -> int:
                "--baseline-mm-source", str(baseline_mm),
                "--candidate-mm-source", str(ROOT / "runtime/mm/mormot.core.fpcx64mm.pas"),
                "--output", str(args.output), "--pairs", "12", "--build-jobs", str(args.jobs)]
+    if args.checkpoint_dir:
+        command += ["--checkpoint-dir", str(args.checkpoint_dir)]
     if args.single_cpus:
         command += ["--single-cpus", args.single_cpus]
     code = subprocess.call(command, cwd=ROOT)

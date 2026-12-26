@@ -3545,6 +3545,8 @@
           "{baseline_mm}",
           "--output",
           "{job_dir}/out",
+          "--checkpoint-dir",
+          "{checkpoint_dir}",
           "--jobs",
           "{job_slots}"
         ],
@@ -3557,6 +3559,8 @@
           "{baseline_mm}",
           "--output",
           "{job_dir}/out",
+          "--checkpoint-dir",
+          "{checkpoint_dir}",
           "--jobs",
           "{job_slots}"
         ]

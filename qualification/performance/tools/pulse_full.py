@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -31,6 +31,7 @@ import check_program_placement  # noqa: E402
 import linked_image  # noqa: E402
 import pulse  # noqa: E402
 import pulse_assessment  # noqa: E402
+import pulse_checkpoint  # noqa: E402
 import qualify_measurement_method as method  # noqa: E402
 
 
@@ -172,6 +173,7 @@ def parse_args() -> argparse.Namespace:
         help="comma-separated program/case glob patterns; empty selects every case",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--checkpoint-dir", type=Path, help="reuse interrupted coverage with the same inputs")
     parser.add_argument("--build-jobs", type=int, default=4)
     parser.add_argument("--pairs", type=int, default=12, help="fixed fresh process pairs per case (minimum 6)")
     parser.add_argument("--single-cpus", default="",
@@ -933,6 +935,10 @@ class PairPool:
     def take(self) -> tuple[int, int]:
         with self.condition:
             while True:
+                # With no alternative, let before() check the actual core.
+                # The sibling still has to pass the measured-window check.
+                if os.name == "nt" and len(self.pairs) == 1 and self.free:
+                    return self.free.pop()
                 for pair in self.free:
                     if all(self.quiet(cpu) for cpu in pair):
                         self.free.remove(pair)
@@ -953,7 +959,7 @@ class PairPool:
             self.condition.notify_all()
 
 
-def on_cpu_pairs(tasks: list, pool: PairPool, work) -> list:
+def on_cpu_pairs(tasks: list, pool: PairPool, work, *, completed=None) -> list:
     """work(index, task, cpu_pair) for every task, each on a CPU pair of its own:
     a pair takes the next task as soon as it is free and clean, so a slow series
     holds back only its own pair.  Results in the order of the tasks."""
@@ -966,8 +972,23 @@ def on_cpu_pairs(tasks: list, pool: PairPool, work) -> list:
             pool.give(pair)
 
     with ThreadPoolExecutor(max_workers=len(pool.pairs)) as executor:
-        futures = [executor.submit(run, index, task) for index, task in enumerate(tasks)]
-        return [future.result() for future in futures]
+        try:
+            futures = [executor.submit(run, index, task) for index, task in enumerate(tasks)]
+            if completed:
+                for future in as_completed(futures):
+                    completed(future.result())
+            return [future.result() for future in futures]
+        except BaseException:
+            # The context manager waits for running pairs. Do not start the
+            # remaining eleven rounds when the user has asked to stop.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+
+def check_deadline() -> None:
+    deadline = os.environ.get("MOON_PULSE_DEADLINE")
+    if deadline and time.monotonic() >= float(deadline):
+        raise TimeoutError("Pulse paused before the controller timeout. Retry with the same inputs.")
 
 
 def run_pair(
@@ -984,6 +1005,7 @@ def run_pair(
     orientation: int,
     stack_plan: str = "grid",
     max_attempts: int = 3,
+    confirmation: bool = False,
 ) -> list[dict[str, object]]:
     policy = POLICIES[case.category]
     phase = stack_phase(stack_plan, repeat)
@@ -994,6 +1016,7 @@ def run_pair(
     calibration: list[dict[str, object]] = []
     case_id = hashlib.sha256(f"{case.program}/{case.name}".encode()).hexdigest()[:24]
     for attempt in range(max_attempts):
+        check_deadline()
         attempt_dir = output / "logs" / tag / f"{case_id}-r{repeat}-a{attempt}"
         attempt_dir.mkdir(parents=True, exist_ok=True)
         fixed = scaled_iterations(iteration_cache, case, duration_ms)
@@ -1052,7 +1075,7 @@ def run_pair(
             method.record_metrics(
                 record,
                 case.category == "multithread",
-                work_only=case.category != "multithread",
+                work_only=case.category != "multithread", screen=not confirmation,
             )
             for record in pair
         ]
@@ -1078,6 +1101,7 @@ def run_pair(
         )
     for record in pair:
         record["rejected_pair_attempts"] = rejected
+    pair[0]["calibration_records"] = calibration
     return pair
 
 
@@ -1117,6 +1141,10 @@ def run_case_batch_pair(
         ",".join(case.name for case in cases).encode()
     ).hexdigest()[:8]
     for attempt in range(max_attempts):
+        # Move pairs share a process. Finish a bounded three-attempt coverage
+        # batch so a timeout never drops one of its already accepted members.
+        if not attempt or max_attempts > 3:
+            check_deadline()
         fixed = {case.name: scaled_iterations(iteration_cache, case, duration_ms) for case in cases}
         fixed = fixed if all(value is not None for value in fixed.values()) else None
         attempt_dir = output / "logs" / tag / f"{batch_id}-r{repeat}-a{attempt}"
@@ -1168,7 +1196,7 @@ def run_case_batch_pair(
             calibration = pair
             continue
         derived = [
-            method.record_metrics(record, False, work_only=True)
+            method.record_metrics(record, False, work_only=True, screen=True)
             for record in pair
         ]
         for record, metrics in zip(pair, derived):
@@ -1221,9 +1249,10 @@ def run_stage(
     iteration_cache: dict[tuple[str, str], tuple[int, int]],
     output: Path,
     tag: str,
-    batch_processes: bool = True,
     stack_plan: str = "grid",
     max_attempts: int = 3,
+    confirmation: bool = False,
+    checkpoints: pulse_checkpoint.Coverage | None = None,
 ) -> list[dict[str, object]]:
     if not cases or repeat_count <= 0:
         return []
@@ -1232,12 +1261,27 @@ def run_stage(
         raise ValueError("run_stage requires one semantic category")
     planned_pairs = len(cases) * repeat_count
     completed_pairs = 0
+    last_update = time.monotonic()
+
+    def resume(task):
+        if checkpoints:
+            check_deadline()
+            return checkpoints.restore(checkpoints.path(tag, task), iteration_cache)
+        return None
+
+    def measure(task, cpu_pair, work):
+        rows = work(task, cpu_pair)
+        if checkpoints:
+            checkpoints.save(checkpoints.path(tag, task), rows)
+        return rows
 
     def progress(done: list[dict[str, object]]) -> None:
-        nonlocal completed_pairs
+        nonlocal completed_pairs, last_update
         previous = completed_pairs
         completed_pairs += len(done) // 2
-        if previous // 64 != completed_pairs // 64 or completed_pairs == planned_pairs:
+        now = time.monotonic()
+        if previous // 64 != completed_pairs // 64 or completed_pairs == planned_pairs or now - last_update >= 15:
+            last_update = now
             print(
                 f"PULSE_PROGRESS stage={tag} completed_case_pairs={completed_pairs} "
                 f"planned_case_pairs={planned_pairs}",
@@ -1266,6 +1310,7 @@ def run_stage(
             repeat + case_index,
             stack_plan,
             max_attempts,
+            confirmation,
         )
 
     def batch_pair(task: tuple[int, list[Case], int], cpu_pair: tuple[int, int]) -> list[dict[str, object]]:
@@ -1294,9 +1339,17 @@ def run_stage(
         repeats = range(repeat_start, repeat_start + repeat_count)
         rounds = [[(index, item, repeat) for index, item in enumerate(items)] for repeat in repeats]
         for tasks in (rounds[0], [task for tasks in rounds[1:] for task in tasks]):
-            for done in on_cpu_pairs(tasks, pool, lambda _, task, cpu_pair: work(task, cpu_pair)):
-                rows.extend(done)
-                progress(done)
+            saved = [resume(task) for task in tasks]
+            pending = []
+            for task, done in zip(tasks, saved):
+                if done is None:
+                    pending.append(task)
+                else:
+                    progress(done)
+            fresh = iter(on_cpu_pairs(pending, pool, lambda _, task, cpus: measure(task, cpus, work),
+                                      completed=progress))
+            for done in saved:
+                rows.extend(next(fresh) if done is None else done)
         return rows
 
     records: list[dict[str, object]] = []
@@ -1304,7 +1357,7 @@ def run_stage(
     # other pair on the machine.  The concurrent cases go first.
     alone = [case for case in cases if POLICIES[category].exclusive or case.exclusive]
     cases = [case for case in cases if case not in alone]
-    if batch_processes and category in ("single-cpu", "memory-local"):
+    if not confirmation and category in ("single-cpu", "memory-local"):
         # Move cases only touch byte buffers whose contents are not benchmark
         # state. Other programs keep process-per-case isolation: their global
         # containers/caches can be changed by a neighboring case even when the
@@ -1335,13 +1388,16 @@ def run_stage(
     # One at a time, in rounds as well: nothing else on the machine meanwhile.
     for repeat in range(repeat_start, repeat_start + repeat_count):
         for index, case in enumerate(alone):
-            cpu_pair = pool.take()
-            try:
-                done = pair((index, case, repeat), cpu_pair)
-                records.extend(done)
-                progress(done)
-            finally:
-                pool.give(cpu_pair)
+            task = index, case, repeat
+            done = resume(task)
+            if done is None:
+                cpu_pair = pool.take()
+                try:
+                    done = measure(task, cpu_pair, pair)
+                finally:
+                    pool.give(cpu_pair)
+            records.extend(done)
+            progress(done)
     return records
 
 
@@ -1352,6 +1408,7 @@ def run_fast_preflight(
     output: Path,
     stack_plan: str = "grid",
     max_attempts: int = 3,
+    confirmation: bool = False,
 ) -> dict[str, object]:
     [case], _ = l2_calibration(
         [Case("calibration", "asm-dependent-add", "calibration", "instruction", "single-cpu")], single_cpus=single_cpus
@@ -1377,7 +1434,7 @@ def run_fast_preflight(
         output,
         "preflight-fast",
         stack_plan=stack_plan,
-        max_attempts=max_attempts,
+        max_attempts=max_attempts, confirmation=confirmation,
     )
     return preflight_result(records, case)
 
@@ -1480,15 +1537,15 @@ def confirm_changes(result, built, cases, single_cpus, multithread_cpus, iterati
     programs = sorted({case.program for case in selected})
     images = image_copies(directory, built, programs, 12)
     result["confirmation_preflight"] = run_fast_preflight(
-        built, single_cpus, multithread_cpus, directory, stack_plan, max_attempts=32)
+        built, single_cpus, multithread_cpus, directory, stack_plan, max_attempts=32, confirmation=True)
     for category, policy in POLICIES.items():
         group = [case for case in selected if case.category == category]
         if not group:
             continue
         print(f"PULSE_CONFIRM category={category} cases={len(group)} pairs=12", flush=True)
         records = run_stage(group, 0, 12, policy.initial_ms, images, single_cpus, multithread_cpus,
-                            iteration_cache, directory, category, batch_processes=False,
-                            stack_plan=stack_plan)
+                            iteration_cache, directory, category,
+                            stack_plan=stack_plan, confirmation=True)
         for case in group:
             final = analyze_case([record for record in records if record["program"] == case.program
                                   and record["case"] == case.name], case)
@@ -1674,6 +1731,10 @@ def write_measurements(output: Path, result: dict[str, object]) -> None:
     rows: dict[str, dict[str, object]] = result["cases"]
     calibration = result.get("l2_calibration")
     rejections = result.get("runner_rejections")
+    rule = result.get("core_watch") or {}
+    strict = rule.get("sibling_ratio", 0.99)
+    screen = rule.get("screen_ratio", strict)
+    sibling = f"under {strict:.0%}" if screen == strict else f"under {screen:.0%} screening, {strict:.0%} confirmation/fallback"
     lines = [
         "# Pulse Remote vs Current",
         "",
@@ -1683,6 +1744,8 @@ def write_measurements(output: Path, result: dict[str, object]) -> None:
         f"CPU work unit: `{result['machine']['cpu_work_unit']}`; multithread topology: "
         f"`{result['machine']['multithread_topology']}`.",
         f"Cases: `{len(rows)}`; elapsed: `{result['elapsed_seconds']:.1f} s`.",
+        *([f"Resumed coverage pairs: {result['coverage_restored_pairs']}. Time covers this invocation only."]
+          if result.get("coverage_restored_pairs") else []),
         f"Stack phase: `{result.get('stack_phase', 'fixed')}` "
         "(grid: pair i calls the case at rsp = i*336 mod 4096 on both sides).",
         "Run alone by measured L2 misses: "
@@ -1707,7 +1770,7 @@ def write_measurements(output: Path, result: dict[str, object]) -> None:
             if rejections is None
             else f"Runner: {core_watch_text(result.get('core_watch'))}; rejected `{rejections['rejected']}` of "
             f"`{rejections['processes']}` processes (core not clean before: `{rejections['core_not_idle']}`, "
-            f"SMT sibling under {method.MINIMUM_SIBLING_IDLE_RATIO:.0%} idle during: "
+            f"SMT sibling {sibling} idle during: "
             f"`{rejections['sibling_busy']}`); a rejected pair is repeated within its three attempts."
         ),
         "",
@@ -1858,6 +1921,7 @@ def core_watch_rule() -> dict[str, float]:
         "idle_ratio": method.MEASUREMENT_CORE_IDLE_RATIO,
         "rest_seconds": method.MEASUREMENT_CORE_REST_SECONDS,
         "sibling_ratio": method.MINIMUM_SIBLING_IDLE_RATIO,
+        "screen_ratio": method.SCREEN_SIBLING_IDLE_RATIO,
     }
 
 
@@ -1971,11 +2035,12 @@ def run() -> int:
         raise ValueError("--core-rest-ms must not be negative")
     method.MEASUREMENT_CORE_REST_SECONDS = args.core_rest_ms / 1000
     if calibration["event"] is None or len(single_cpus) < 4:
+        reason = ("Missing host L2 calibration makes unmeasured cases run serially. "
+                  if calibration["event"] is None else "One measurement pair limits parallelism. ")
         print(
             f"PULSE_ADVISORY machine={calibration['machine']} cases={len(cases)} "
             f"planned_case_pairs={len(cases) * args.pairs} core_pairs={len(single_cpus) // 2}: "
-            "Missing host L2 calibration makes unmeasured cases run serially; "
-            "few measurement cores also limit parallelism. Review the selected scope, "
+            f"{reason}Review the selected scope, "
             "calibration and free cores in doc/PERFORMANCE_QUALIFICATION.md before measuring.",
             file=sys.stderr,
             flush=True,
@@ -2115,7 +2180,7 @@ def run() -> int:
             iteration_cache,
             output,
             f"{category}-{label}-r{repeat_start}",
-            stack_plan=args.stack_phase,
+            stack_plan=args.stack_phase, checkpoints=checkpoints,
         )
         next_repeat[category] += pair_count
         for record in records:
@@ -2158,6 +2223,17 @@ def run() -> int:
             if result["stand_preflight_failed"]:
                 raise RuntimeError("Pulse A/A preflight failed before corpus measurement; inspect preflight.json")
         measurement_started = time.perf_counter()
+        checkpoints = None
+        if not args.keep_machine_settings:
+            # The old boost mode/governor is restoration data, not the mode we ran in.
+            identity = {k: v for k, v in result.items() if k not in ("preflight", "git_status", "machine_settings")}
+            identity["power_scheme"] = machine_state.get("scheme")
+            identity["executables"] = {system: {name: sha256(path) for name, path in group.items()}
+                                       for system, group in built.items()}
+            identity["scripts"] = {path.name: sha256(path) for path in TOOLS.glob("*.py")}
+            identity["environment"] = {k: v for k, v in os.environ.items() if k.startswith("PULSE_")}
+            identity["preflight_mode"] = (args.skip_preflight, args.qualification_preflight)
+            checkpoints = pulse_checkpoint.Coverage(args.checkpoint_dir or output / "checkpoints", output, identity)
 
         # The sample count is fixed before observing results. No optional
         # stopping, confirmation starvation or replacement of inconvenient data.
@@ -2169,6 +2245,9 @@ def run() -> int:
                 "coverage",
             )
 
+        if checkpoints and checkpoints.restored:
+            result["coverage_restored_pairs"] = checkpoints.restored
+            print(f"PULSE_COVERAGE restored_case_pairs={checkpoints.restored}", flush=True)
         confirm_changes(result, built, cases, single_cpus, multithread_cpus, iteration_cache, output,
                         args.stack_phase)
 
@@ -2181,6 +2260,8 @@ def run() -> int:
     result["elapsed_seconds"] = time.perf_counter() - started
     set_overall_verdict(result)
     write_result(output, result)
+    if checkpoints:
+        checkpoints.finish()
     print(
         f"PULSE_REPORT_READY measurement_completed={result['measurement_completed']} report={output / 'REPORT.md'}",
         flush=True,

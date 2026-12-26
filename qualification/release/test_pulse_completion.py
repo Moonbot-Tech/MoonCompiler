@@ -210,6 +210,23 @@ class CompletionContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeat grid"):
             completion.freeze_missing(raw)
 
+    def test_clean_screen_can_repeat_only_a_failed_confirmation(self):
+        raw = matrix()
+        row = next(iter(raw["cases"].values()))
+        for record in row["final"]["records"]:
+            record["derived"]["valid"] = True
+        row["final"]["valid_pairs"] = 12
+        raw["confirmation_preflight"] = {"passed": True}
+        row["confirmation"] = {"final": {"valid_pairs": 0}}
+        missing, iterations = completion.freeze_missing(raw)
+        self.assertFalse(missing)
+        self.assertEqual(len(iterations), 2)
+        row["confirmation"]["final"]["valid_pairs"] = 12
+        with self.assertRaisesRegex(ValueError, "no missing"):
+            completion.freeze_missing(raw)
+        raw["confirmation_preflight"]["passed"] = False
+        self.assertFalse(completion.freeze_missing(raw)[0])
+
     def test_valid_pair_never_replaced(self):
         raw = matrix()
         pair = [record for record in raw["cases"]["move/hot-a0-a0-n1"]["final"]["records"]
