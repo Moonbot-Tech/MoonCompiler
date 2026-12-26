@@ -71,10 +71,10 @@ Two diagnostic controls explain why a universal conclusion would be wrong:
   this quickly. That continuously active pair is not a substitute for the
   sparse, competing order-worker workload and its CPU cost.
 
-Raw runs, exact source variants and hashes:
-[`native-witness`](../../../doc-int/performance/evidence/rtl-wakeups-20261028/native-witness/).
-The baseline source in this directory is exactly the source used for the first
-six rows; the diagnostic controls retain their own sources in that evidence.
+Use [event_wake_witness.c](event_wake_witness.c) for the six baseline rows.
+For a fresh comparison record the actual wake cadence, input and acknowledgement
+counts, CPU affinity, OS version and source hash. The separate priority-boost
+and continuous ping-pong controls require their own variants.
 
 ## Additional VPS controls, 29 October 2026
 
@@ -98,8 +98,7 @@ Windows requested 16 ms and Linux 31 ms, as above. Actual work wall was
 9.08–9.15 seconds on Win-TEST, 8.50–8.53 on Stat-Server and 8.46–8.51 on Linux;
 this is similar cadence, not an identical schedule or fixed timeout count.
 All 32 native runs, including zero-background controls, passed their sequence
-and acknowledgement checks. The source SHA and per-host build/CPU/kernel
-manifests are retained with the raw runs.
+and acknowledgement checks.
 
 The original MoonBot Linux VPS has the better observed p99 than Win-TEST here.
 Windows has a better p50, approximately 4 versus 6 us on that pair. This

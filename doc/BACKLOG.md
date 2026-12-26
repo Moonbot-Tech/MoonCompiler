@@ -84,12 +84,13 @@ accepted as a general solution. See [Code placement](OPTIMIZER.md#code-placement
 
 ## Deferred small-free backlog
 
-The allocator has no idle or background drain for queued small frees. Under
-sustained contention on one size class, pools can retain storage after the live
-object population falls. The empty-pool handoff does not itself bound pending
-queues. A further repair needs a defined completion or backpressure policy and
-measurements of allocation/free latency, contention and retained memory. Merely
-processing several more pools in one slow free does not establish such a bound.
+With the default policy, queued small frees wait for subsequent allocator work.
+[Startup Compact](MEMORY_MANAGER.md#opt-in-compaction-on-win64-and-linux-x86-64)
+adds a background sweep. It skips busy arenas and retries later. Neither policy
+bounds the queue under sustained contention on one size class. A further repair
+needs a completion or backpressure policy measured against allocation latency,
+contention and retained memory. Compare both policies with the same live set
+and distinguish the idle period from continued allocation traffic.
 
 ## Address hoisting in loops with writes
 

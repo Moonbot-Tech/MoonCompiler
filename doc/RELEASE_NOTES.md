@@ -448,7 +448,7 @@ Linux applications can keep runtime function names and source lines while using
 zlib-compressed DWARF. Both standard ELF compressed sections and GNU `.zdebug_*`
 sections are supported by the RTL reader, so ordinary exception backtraces and
 `Moon.Diagnostics` use the same implementation. Compression remains an explicit
-application build step; see [Diagnostics](DIAGNOSTICS.md#optional-compression-on-linux).
+application build step; see [Diagnostics](DIAGNOSTICS.md#compression-on-linux).
 
 The reader now bounds section and record reads, rejects damaged compression data
 and prevents malformed debug metadata from trapping report generation in a loop.

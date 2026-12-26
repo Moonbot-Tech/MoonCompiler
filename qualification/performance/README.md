@@ -222,63 +222,43 @@ whole-process idle check. Linux and multithread work targets are unchanged.
 
 ## Why a row goes red with the same code
 
-The CPU does not decode a hot loop again and again: once decoded, its
-instructions sit in a small cache of decoded instructions (the "op cache",
-Zen 3: 4 K macro-ops) and the front end replays them from there. That cache
-is a shelf of **64 boxes with 8 slots each**. Which box a piece of code lands
-in is decided by nothing but its address: every 64-byte line of code goes to
-box `(address / 64) mod 64` — the line's position inside its 4 KiB page. A
-slot holds up to 8 consecutive decoded instructions of one line, and a new
-slot starts wherever the fetch *enters* the line: at the function entry, at
-the instruction after a `call` (the return lands there), at a jump target.
-So a 64-byte line with three such entry points takes three or four slots.
+A CPU can replay decoded instructions from its op cache. To look for conflicts,
+[opcache_sets.py](tools/opcache_sets.py) estimates occupancy from a profile and
+the linked image. Its Zen 3 model uses 64 sets of eight ways and groups 64-byte
+lines by their offset within a 4 KiB page. Function entries, branch targets and
+returns after calls can require multiple entries in one line. Actual packing and
+indexing depend on the CPU. The tool's `zen4` preset currently reuses the Zen 3
+parameters. Do not use its overflow threshold to diagnose Zen 4 hardware.
 
-A hot path is a handful of lines spread over several functions. Which box
-each line falls into is set by the linker, which lays functions out by their
-sizes; nothing chooses the boxes on purpose. Usually the lines spread out and
-everything fits. Sometimes three hot lines of three different functions land
-at the same page offset — the same box — and need nine slots of its eight.
-Then every iteration one of them is thrown out and fetched again through the
-decoders, then the next one, and the front end runs at decoder speed for the
-whole path: on the dictionary update case that was +20% with byte-identical
-instructions, ICFetch 100 per 1000 cycles instead of 0.3, no cache misses, no
-mispredicts. Moving *any one* of the three lines by 64 bytes — any other
-offset — made the same bytes 4% faster than the baseline. A build that
-happened to be fast (`wantprefix=false` in the handoff) was fast because a
-padding change had shifted the RTL by 64 bytes and one tenant left the box;
-the DS prefixes it was credited with cost nothing (measured in pure assembler
-on three machines: a prefix is free while the instruction stays ≤ 8 bytes).
-The full proof with the patched binaries is in
-`doc-int/experiments/prefix-lab/DICT_REGRESSION.md`.
+In a Zen 3 dictionary update experiment (256 keys, default hash), three
+hot functions shared page offset `0x6c0`. The baseline took 46.4 cycles per
+operation and the candidate 54.4. ICFetch rose from 0.31 to 100.5 per 1,000
+cycles. Removing DS prefixes while keeping instruction positions fixed left
+the cost at 53.7. Moving only `SetValue` to any of the other 63 line offsets
+gave about 44.7. Moving just the hash or lookup function to another set also
+helped. Moving the hash to another page at the same offset still cost 54.9.
+The fast build with prefixes disabled had moved the RTL by 64 bytes.
 
-What follows from that:
-
-- **One linked executable is one lottery ticket.** The same source, linked
-  with a different padding or one more unit, draws different boxes. This is
-  the "coin" of `doc/ASM_LAYOUT_RULES.md` and why Pulse measures four
-  placements of every binary (`-dPULSE_FILLER_k`): a baseline/candidate
-  ratio from one ticket each is the lottery, not the change. The family
-  estimator (`stand_ab_gate.py`) is the judge; a red single number is not.
-- **The instructions of the slow build are innocent until the boxes are
-  counted.** A red row whose disassembly is the same (or nearly) as the
-  green one is the boxes with high probability; the fix is a placement, not
-  an emitter change, and any emitter change would move the lottery again.
-- **The worst tenants are small hot functions with several `call`s in one
-  line** (a 67-byte `SetValue` with two virtual calls: entry + two return
-  addresses = three entry points, four slots) and hot loops whose head and
-  return addresses share a line. Fewer hot lines means fewer tenants: after
-  the flat dictionary path (`evidence/dictionary-flat-20260921`) the whole
-  update loop lives in two functions and its family spread fell to 0.3%.
-- Placing entry points and return addresses on purpose (a linker or
-  compiler that spreads the hot lines of one path over the boxes) is
-  possible and was not done; until then the answer to a red row is the
-  diagnostic below.
+- **Separate process variation from code placement.** The regular full
+  run starts fresh processes from copies of one image per build and varies
+  the stack phase. For a placement comparison, run
+  [pulse_family.py](../release/pulse_family.py) with `--kind aa` for a
+  control and `--kind bc` for two builds. It builds the original and three
+  `PULSE_FILLER` variants per side and runs `stand_ab_gate.py`. Check the
+  actual addresses of the hot loop and its callers in each image.
+- **Check the proposed cause.** If the instructions match, compare branch
+  misses, instruction delivery and data addresses. Move the suspected code
+  while holding the other inputs fixed. A change in timing alone cannot
+  identify an op-cache conflict.
+- **Inspect the entire call path.** In a 67-byte `SetValue` with two virtual
+  calls, a single line held the entry and two return addresses. Follow
+  indirect targets as well. After flattening the dictionary update path
+  to two functions, the measured family spread fell to 0.3%.
 
 ## A red row: first the op-cache sets, then the code
 
-Before touching the emitter or the RTL for a row that got slower with the
-same instructions (the tool uses the vendors' words: a box is a *set*, a slot
-is a *way*):
+First verify the build profile, result, input and operation count. When
+the instructions match but the timing changes, use the following controls.
 
 1. Profile the case on both sides (elevated ETW timer sampling, one run each):
 
@@ -301,20 +281,26 @@ is a *way*):
    python qualification/performance/tools/opcache_sets.py <candidate exe> --profile cand.txt --min-samples 2 --suggest
    ```
 
-   A set marked `OVERFLOW` (more estimated entries than ways) that the
-   baseline does not have is the cause; `--suggest` names the smallest
-   single-function move that clears it, `--shift SYMBOL=+64` shows the
-   occupancy after such a move. Without a profile, `--hot REGEX` marks whole
-   functions (every line, cold parts too) and `--pulse RESULT --case NAME`
-   takes the measured Pulse body with its direct callees — a first look only:
-   virtual and indirect calls are not followed.
+   `OVERFLOW` marks a set over the model's threshold. Compare both profiles.
+   `--suggest` searches for a single-function move that clears the estimated
+   overflows. `--shift SYMBOL=+64` changes the calculation only. Without a
+   profile, `--hot REGEX` includes cold lines, and `--pulse RESULT --case NAME`
+   follows only direct callees of the measured body.
 
-3. Confirm it is placement, not code: run the case through the placement
-   families (`scripts/Pulse-Family.ps1`, `-dPULSE_FILLER_k`). A collision that
-   appears in one family and not another is the address lottery; the family
-   estimator of `stand_ab_gate.py`, not the single number, accepts or rejects.
+3. Check the same case at four placements with the same SDK, then with two SDKs.
+   Use new output directories. These commands use paths relative to the repository.
 
-Exit code 1 means at least one overflowing set; `--json` writes the
+   ```text
+   python qualification/release/pulse_family.py --kind aa --candidate-toolchain sdk/B --output results/layout-aa --case hot-rtl/trystrtoint64-19
+   python qualification/release/pulse_family.py --kind bc --baseline-toolchain sdk/A --candidate-toolchain sdk/B --output results/layout-bc --case hot-rtl/trystrtoint64-19
+   ```
+
+   For a specific suspected conflict, move one function, keeping its instructions,
+   callers and data fixed apart from required displacements. Verify the linked
+   addresses and check that the counter and timing changes follow the move.
+   Record any losses in other operations too.
+
+For `opcache_sets.py` exit code 1 signals a modeled overflow. `--json` writes the
 occupancy for a side-by-side diff. `test_opcache_sets.py` holds the model's
 own negative controls (no overflow without a hot collision, cold lines of a
 hot function not counted).

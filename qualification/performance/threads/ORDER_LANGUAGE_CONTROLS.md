@@ -69,9 +69,10 @@ Sources of the wait contracts: [POSIX condition wait](https://pubs.opengroup.org
 
 Three rotated runs of each implementation and mode on CPU2, normal 50 us timer
 slack; GCC/G++ 13.3.0 `-O2`, rustc 1.97.1 `-O`. All 30 full runs passed.
-The twelve negative controls above were rejected. Raw data, build logs, hashes
-and native binaries are in
-[`order-languages/final-measured`](../../../doc-int/performance/evidence/rtl-wakeups-20261028/order-languages/final-measured/).
+The twelve negative controls above were rejected. To repeat the comparison,
+build the [C](pulse_orders_native.c), [C++](pulse_orders_cpp.cpp) and
+[Rust](pulse_orders_rust.rs) controls alongside the [Pascal program](pulse_order_workers.dpr).
+Keep the per-run work counts, checksums and timing distributions.
 
 Whole-child CPU, work wall and latency quantiles below are medians of the three
 runs. CPU brackets retain the complete range; max is the median per-run maximum,
@@ -115,6 +116,6 @@ each otherwise uncontended event wait; Rust's direct futex path avoids it.
 The separate [native event witness](EVENT_WAKE_WITNESS.md) reproduces the
 Windows/Linux sparse-latency difference without Pascal and includes a hot Linux
 counterexample. It is a latency experiment with variable timeout counts, not a
-replacement for this fixed-work CPU model. The detailed attribution, scheduler
-trace and tested policy tradeoffs are in the internal
-[repair report](../../../doc-int/performance/RTL_WAKE_REPAIR_20261028.md).
+replacement for this fixed-work CPU model. To measure sensitivity to load,
+compare the same backend first with zero background workers and then with 91.
+Keep the selected core and measured signal count fixed.
