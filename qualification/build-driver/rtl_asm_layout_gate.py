@@ -309,6 +309,27 @@ def unwind_tools(compiler: Path) -> tuple[Path, str]:
     return units, "objdump"
 
 
+def check_seh_offsets(compiler: Path, config: Path, work: Path) -> list[str]:
+    """The two assembler readers must accept the same byte offsets, including the far forms."""
+    failures = []
+    for syntax, prefix in (("intel", ""), ("att", "%")):
+        for op, reg, valid, invalid in (("savereg", "rbx", (8, 524280, 524288), (7, 14)),
+                                        ("setframe", "rbp", (16, 240), (15, 256)),
+                                        ("savexmm", "xmm6", (16, 1048560, 1048576), (15, 24))):
+            for offset in valid + invalid:
+                directive = f".seh_{op} {prefix}{reg}, {offset}"
+                source = work / "seh_offset.pas"
+                source.write_text(f"unit seh_offset; {{$asmmode {syntax}}}\ninterface\nprocedure P;\n"
+                                  "implementation\nprocedure P; assembler; nostackframe;\nasm\n"
+                                  f"{directive}\n.seh_endprologue\nnop\nend;\nend.\n", encoding="ascii")
+                p = subprocess.run([compiler, "-n", f"@{config}", "-B", source], cwd=work,
+                                   capture_output=True, text=True, timeout=30)
+                log = p.stdout + p.stderr
+                if (p.returncode == 0) != (offset in valid) or (p.returncode and "Invalid offset value" not in log):
+                    failures.append(f"{syntax} {directive} unexpected exit {p.returncode}: {log[-400:]}")
+    return failures
+
+
 def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> list[str]:
     """The unwind contract of every routine of the toolchain and of the probe's build, after the
     fixture shows the check sees what it has to (module docstring)."""
@@ -318,6 +339,8 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
         os.environ["OBJDUMP"] = objdump
         fixture = work / "unwind-fixture"
         fixture.mkdir(parents=True)
+        if os.name == "nt":
+            failures += check_seh_offsets(compiler, config, fixture)
         result = subprocess.run([str(compiler), "-n", f"@{config}", "-O3", f"-FE{fixture}", f"-FU{fixture}",
                                  str(UNWIND_FIXTURE)], capture_output=True, text=True, timeout=300, cwd=fixture)
         objects = sorted(fixture.glob("unwind_fixture.o"))
