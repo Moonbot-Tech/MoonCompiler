@@ -440,6 +440,7 @@ unit cgobj;
              @param(usedinproc Registers which are used in the code of this routine)
           }
           procedure g_save_registers(list:TAsmList);virtual;
+          procedure align_mm_save(var ref: treference);
           {# This routine is called when generating the code for the exit point
              of a routine. It should restore all registers which were previously
              saved in @var(g_save_standard_registers).
@@ -2738,6 +2739,17 @@ implementation
 *****************************************************************************}
 
 
+    procedure tcg.align_mm_save(var ref: treference);
+      var
+        mask: asizeint;
+      begin
+        mask:=tcgsize2size[OS_VECTOR]-1;
+        { Round towards higher addresses even for negative frame offsets.
+          A signed mod can otherwise skip a whole vector and overlap locals. }
+        ref.offset:=(ref.offset+mask) and not mask;
+      end;
+
+
     procedure tcg.g_save_registers(list:TAsmList);
       var
         href : treference;
@@ -2808,8 +2820,7 @@ implementation
 
             if uses_registers(R_MMREGISTER) then
               begin
-                if (href.offset mod tcgsize2size[OS_VECTOR])<>0 then
-                  inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset mod tcgsize2size[OS_VECTOR]));
+                align_mm_save(href);
 
                 for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
                   begin
@@ -2873,8 +2884,7 @@ implementation
 
         if uses_registers(R_MMREGISTER) then
           begin
-            if (href.offset mod tcgsize2size[OS_VECTOR])<>0 then
-              inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset mod tcgsize2size[OS_VECTOR]));
+            align_mm_save(href);
 
             for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
               begin

@@ -12695,6 +12695,9 @@ begin
 end;
 
 {$I mega_atomic_address.inc}
+{$if defined(MOONCOMPILER_FULLVERSION) and defined(CPUX86_64)}
+{$I mega_xmm_save.inc}
+{$ifend}
 {$I mega_breadth.inc}
 {$I mega_modern_breadth.inc}
 
@@ -12917,6 +12920,9 @@ begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow,
     exUnderflow, exPrecision]);
 
+  {$if defined(MOONCOMPILER_FULLVERSION) and defined(CPUX86_64)}
+  RunXmmSaves;
+  {$ifend}
   RuntimeWorker := TBackgroundWorker.Create(RuntimeSeed);
   try
     RuntimeWorker.Start;
