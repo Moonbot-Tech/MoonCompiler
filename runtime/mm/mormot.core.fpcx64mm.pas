@@ -2657,9 +2657,21 @@ asm
         mov     [rsp + 40], r11
         {$else}
         push    rsi
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 16
+        {$endif}
         push    rdi
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 24
+        {$endif}
         push    r10
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 32
+        {$endif}
         push    r11
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 40
+        {$endif}
         {$endif MSWINDOWS}
         mov     dummy, MediumBlockPoolSizeMem
         call    OsAllocMedium // mmap() is usually very fast
@@ -2668,9 +2680,21 @@ asm
         mov     r10, [rsp + 32]
         {$else}
         pop     r11
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 32
+        {$endif}
         pop     r10
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 24
+        {$endif}
         pop     rdi
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 16
+        {$endif}
         pop     rsi
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 8
+        {$endif}
         {$endif MSWINDOWS}
         mov     qword ptr [r10].TMediumBlockInfo.Prefetch, rax
 @s2:    mov     byte ptr [r10].TMediumBlockInfo.PrefetchLocked, false
@@ -4229,7 +4253,14 @@ asm
         mov     [rsp + 32], rdx
         {$else}
         push    rbx
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 16
+        .cfi_offset rbx, -16
+        {$endif}
         push    rdx // save blocksize
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 24
+        {$endif}
         {$endif MSWINDOWS}
         mov     rbx, rdx
         mov     r11, rcx
@@ -4388,7 +4419,14 @@ asm
         ret
         {$else}
         pop     rax // medium block size
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 16
+        {$endif}
         pop     rbx
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 8
+        .cfi_restore rbx
+        {$endif}
         {$endif MSWINDOWS}
 end;
 
@@ -4606,8 +4644,14 @@ asm     // P = rcx on Windows, P = rdi on SystemV
         db      $3E, $3E, $3E
         movzx   eax, word ptr [rsi].TSmallBlockType.BlockSize
         push    rax
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 16
+        {$endif}
         call    FreeMediumBlock
         pop     rax
+        {$ifdef LINUX}
+        .cfi_def_cfa_offset 8
+        {$endif}
         ret
         {$else}
         // FirstFreeBlock=nil means it is the sequential feed pool with a single block

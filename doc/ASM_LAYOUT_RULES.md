@@ -429,14 +429,13 @@ mismatches fail the check.
 
 Before scanning the SDK the gate compiles
 `qualification/performance/tools/unwind_fixture.pas`, whose `Bad*` routines
-the check has to report and whose `Good*` ones it may not. Three things are
-let through by name: `fpc_longjmp`, which gives up its frame on purpose; the
-Linux process entry and exit stubs (`si_c`, `si_g`, `si_prc`), which lie
-under `PASCALMAIN` - its FDE marks the return address undefined, so no unwind
-passes them; and three routines of the bundled memory manager whose Linux
-paths push without CFI (`LockMediumBlocks`, `FreeMediumBlock`, `_FreeMem`):
-the manager is MoonORMot's, `runtime/mm` its byte copy, and their repair
-belongs there.
+the check has to report and whose `Good*` ones it may not.
+
+All three handwritten Linux allocator paths are checked, including the nested
+call from `_FreeMem` to `FreeMediumBlock` and the prefetch in `LockMediumBlocks`.
+The only named exceptions are `fpc_longjmp`, which deliberately switches frames,
+and the Linux process entry and exit stubs (`si_c`, `si_g`, `si_prc`) below
+`PASCALMAIN`, whose FDE marks the return address undefined.
 
 The scanner cannot infer every missing declaration or follow arbitrary
 pointer aliases and indirect branches. Mega independently checks the

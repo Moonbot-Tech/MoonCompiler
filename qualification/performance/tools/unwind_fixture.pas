@@ -21,6 +21,8 @@ procedure BadAllocSilent;
 procedure BadPushEarly;
 {$ifdef LINUX}
 procedure BadPushUntold;
+procedure BadPushPremature;
+procedure BadPushStale;
 {$endif}
 procedure GoodMov;
 procedure BadMovEarly;
@@ -145,6 +147,28 @@ procedure BadPushUntold; assembler; nostackframe;
 asm
   push rbx
   .cfi_def_cfa_offset 16
+  xor ebx, ebx
+  pop rbx
+  .cfi_def_cfa_offset 8
+end;
+
+{ The CFA is correct throughout. Only the register rule is misplaced. }
+procedure BadPushPremature; assembler; nostackframe;
+asm
+  .cfi_offset rbx, -16
+  push rbx
+  .cfi_def_cfa_offset 16
+  xor ebx, ebx
+  pop rbx
+  .cfi_restore rbx
+  .cfi_def_cfa_offset 8
+end;
+
+procedure BadPushStale; assembler; nostackframe;
+asm
+  push rbx
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbx, -16
   xor ebx, ebx
   pop rbx
   .cfi_def_cfa_offset 8

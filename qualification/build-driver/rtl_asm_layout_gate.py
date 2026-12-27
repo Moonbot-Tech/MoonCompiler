@@ -86,12 +86,6 @@ UNWIND_ALLOWED = {
     # address undefined, so no unwind passes them; a walk starts inside them only while the
     # process starts or exits (_start has no return address at all)
     r"^SI_(C|G|PRC)_\$\$_": "process entry and exit stubs under the outermost frame",
-    # MoonORMot's memory manager: runtime/mm is its byte copy, and the repair belongs to MoonORMot.
-    # Its Linux paths push without CFI: LockMediumBlocks around OsAllocMedium, FreeMediumBlock
-    # (rbx and the block size), _FreeMem around its call of FreeMediumBlock.  Named one by one:
-    # a new silent frame of the manager fails the gate.
-    r"^MORMOT\.CORE\.FPCX64MM_\$\$_(LOCKMEDIUMBLOCKS\$LONGWORD|FREEMEDIUMBLOCK\$POINTER\$POINTER"
-    r"\$\$QWORD|_FREEMEM\$POINTER\$\$QWORD)$": "MoonORMot's manager, pending its repair there",
 }
 
 # routine pattern -> (rule-4 ceiling Win64, Linux, short loops off a line Win64, Linux)
@@ -352,7 +346,7 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
                "BADMOVSLOT", "BADMOVLOCAL", "BADMOVRELOAD", "BADMOVBRANCH"}
         good = {"GOODLEAF", "GOODPUSH", "GOODALLOC", "GOODPUSHATT", "GOODMOV"}
         if os.name != "nt":
-            bad.update({"BADPUSHUNTOLD", "BADMOVRELEASED", "BADMOVRETIRED"})
+            bad.update({"BADPUSHUNTOLD", "BADPUSHPREMATURE", "BADPUSHSTALE", "BADMOVRELEASED", "BADMOVRETIRED"})
             good.add("GOODREDZONE")
         else:
             bad.add("BADMOVUNTOLD")
@@ -365,6 +359,8 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
             return failures
         # the probe's own objects only: the unit rebuilds and the fixture lie in directories below
         probe_objects = [str(o) for o in sorted(probe_dir.glob("*.o"))]
+        if not any(Path(obj).name.lower() == "mormot.core.fpcx64mm.o" for obj in probe_objects):
+            failures.append("the probe did not emit the bundled memory manager object")
         failing, excused, count, epilogues = unwind_frames.scan([str(units), *probe_objects],
                                                                  list(UNWIND_ALLOWED), os.cpu_count() or 1)
         print(f"unwind: {count} objects, {len(excused)} routines let through by name, "

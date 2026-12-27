@@ -763,12 +763,11 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
                             found.append(f"+{offset:#x}: CFA rsp+{value}, the routine is at rsp+{8 + depth}")
                     if DWARF_REGS[reg] == "rbp" and state[2] is not None and value != 8 + state[2]:
                         problems.append(f"+{offset:#x}: CFA rbp+{value}, expected rbp+{8 + state[2]}")
-                    if slots and depth is not None:
+                    if (slots or pushed) and depth is not None:
                         for r, (kind, addr) in row[2].items():
                             if (kind == "c" and r < len(DWARF_REGS) and addr < -8 - depth and
-                                    (DWARF_REGS[r], addr) in slots and
                                     ((DWARF_REGS[r], addr) not in walk.red_zone or addr < -136 - depth)):
-                                problems.append(f"+{offset:#x}: {DWARF_REGS[r]} described below rsp after release")
+                                problems.append(f"+{offset:#x}: {DWARF_REGS[r]} described below rsp outside its lifetime")
                     for register, at in saved:
                         rule = row[2].get(DWARF_REGS.index(register))
                         if rule != ("c", -(8 + at)):
