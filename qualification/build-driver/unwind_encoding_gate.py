@@ -76,6 +76,12 @@ asm
   pxor %xmm6, %xmm6
 end;
 {$stackframes on}
+procedure SavedGpr; public name 'SavedGpr';
+begin
+  asm
+    xorq %rbx, %rbx
+  end ['RBX'];
+end;
 procedure SavedViaRbp; ms_abi_default; public name 'SavedViaRbp';
 begin
   VolatileTarget;
@@ -88,9 +94,9 @@ end;
 begin
 """
     source += ''.join(f'Adv{distance};\n' for distance in distances)
-    source += 'SavedRegister; SavedViaRbp; SavedViaRsp; Halt(0); end.\n'
+    source += 'SavedRegister; SavedGpr; SavedViaRbp; SavedViaRsp; Halt(0); end.\n'
     rows = []
-    for label, flags in [('small', []), ('large', ['-Xa']), ('external', ['-Aas'])]:
+    for label, flags in [('small', []), ('size', ['-Os']), ('large', ['-Xa']), ('external', ['-Aas'])]:
         work = out / ('cfa-' + label)
         work.mkdir()
         (work / 'CfaEncoding.dpr').write_text(source)
@@ -127,6 +133,33 @@ begin
         assert 'DW_CFA_restore: r3 (rbx)' in saved, saved
         assert 'DW_CFA_offset_extended' not in saved and 'DW_CFA_restore_extended' not in saved, saved
         # A handler can restore its own registers and mask a broken inner FDE.
+        addr, = re.findall(r'^([0-9a-f]+) [tT] SavedGpr$', symbols, re.M)
+        start = int(addr, 16)
+        frame = fdes[start]
+        listing = run(['objdump', '-d', '-Mintel', '--no-show-raw-insn', f'--start-address={start}',
+                       f'--stop-address={start + frame["size"]}', exe], work, 'gpr.log')
+        # The sample PC denotes the next instruction, even at the store and the final RET.
+        code = [(int(pc, 16), op) for pc, op in re.findall(r'^\s*([a-f0-9]+):\s*(.+)$', listing, re.M)]
+        pc = start
+        slot = None
+        live = {}
+        for line in frame['body'].splitlines():
+            if m := re.search(r'DW_CFA_advance_loc\d*: \d+ to ([0-9a-f]+)', line):
+                pc = int(m[1], 16)
+            elif m := re.search(r'DW_CFA_offset: r3 \(rbx\) at cfa(-\d+)', line):
+                slot = int(m[1])
+            elif 'DW_CFA_restore: r3 (rbx)' in line:
+                slot = None
+            live[pc] = slot
+        save, = [i for i, (_, op) in enumerate(code) if re.match(r'mov\s+QWORD PTR \[rbp-0x8\],rbx$', op)]
+        load, = [i for i, (_, op) in enumerate(code) if re.match(r'mov\s+rbx,QWORD PTR \[rbp-0x8\]$', op)]
+        assert save + 1 < load and code[-1][1].strip() == 'ret', listing
+        for i, (pc, op) in enumerate(code):
+            value = live[max(a for a in live if a <= pc)]
+            if i <= save or i > load + 1:
+                assert value is None, (label, op, value, frame)
+            elif i <= load:
+                assert value == -24, (label, op, value, frame)
         for name in ('SavedViaRbp', 'SavedViaRsp'):
             addr, = re.findall(r'^([0-9a-f]+) [tT] ' + name + r'$', symbols, re.M)
             body = fdes[int(addr, 16)]['body']

@@ -3810,11 +3810,11 @@ unit cgx86;
         else
           begin
 {$if defined(x86_64)}
+            { RBP still defines the CFA up to and including the POP. }
             list.Concat(taicpu.op_reg_reg(A_MOV,S_Q,NR_RBP,NR_RSP));
-            current_asmdata.asmcfi.cfa_def_cfa_register(list,NR_RSP);
             list.Concat(taicpu.op_reg(A_POP,S_Q,NR_RBP));
             current_asmdata.asmcfi.cfa_restore(list,NR_RBP);
-            current_asmdata.asmcfi.cfa_def_cfa_offset(list,8);
+            current_asmdata.asmcfi.cfa_def_cfa(list,NR_RSP,8);
 {$elseif defined(i386)}
             current_asmdata.asmcfi.cfa_def_cfa_register(list,NR_ESP);
             list.Concat(taicpu.op_reg_reg(A_MOV,S_L,NR_EBP,NR_ESP));

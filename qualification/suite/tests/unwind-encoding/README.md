@@ -1,7 +1,7 @@
 # Linux x86-64 unwind encoding regression
 
 These tests preserve the compact unwind encoding contract. They require a built
-candidate SDK, Python 3 and GNU binutils (`readelf`, `nm`, `ld`). No Python packages
+candidate SDK, Python 3 and GNU binutils (`readelf`, `nm`, `ld`, `objdump`). No Python packages
 or machine-specific paths are required. Each results directory must be new.
 
 The ordinary fast gate:
@@ -16,6 +16,11 @@ python3 qualification/build-driver/unwind_encoding_gate.py \
 `--config` is optional when the compiler finds its installed configuration.
 When supplied, paths and includes must be valid for that compiler invocation,
 just as for the other build-driver gates.
+
+For the compiler-generated GPR-only frame, the gate compares the linked
+instructions against the actual FDE rows from entry through RET, including
+the size-optimized LEAVE variant and the external assembler. Separate RBP
+and RSP frames verify the ten XMM save locations for Microsoft ABI calls.
 
 It checks two named functions independently through `nm` and `readelf`: a frame
 without LSDA must use `zR` and have no LSDA slot; a frame with cleanup must use

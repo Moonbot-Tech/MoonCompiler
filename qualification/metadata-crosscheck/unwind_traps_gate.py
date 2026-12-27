@@ -40,14 +40,15 @@ def main():
         functions = {}
         for i in range(1, len(blocks), 3):
             address, name, body = blocks[i:i+3]
-            for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditAnchor'):
+            for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditAnchor', 'AuditGpr'):
                 if ('$$_'+label.upper()) in name:
                     rows = [(int(a, 16), asm.strip()) for a, asm in re.findall(r'(?m)^\s*([0-9a-f]+):\s+(\S[^\n]*)', body)]
                     functions[label] = {'start': int(address, 16), 'end': int(blocks[i+3], 16), 'rows': rows}
-        assert len(functions) == 4, functions
+        assert len(functions) == 5, functions
         anchor = functions['AuditAnchor']
         rows = []
-        for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle'):
+        chain_to_anchor = ['AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditAnchor']
+        for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditGpr'):
             for pc, instruction in functions[label]['rows']:
                 if instruction.startswith(('add    %al,', 'nop')):
                     continue
@@ -57,12 +58,15 @@ def main():
                 if p.returncode == 0:
                     ips = [int(s, 16) for s in p.stdout.split('ERROR=')[1].split()[1:]]
                     chain = [next((name for name, span in functions.items() if span['start'] <= ip < span['end']), '?') for ip in ips]
-                    expected = ['AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditAnchor'] if label == 'AuditLeaf' else ['AuditEH', 'AuditMiddle', 'AuditAnchor'] if label == 'AuditEH' else ['AuditMiddle', 'AuditAnchor']
+                    expected = (['AuditGpr', '?', 'AuditAnchor'] if label == 'AuditGpr'
+                                else chain_to_anchor[chain_to_anchor.index(label):])
                     row['valid_chain'] = chain[:len(expected)] == expected
                     row['chain'] = chain
                 rows.append(row)
-        for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle'):
+        for label in ('AuditLeaf', 'AuditEH', 'AuditMiddle', 'AuditGpr'):
             covered = [r for r in rows if r['function'] == label and r['returncode'] in (0,1)]
+            if label == 'AuditGpr':
+                assert any(re.match(r'mov\s+%rbx,-0x[0-9a-f]+\(%rbp\)', r['instruction']) for r in covered), covered
             assert covered and any(r['instruction'].startswith('ret') for r in covered), (label, covered)
             assert any(int(r['pc'],16) == functions[label]['start'] for r in covered), label
             if '-O-' in opt.split(',') and '-Os' in opt.split(','):

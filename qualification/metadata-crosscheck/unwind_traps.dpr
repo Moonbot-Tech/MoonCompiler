@@ -7,6 +7,7 @@ function audit_setup(Lo, Hi: PtrUInt; Negative: Integer): Integer; cdecl; extern
 function audit_arm(Address: PtrUInt): Integer; cdecl; external;
 function audit_finish: Integer; cdecl; external;
 procedure audit_observe(Value:Pointer); cdecl; external;
+function audit_call(Target: Pointer): Integer; cdecl; external;
 
 var
   Sum: Int64;
@@ -51,8 +52,18 @@ begin
     Sum := Sum + AuditEH(I);
 end;
 
+{$push}{$stackframes on}{$asmmode intel}
+procedure AuditGpr; cdecl; public name 'AuditGpr';
+begin
+  asm
+    xor ebx, ebx
+  end ['RBX'];
+end;
+{$pop}
+
 procedure AuditAnchor; cdecl; public name 'AuditAnchor';
 begin
+  If audit_call(@AuditGpr) <> 1 then Halt(97);
   AuditMiddle;
   Sum := Sum xor $345;
 end;

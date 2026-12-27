@@ -470,17 +470,10 @@ unit cgcpu;
                (tf_use_psabieh in target_info.flags) and
                (pi_has_saved_regs in current_procinfo.flags) then
               begin
-                { With an RBP frame, the generic register saver stores
-                  nonvolatile registers in the local area instead of pushing
-                  them.  PSABI unwinding must know those slots: otherwise a
-                  landing pad restores the register value used inside the
-                  unwound callee into its caller. }
-                { For mixed and noreturn frames, publish both sets of
-                  locations only after the generic saves have executed. }
-                if (xmmsize<>0) or (po_noreturn in current_procinfo.procdef.procoptions) then
-                  templist:=TAsmList.Create
-                else
-                  templist:=list;
+                { The generic RBP stores leave the registers intact. Publish
+                  the slots together after the last store, also for GPR-only
+                  frames: a stack sample can stop on the store itself. }
+                templist:=TAsmList.Create;
                 href:=current_procinfo.save_regs_ref;
                 for r:=low(regs_to_save_int) to high(regs_to_save_int) do
                   if regs_to_save_int[r] in rg[R_INTREGISTER].used_in_proc then
@@ -501,11 +494,8 @@ unit cgcpu;
                           inc(href.offset,tcgsize2size[OS_VECTOR]);
                         end;
                   end;
-                if templist<>list then
-                  begin
-                    current_procinfo.aktproccode.insertlistafter(current_procinfo.endprologue_ai,templist);
-                    templist.free;
-                  end;
+                current_procinfo.aktproccode.insertlistafter(current_procinfo.endprologue_ai,templist);
+                templist.free;
               end;
           end;
 
@@ -645,16 +635,21 @@ unit cgcpu;
                   end
                 else
                   begin
-                    { Stop referencing the slots before releasing the frame. }
+                    { LEAVE releases the slots and pops RBP in one step.
+                      Share its CFI row. With MOV/POP the slots must already
+                      be retired when execution reaches the POP. }
+                    if UseLeave then
+                      generate_leave(list);
                     if (tf_use_psabieh in target_info.flags) and
-                       (current_procinfo.saved_regs_mm<>[]) then
+                       (pi_has_saved_regs in current_procinfo.flags) then
                       begin
                         for r in current_procinfo.saved_regs_int do
                           current_asmdata.asmcfi.cfa_restore(list,newreg(R_INTREGISTER,r,R_SUBWHOLE));
                         for r in current_procinfo.saved_regs_mm do
                           current_asmdata.asmcfi.cfa_restore(list,newreg(R_MMREGISTER,r,R_SUBMMWHOLE));
                       end;
-                    generate_leave(list);
+                    if not UseLeave then
+                      generate_leave(list);
                   end;
                 list.concat(tai_regalloc.dealloc(current_procinfo.framepointer,nil));
               end;

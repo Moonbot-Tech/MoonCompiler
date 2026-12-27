@@ -62,6 +62,12 @@ the original instruction. Recovered addresses must identify every expected
 caller in order: Leaf -> EH -> Middle -> Anchor, or the corresponding full
 suffix. The runtime checksum and exactly three managed cleanups must also hold.
 
+An independent path goes from AuditAnchor through a C caller to AuditGpr.
+The caller holds a known value in RBX. For each reached instruction of AuditGpr
+the handler checks the reconstructed caller's RBX as well as its IP. Checking
+only IP misses a save rule that starts on the MOV itself. The caller also
+checks RBX after the normal return.
+
 All reached instructions are tested, including entry, stack/CFA changes and
 return. Cold branches that the fixed inputs do not execute are recorded as
 unreached rather than counted as passed. Entry and return are mandatory for

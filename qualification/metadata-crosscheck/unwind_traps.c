@@ -21,6 +21,19 @@ static unsigned char saved_byte;
 static uintptr_t anchor_start, anchor_end;
 static volatile sig_atomic_t fired, found, error, depth, truncated;
 static uintptr_t frames[128];
+static volatile sig_atomic_t checking_rbx;
+#define CALLER_RBX 0x12345678abcdefUL
+
+/* Force an independently known value across the Pascal call. */
+int audit_call(void (*target)(void)) {
+  register unsigned long value __asm__("rbx") = CALLER_RBX;
+  checking_rbx = 1;
+  __asm__ volatile("" : "+r"(value));
+  target();
+  __asm__ volatile("" : "+r"(value));
+  checking_rbx = 0;
+  return value == CALLER_RBX;
+}
 
 static void trap(int sig, siginfo_t *info, void *context) {
   (void)sig; (void)info;
@@ -38,6 +51,13 @@ static void trap(int sig, siginfo_t *info, void *context) {
     status = get_reg(cursor, 16, &ip);
     if (status < 0 || !ip) break;
     frames[depth++] = ip;
+    if (checking_rbx && depth == 2) {
+      unsigned long rbx;
+      if (get_reg(cursor, 3, &rbx) < 0 || rbx != CALLER_RBX) {
+        error = 97;
+        return;
+      }
+    }
     if (ip >= anchor_start && ip < anchor_end) found = 1;
     if (truncated || depth == 128) break;
     status = step_cursor(cursor);
