@@ -1,3 +1,18 @@
+# MoonCompiler 2.6.12
+
+- Fixed x86-64 stack slots that could overlap local variables and corrupt
+  the caller's XMM registers even when the function returned the correct result.
+  This also affects calls across Microsoft and System V ABIs and unwinding
+  through routines that exit by raising an exception.
+- Linux stack traces now use the correct register locations throughout
+  function entry and exit and inside the bundled memory manager.
+- The Win64 Intel assembler accepts correctly aligned `.seh_savereg` and
+  `.seh_setframe` offsets and rejects misaligned values.
+- Update MoonORMot to version 20 or newer. Rebuild all units, applications
+  and shared libraries from source to get the register and unwind fixes.
+
+---
+
 # MoonCompiler 2.6.11
 
 - Delphi-mode integer expressions preserve the intended width and sign through
