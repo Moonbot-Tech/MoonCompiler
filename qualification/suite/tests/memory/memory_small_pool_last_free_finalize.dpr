@@ -11,7 +11,7 @@ uses
 type
   TFreeThread = class(TThread)
   private
-    FPointer: pointer;
+    FPointer, FInfo: pointer;
     FFreedSize: PtrUInt;
   protected
     procedure Execute; override;
@@ -28,7 +28,14 @@ end;
 
 procedure TFreeThread.Execute;
 begin
-  FFreedSize := _FreeMem(FPointer);
+  // Thread startup itself can allocate from this arena. Simulate contention only for the free.
+  FInfo := Fpcx64mmTestSmallMediumInfo(FPointer);
+  Fpcx64mmTestLockMediumInfo(FInfo, true);
+  try
+    FFreedSize := _FreeMem(FPointer);
+  finally
+    Fpcx64mmTestLockMediumInfo(FInfo, false);
+  end;
 end;
 
 const
@@ -38,7 +45,7 @@ const
 var
   Pointers: array[0..MaxPointers - 1] of pointer;
   Count, I: integer;
-  P, Extra, Pool, FirstPool, Info, Pending: pointer;
+  P, Extra, Pool, FirstPool, Pending: pointer;
   Flags: PtrUInt;
   Worker: TFreeThread;
 begin
@@ -71,22 +78,15 @@ begin
   for I := 0 to Count - 2 do
     _FreeMem(Pointers[I]);
 
-  P := Pointers[Count - 1];
-  Info := Fpcx64mmTestSmallMediumInfo(P);
-  Worker := TFreeThread.Create(P);
+  Worker := TFreeThread.Create(Pointers[Count - 1]);
   try
-    Fpcx64mmTestLockMediumInfo(Info, true);
-    try
-      Worker.Start;
-      Worker.WaitFor;
-    finally
-      Fpcx64mmTestLockMediumInfo(Info, false);
-    end;
+    Worker.Start;
+    Worker.WaitFor;
     If Worker.FatalException <> nil then
       raise Exception.Create('free worker failed');
     If Worker.FreedSize = 0 then
       raise Exception.Create('free worker returned zero');
-    Pending := Fpcx64mmTestMediumInfoLastFree(Info);
+    Pending := Fpcx64mmTestMediumInfoLastFree(Worker.FInfo);
     If Pending <> FirstPool then
       raise Exception.Create('expected pending small-pool medium block');
     Flags := Fpcx64mmTestBlockFlags(Pending);

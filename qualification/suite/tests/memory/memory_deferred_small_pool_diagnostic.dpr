@@ -5,13 +5,20 @@ uses mormot.core.fpcx64mm,
   Classes, SysUtils;
 type
   TFreeThread = class(TThread)
-    P: Pointer;
+    P, Info: Pointer;
     Freed: PtrUInt;
     procedure Execute; override;
   end;
 procedure TFreeThread.Execute;
 begin
-  Freed := FreeMem(P);
+  // Thread startup itself can allocate from this arena. Simulate contention only for the free.
+  Info := Fpcx64mmTestSmallMediumInfo(P);
+  Fpcx64mmTestLockMediumInfo(Info, true);
+  try
+    Freed := FreeMem(P);
+  finally
+    Fpcx64mmTestLockMediumInfo(Info, false);
+  end;
 end;
 procedure Require(B: Boolean; const S: string);
 begin
@@ -52,19 +59,13 @@ begin
   Require(Count > 1, 'insufficient blocks');
   for I := 0 to Count - 2 do
     FreeMem(Pointers[I]);
-  P := Pointers[Count - 1];
-  Info := Fpcx64mmTestSmallMediumInfo(P);
   Worker := TFreeThread.Create(true);
-  Worker.P := P;
-  Fpcx64mmTestLockMediumInfo(Info, true);
-  try
-    Worker.Start;
-    Worker.WaitFor;
-  finally
-    Fpcx64mmTestLockMediumInfo(Info, false);
-  end;
+  Worker.P := Pointers[Count - 1];
+  Worker.Start;
+  Worker.WaitFor;
   Require(Worker.FatalException = nil, 'free worker exception');
   Require(Worker.Freed <> 0, 'zero free size');
+  Info := Worker.Info;
   Pending := Fpcx64mmTestMediumInfoLastFree(Info);
   Require(Pending = FirstPool, 'wrong pending pool');
   Flags := Fpcx64mmTestBlockFlags(Pending);
