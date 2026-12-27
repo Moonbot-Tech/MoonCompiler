@@ -11,6 +11,21 @@ begin
   Slot := $1122334455667788;
 end;
 
+function XmmFloat(I: Int64): Double; ms_abi_default; noinline;
+begin
+  Result := I;
+end;
+
+{ Inline asm forces a frame pointer. Keep the first Double alive across a
+  second call in plain Pascal to exercise RSP-relative saves as well. }
+function XmmNoAsm: Int64; ms_abi_default; noinline;
+begin
+  if XmmFloat(2) + XmmFloat(3) = 5 then
+    Result := $1122334455667788
+  else
+    Result := 0;
+end;
+
 function XmmOne: Int64; ms_abi_default; noinline;
 var
   X, Y: Int64;
@@ -182,6 +197,7 @@ begin
     Expected[I, 0] := $1234567800000000 + I;
     Expected[I, 1] := $7654321000000000 + I;
   end;
+  Probe(@XmmNoAsm, 'abi-no-asm');
   Probe(@XmmOne, 'abi-one');
   Probe(@XmmMany, 'abi-many');
   {$ifdef win64}
