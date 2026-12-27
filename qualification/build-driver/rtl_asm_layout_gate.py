@@ -346,8 +346,9 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
                "BADMOVSLOT", "BADMOVLOCAL", "BADMOVRELOAD", "BADMOVBRANCH"}
         good = {"GOODLEAF", "GOODPUSH", "GOODALLOC", "GOODPUSHATT", "GOODMOV"}
         if os.name != "nt":
-            bad.update({"BADPUSHUNTOLD", "BADPUSHPREMATURE", "BADPUSHSTALE", "BADMOVRELEASED", "BADMOVRETIRED"})
-            good.add("GOODREDZONE")
+            bad.update({"BADPUSHUNTOLD", "BADPUSHPREMATURE", "BADPUSHSTALE", "BADPUSHCALL", "BADPUSHSTORE",
+                        "BADPUSHREUSE", "BADMOVRELEASED", "BADMOVRETIRED"})
+            good.update({"GOODREDZONE", "GOODPOPREDZONE"})
         else:
             bad.add("BADMOVUNTOLD")
         missed, wrong = sorted(bad - named), sorted(named - bad)

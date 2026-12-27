@@ -23,6 +23,10 @@ procedure BadPushEarly;
 procedure BadPushUntold;
 procedure BadPushPremature;
 procedure BadPushStale;
+procedure BadPushCall;
+procedure BadPushStore;
+procedure BadPushReuse;
+procedure GoodPopRedZone;
 {$endif}
 procedure GoodMov;
 procedure BadMovEarly;
@@ -171,6 +175,68 @@ asm
   .cfi_offset rbx, -16
   xor ebx, ebx
   pop rbx
+  .cfi_def_cfa_offset 8
+  mov [rsp-8], rdi
+end;
+
+procedure BadPushCall; assembler; nostackframe;
+asm
+  push rbp
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbp, -16
+  push rbx
+  .cfi_def_cfa_offset 24
+  .cfi_offset rbx, -24
+  pop rbx
+  .cfi_def_cfa_offset 16
+  call GoodLeaf
+  .cfi_restore rbx
+  pop rbp
+  .cfi_restore rbp
+  .cfi_def_cfa_offset 8
+end;
+
+procedure BadPushStore; assembler; nostackframe;
+asm
+  push rbx
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbx, -16
+  mov [rsp+4], edi
+  pop rbx
+  .cfi_restore rbx
+  .cfi_def_cfa_offset 8
+end;
+
+procedure BadPushReuse; assembler; nostackframe;
+asm
+  push rbx
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbx, -16
+  pop rbx
+  .cfi_def_cfa_offset 8
+  push rdi
+  .cfi_def_cfa_offset 16
+  nop
+  .cfi_restore rbx
+  pop rdi
+  .cfi_def_cfa_offset 8
+end;
+
+{ GCC leaves both register rules in force through the return. }
+procedure GoodPopRedZone; assembler; nostackframe;
+asm
+  push rbp
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbp, -16
+  push rbx
+  .cfi_def_cfa_offset 24
+  .cfi_offset rbx, -24
+  pop rbx
+  .cfi_def_cfa_offset 16
+  shl rax, 1
+  and eax, edx
+  test eax, eax
+  pop rbp
   .cfi_def_cfa_offset 8
 end;
 {$endif}

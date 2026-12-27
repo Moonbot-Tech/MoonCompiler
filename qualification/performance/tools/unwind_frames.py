@@ -342,7 +342,7 @@ def check_slots(walk: Walk, slots: dict[tuple[str, int], int], rows: list | None
     """Direct MOV saves in an ordinary entry. Both formats use the caller's pre-call rsp as zero.
     A group may be published together after the last store. A local, including one whose address
     escapes through LEA, must not occupy even the upper bytes of a saved vector."""
-    if not slots or walk.start_depth:
+    if walk.start_depth or (not slots and rows is None):
         return []
     stored = {}
     loads = {}
@@ -351,7 +351,7 @@ def check_slots(walk: Walk, slots: dict[tuple[str, int], int], rows: list | None
         state = walk.states.get(insn.offset)
         if state is None:
             continue
-        depth, _, rbp, _ = state
+        depth, saved, rbp, _ = state
         if insn.mnemonic == "lea" and insn.args[0] == "rsp":
             continue
         for i, arg in enumerate(insn.args):
@@ -363,6 +363,10 @@ def check_slots(walk: Walk, slots: dict[tuple[str, int], int], rows: list | None
                 continue
             addr = int(disp or "0", 0) - origin - 8
             size = WIDTH.get(width, 1)
+            if rows and i == 0 and insn.mnemonic.removeprefix("v") in SAVE_MOVES:
+                for reg, at in saved:
+                    if addr < -at and addr + size > -at - 8:
+                        problems.append(f"+{insn.offset:#x}: {arg} overwrites pushed {reg} at CFA{-at - 8:+}")
             for key, published in slots.items():
                 reg, slot = key
                 length = 16 if reg.startswith("xmm") else 8
@@ -694,6 +698,28 @@ def elf_fdes(elf: Elf) -> list[tuple[int, int, int, list]]:
     return result
 
 
+def popped_red_zone(walk: Walk, pc: int, reg: str, addr: int) -> bool:
+    """GCC can retain a PUSH rule after the matching POP. The saved bytes survive
+    in the SysV red zone through a straight-line epilogue, but not across a call
+    or reuse of the slot. As for MOV saves, indirect aliases are out of scope."""
+    while True:
+        prev = walk.predecessors.get(pc, ())
+        if len(prev) != 1 or prev[0] >= pc:
+            return False
+        pc = prev[0]
+        insn = walk.insns[walk.index[pc]]
+        depth, saved, _, _ = walk.states[pc]
+        if insn.mnemonic == "pop" and insn.args[0] in walk.callee:
+            if depth == -8 - addr:
+                return insn.args[0] == reg and (reg, depth) in saved
+        elif (insn.mnemonic not in ("mov", "movzx", "movsx", "movsxd", "lea", "add", "sub", "and", "or", "xor",
+                                    "shl", "shr", "sar", "mul", "imul", "test", "cmp", "nop")
+              and not insn.mnemonic.startswith("cmov")):
+            return False
+        elif insn.args and ("sp" in insn.args[0] or "bp" in insn.args[0]):
+            return False
+
+
 def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
     elf = Elf(data)
     fdes = elf_fdes(elf)
@@ -744,7 +770,8 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
                             key = DWARF_REGS[reg], addr
                             if key not in pushed:
                                 slots.setdefault(key, begin + loc)
-                problems += check_slots(walk, slots, rows)
+                if slots or pushed:
+                    problems += check_slots(walk, slots, rows)
                 for i, insn in enumerate(walk.insns):
                     state = walk.states.get(insn.offset)
                     if state is None:
@@ -765,9 +792,19 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
                         problems.append(f"+{offset:#x}: CFA rbp+{value}, expected rbp+{8 + state[2]}")
                     if (slots or pushed) and depth is not None:
                         for r, (kind, addr) in row[2].items():
-                            if (kind == "c" and r < len(DWARF_REGS) and addr < -8 - depth and
-                                    ((DWARF_REGS[r], addr) not in walk.red_zone or addr < -136 - depth)):
-                                problems.append(f"+{offset:#x}: {DWARF_REGS[r]} described below rsp outside its lifetime")
+                            if kind != "c" or r >= len(DWARF_REGS):
+                                continue
+                            key = DWARF_REGS[r], addr
+                            if addr >= -8 - depth:
+                                if key in pushed and (key[0], -8 - addr) not in saved:
+                                    problems.append(f"+{offset:#x}: {key[0]} rule refers to an inactive PUSH")
+                                continue
+                            # An unwind from the callee uses the CALL row. Its return
+                            # address and stack can already have overwritten the red zone.
+                            if addr >= -136 - depth and insn.mnemonic != "call":
+                                if key in walk.red_zone or popped_red_zone(walk, offset, *key):
+                                    continue
+                            problems.append(f"+{offset:#x}: {DWARF_REGS[r]} described below rsp outside its lifetime")
                     for register, at in saved:
                         rule = row[2].get(DWARF_REGS.index(register))
                         if rule != ("c", -(8 + at)):
