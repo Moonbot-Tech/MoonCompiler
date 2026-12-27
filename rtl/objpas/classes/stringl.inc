@@ -2249,8 +2249,8 @@ end;
 
 function TStringList.IndexOfName(const Name: string): Integer;
 {$ifdef UNICODERTL}
-const
   {$ifdef CPUX86_64}
+const
   LaneHigh = QWord($8000800080008000);
   LaneLow = QWord($7fff7fff7fff7fff);
   NonAscii = QWord($ff80ff80ff80ff80);
