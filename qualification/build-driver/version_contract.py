@@ -68,9 +68,14 @@ def main() -> int:
         raise RuntimeError(
             f"-iV changed from the FPC ABI version: {reported_base!r}"
         )
-    banner = run(compiler, "-h").splitlines()[0]
+    help_text = run(compiler, "-h")
+    banner = help_text.splitlines()[0]
     if not banner.startswith(identity + " ["):
         raise RuntimeError(f"unexpected compiler banner: {banner!r}")
+    # A selector collision used to include the AArch64 options on x86-64.
+    targets = re.findall(r"^ +(-T[a-z0-9_]+) +", help_text, re.MULTILINE)
+    if not targets or len(targets) != len(set(targets)):
+        raise RuntimeError(f"missing or duplicate target options in compiler help: {targets}")
 
     # Check public conditional/runtime identities here as well, before the long
     # qualification suites. A release bump must update their consumer oracle.

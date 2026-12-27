@@ -1001,9 +1001,6 @@ begin
      case s[1] of
       'F': if FPCHelpLines then
             Show := true;
-{$ifdef UNITALIASES}
-      'a',
-{$endif}
 {$ifdef EXTDEBUG}
       'e',
 {$endif EXTDEBUG}
