@@ -71,10 +71,24 @@ popq %rbx
 .cfi_def_cfa_offset 8
 .cfi_restore %rbx
 end;
+procedure VolatileTarget; sysv_abi_default; assembler; nostackframe;
+asm
+  pxor %xmm6, %xmm6
+end;
+{$stackframes on}
+procedure SavedViaRbp; ms_abi_default; public name 'SavedViaRbp';
+begin
+  VolatileTarget;
+end;
+{$stackframes off}
+procedure SavedViaRsp; ms_abi_default; public name 'SavedViaRsp';
+begin
+  VolatileTarget;
+end;
 begin
 """
     source += ''.join(f'Adv{distance};\n' for distance in distances)
-    source += 'SavedRegister; Halt(0); end.\n'
+    source += 'SavedRegister; SavedViaRbp; SavedViaRsp; Halt(0); end.\n'
     rows = []
     for label, flags in [('small', []), ('large', ['-Xa']), ('external', ['-Aas'])]:
         work = out / ('cfa-' + label)
@@ -112,6 +126,18 @@ begin
         assert 'DW_CFA_offset: r3 (rbx) at cfa-16' in saved, saved
         assert 'DW_CFA_restore: r3 (rbx)' in saved, saved
         assert 'DW_CFA_offset_extended' not in saved and 'DW_CFA_restore_extended' not in saved, saved
+        # A handler can restore its own registers and mask a broken inner FDE.
+        for name in ('SavedViaRbp', 'SavedViaRsp'):
+            addr, = re.findall(r'^([0-9a-f]+) [tT] ' + name + r'$', symbols, re.M)
+            body = fdes[int(addr, 16)]['body']
+            assert ('DW_CFA_def_cfa_register: r6 (rbp)' in body) == (name == 'SavedViaRbp'), body
+            slots = []
+            for reg in range(6, 16):
+                desc = f'r{reg + 17} (xmm{reg})'
+                offset, = re.findall(r'DW_CFA_offset: ' + re.escape(desc) + r' at cfa(-\d+)', body)
+                slots.append(int(offset))
+                assert f'DW_CFA_restore: {desc}' in body, body
+            assert slots[0] % 16 == 0 and slots == list(range(slots[0], slots[0] + 160, 16)), body
         if label == 'small':
             assert all((frame['length'] + 4) % 4 == 0 for frame in fdes.values())
             assert any((case['length'] + 4) % 8 == 4 for case in cases), cases

@@ -107,6 +107,7 @@ unit cgobj;
           procedure add_move_instruction(instr:Taicpu);virtual;
 
           function  uses_registers(rt:Tregistertype):boolean;virtual;
+          function needs_mm_for_call(calloption: tproccalloption): boolean; virtual;
           {# Get a specific register.}
           procedure getcpuregister(list:TAsmList;r:Tregister);virtual;
           procedure ungetcpuregister(list:TAsmList;r:Tregister);virtual;
@@ -830,6 +831,12 @@ implementation
       end;
 
 
+    function tcg.needs_mm_for_call(calloption: tproccalloption): boolean;
+      begin
+        result:=uses_registers(R_MMREGISTER);
+      end;
+
+
     procedure tcg.allocallcpuregisters(list:TAsmList);
       begin
         alloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));
@@ -839,7 +846,7 @@ implementation
         if uses_registers(R_FPUREGISTER) then
           alloccpuregisters(list,R_FPUREGISTER,paramanager.get_volatile_registers_fpu(pocall_default));
 {$ifdef cpumm}
-        if uses_registers(R_MMREGISTER) then
+        if needs_mm_for_call(pocall_default) then
           alloccpuregisters(list,R_MMREGISTER,paramanager.get_volatile_registers_mm(pocall_default));
 {$endif cpumm}
 {$endif not(defined(i386)) and not(defined(i8086)) and not(defined(avr))}

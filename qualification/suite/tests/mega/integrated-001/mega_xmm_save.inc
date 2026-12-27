@@ -26,6 +26,20 @@ begin
     Result := 0;
 end;
 
+{ A SysV function can freely clobber what the integer-only wrapper owes
+  its own caller. No prior operation in that wrapper mentions an XMM. }
+function XmmSysV: Int64; sysv_abi_default; assembler; nostackframe;
+asm
+  pxor xmm6, xmm6
+  pxor xmm15, xmm15
+  mov rax, $1122334455667788
+end;
+
+function XmmBridge: Int64; ms_abi_default; noinline;
+begin
+  Result := XmmSysV;
+end;
+
 function XmmOne: Int64; ms_abi_default; noinline;
 var
   X, Y: Int64;
@@ -83,7 +97,9 @@ begin
     Result := 0;
 end;
 
-procedure XmmRaise; noinline;
+{$endif}
+
+procedure XmmRaise; ms_abi_default; noinline;
 var
   X: Int64;
 begin
@@ -94,7 +110,23 @@ begin
   raise EAbort.Create('unwind');
 end;
 
-function XmmCatch: Int64; noinline;
+procedure XmmInnerRaise; sysv_abi_default; noinline;
+begin
+  XmmSysV;
+  raise EAbort.Create('noreturn');
+end;
+
+{$push}{$stackframes on}
+procedure XmmNoReturn; ms_abi_default; noinline; noreturn;
+var
+  X: Int64;
+begin
+  XmmWrite(X);
+  XmmInnerRaise;
+end;
+{$pop}
+
+function XmmCatch: Int64; ms_abi_default; noinline;
 begin
   Result := 0;
   try
@@ -103,7 +135,16 @@ begin
     on EAbort do Result := $1122334455667788;
   end;
 end;
-{$endif}
+
+function XmmCatchNoReturn: Int64; ms_abi_default; noinline;
+begin
+  Result := 0;
+  try
+    XmmNoReturn;
+  except
+    on EAbort do Result := $1122334455667788;
+  end;
+end;
 
 function XmmCallAndCapture(Target: TXmmCall; var State: TXmmState): Int64; ms_abi_default; assembler; nostackframe;
 asm
@@ -198,10 +239,12 @@ begin
     Expected[I, 1] := $7654321000000000 + I;
   end;
   Probe(@XmmNoAsm, 'abi-no-asm');
+  Probe(@XmmBridge, 'abi-cross');
   Probe(@XmmOne, 'abi-one');
   Probe(@XmmMany, 'abi-many');
   {$ifdef win64}
   Probe(@XmmManaged, 'abi-managed');
-  Probe(@XmmCatch, 'abi-unwind');
   {$endif}
+  Probe(@XmmCatch, 'abi-unwind');
+  Probe(@XmmCatchNoReturn, 'abi-noreturn');
 end;

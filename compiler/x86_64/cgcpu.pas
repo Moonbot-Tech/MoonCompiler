@@ -26,7 +26,7 @@ unit cgcpu;
   interface
 
     uses
-       cgbase,cgutils,cgobj,cgx86,
+       globtype,cgbase,cgutils,cgobj,cgx86,
        aasmbase,aasmtai,aasmdata,aasmcpu,
        cpubase,parabase,
        symdef,
@@ -49,11 +49,12 @@ unit cgcpu;
         procedure a_loadmm_reg_intreg(list: TAsmList; fromsize, tosize : tcgsize;mmreg, intreg: tregister;shuffle : pmmshuffle); override;
 
         function use_ms_abi: boolean;
+        function needs_mm_for_call(calloption: tproccalloption): boolean; override;
       private
         function try_tail_forwarder(localsize: longint): boolean;
         function try_unused_call_frame(localsize: longint): boolean;
         function use_push: boolean;
-        function saved_xmm_reg_size: longint;
+        function saved_xmm_reg_size(const regs_to_save_mm: tcpuregisterarray): longint;
       end;
 
       tcg128x86_64 = class(tcg128)
@@ -66,7 +67,7 @@ unit cgcpu;
   implementation
 
     uses
-       globtype,globals,verbose,systems,cutils,cclasses,
+       globals,verbose,systems,cutils,cclasses,
        cpuinfo,
        symtable,paramgr,cpupi,
        rgcpu,ncgutil;
@@ -136,15 +137,13 @@ unit cgcpu;
       end;
 
 
-    function tcgx86_64.saved_xmm_reg_size: longint;
+    function tcgx86_64.saved_xmm_reg_size(const regs_to_save_mm: tcpuregisterarray): longint;
       var
         i: longint;
-        regs_to_save_mm: tcpuregisterarray;
       begin
         result:=0;
-        if not use_ms_abi or not uses_registers(R_MMREGISTER) then
+        if not uses_registers(R_MMREGISTER) then
           exit;
-        regs_to_save_mm:=paramanager.get_saved_registers_mm(current_procinfo.procdef.proccalloption);
         for i:=low(regs_to_save_mm) to high(regs_to_save_mm) do
           begin
             if (regs_to_save_mm[i] in rg[R_MMREGISTER].used_in_proc) then
@@ -424,7 +423,7 @@ unit cgcpu;
                 }
               end;
 
-            xmmsize:=saved_xmm_reg_size;
+            xmmsize:=saved_xmm_reg_size(regs_to_save_mm);
             if use_push and (xmmsize<>0) then
               begin
                 localsize:=align(localsize,target_info.stackalign)+xmmsize;
@@ -476,15 +475,37 @@ unit cgcpu;
                   them.  PSABI unwinding must know those slots: otherwise a
                   landing pad restores the register value used inside the
                   unwound callee into its caller. }
+                { For mixed and noreturn frames, publish both sets of
+                  locations only after the generic saves have executed. }
+                if (xmmsize<>0) or (po_noreturn in current_procinfo.procdef.procoptions) then
+                  templist:=TAsmList.Create
+                else
+                  templist:=list;
                 href:=current_procinfo.save_regs_ref;
                 for r:=low(regs_to_save_int) to high(regs_to_save_int) do
                   if regs_to_save_int[r] in rg[R_INTREGISTER].used_in_proc then
                     begin
                       hreg:=newreg(R_INTREGISTER,regs_to_save_int[r],R_SUBWHOLE);
-                      current_asmdata.asmcfi.cfa_offset(list,hreg,
+                      current_asmdata.asmcfi.cfa_offset(templist,hreg,
                         href.offset-2*sizeof(pint));
                       inc(href.offset,sizeof(aint));
                     end;
+                if xmmsize<>0 then
+                  begin
+                    align_mm_save(href);
+                    for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
+                      if regs_to_save_mm[r] in rg[R_MMREGISTER].used_in_proc then
+                        begin
+                          hreg:=newreg(R_MMREGISTER,regs_to_save_mm[r],R_SUBMMWHOLE);
+                          current_asmdata.asmcfi.cfa_offset(templist,hreg,href.offset-2*sizeof(pint));
+                          inc(href.offset,tcgsize2size[OS_VECTOR]);
+                        end;
+                  end;
+                if templist<>list then
+                  begin
+                    current_procinfo.aktproccode.insertlistafter(current_procinfo.endprologue_ai,templist);
+                    templist.free;
+                  end;
               end;
           end;
 
@@ -587,7 +608,7 @@ unit cgcpu;
               begin
                 if use_push then
                   begin
-                    if (saved_xmm_reg_size<>0) then
+                    if saved_xmm_reg_size(regs_to_save_mm)<>0 then
                       begin
                         href:=current_procinfo.save_regs_ref;
                         for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
@@ -623,7 +644,18 @@ unit cgcpu;
                     list.concat(Taicpu.op_reg(A_POP,tcgsize2opsize[OS_ADDR],current_procinfo.framepointer));
                   end
                 else
-                  generate_leave(list);
+                  begin
+                    { Stop referencing the slots before releasing the frame. }
+                    if (tf_use_psabieh in target_info.flags) and
+                       (current_procinfo.saved_regs_mm<>[]) then
+                      begin
+                        for r in current_procinfo.saved_regs_int do
+                          current_asmdata.asmcfi.cfa_restore(list,newreg(R_INTREGISTER,r,R_SUBWHOLE));
+                        for r in current_procinfo.saved_regs_mm do
+                          current_asmdata.asmcfi.cfa_restore(list,newreg(R_MMREGISTER,r,R_SUBMMWHOLE));
+                      end;
+                    generate_leave(list);
+                  end;
                 list.concat(tai_regalloc.dealloc(current_procinfo.framepointer,nil));
               end;
 
@@ -752,6 +784,15 @@ unit cgcpu;
            not shufflescalar(shuffle) then
           internalerror(2009112515);
         list.concat(taicpu.op_reg_reg(opc,S_NO,mmreg,intreg));
+      end;
+
+
+    function tcgx86_64.needs_mm_for_call(calloption: tproccalloption): boolean;
+      begin
+        { A SysV callee may overwrite XMM6..15 even when its Microsoft ABI
+          caller has no floating-point expressions of its own. }
+        result:=inherited needs_mm_for_call(calloption) or
+          (use_ms_abi and not x86_64_use_ms_abi(calloption));
       end;
 
 

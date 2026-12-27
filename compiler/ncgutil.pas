@@ -896,7 +896,10 @@ implementation
 
     procedure gen_save_used_regs(list:TAsmList);
       begin
-        if po_noreturn in current_procinfo.procdef.procoptions then
+        { A noreturn routine has no normal return, but its caller can still
+          catch an exception. The x86-64 unwinder needs real register saves. }
+        if (po_noreturn in current_procinfo.procdef.procoptions) and
+          not (target_info.system in [system_x86_64_win64,system_x86_64_linux]) then
           exit;
         { Pure assembler routines need to save the registers themselves }
         if (po_assembler in current_procinfo.procdef.procoptions) then
@@ -909,7 +912,12 @@ implementation
     procedure gen_restore_used_regs(list:TAsmList);
       begin
         if po_noreturn in current_procinfo.procdef.procoptions then
-          exit;
+          begin
+            if (target_info.system in [system_x86_64_win64,system_x86_64_linux]) and
+               (pi_has_saved_regs in current_procinfo.flags) then
+              tg.UnGetTemp(list,current_procinfo.save_regs_ref);
+            exit;
+          end;
         { Pure assembler routines need to save the registers themselves }
         if (po_assembler in current_procinfo.procdef.procoptions) then
           exit;
