@@ -29,12 +29,11 @@ Reported as well: two paths that reach one instruction with different depths, an
 that is no longer known (`and rsp`, `mov rsp, r`) while the unwind information counts from rsp.
 A frame of a C compiler's Win64 prologue allocated behind its stack probe (`mov eax, N`,
 `call ___chkstk_ms` - the probe keeps rax - `sub rsp, rax`) counts N.  An indirect jump ends
-the walk of its path (its targets are not known here).  Saves by `mov` to the stack and the xmm
-registers are not followed.  An epilogue - the frame given back, pops, ret or a jump away
-(on Win64 an indirect one with REX.W, the unwinder's mark of a tail call) - that the CFI rows do
-not follow is counted apart and not reported: the compiler writes no CFI for its epilogues on
-Linux (a stack walk that samples a thread between the pops and the ret goes wrong there; an
-exception cannot start there), and the Win64 unwinder recognizes the shape and simulates it.
+the walk of its path (its targets are not known here).  For declared MOV saves, check the actual slots (including XMM), the first
+PC where they can hold a value and other direct accesses through rbp/rsp. A LEA into such a
+slot is significant even if a different routine writes the local. Indirect aliases are outside
+this check. ELF epilogue mismatches are reported just like errors in the body. Only Win64
+has an unwinder that simulates a recognized epilogue.
 
 Usage:
     unwind_frames.py [--allow REGEX ...] [--jobs N] OBJECT|DIRECTORY ...
@@ -60,9 +59,10 @@ CALLEE_SAVED = {
     "coff": {"rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"},
 }
 DWARF_REGS = ["rax", "rdx", "rcx", "rbx", "rsi", "rdi", "rbp", "rsp",
-              "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "ra"]
+              "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "ra"] + [f"xmm{i}" for i in range(16)]
 WIN_REGS = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
             "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+WIN_SAVED_XMM = {f"xmm{i}" for i in range(6, 16)}
 GPR = set(WIN_REGS)
 ELF_MAGIC = bytes([0x7F]) + b"ELF"
 COFF_AMD64 = bytes([0x64, 0x86])
@@ -213,10 +213,13 @@ class Walk:
         self.insns = [insn for insn in insns if begin <= insn.offset < end]
         self.index = {insn.offset: i for i, insn in enumerate(self.insns)}
         self.begin, self.end = begin, end
+        self.abi = abi
         self.callee = CALLEE_SAVED[abi]
         self.states: dict[int, tuple] = {}
         self.problems: list[str] = []
         self.exits: list[tuple[int, int | None]] = []
+        self.predecessors: dict[int, list[int]] = {}
+        self.red_zone: set[tuple[str, int]] = set()
         self.calls = False
 
     def step(self, insn: Insn, state: tuple) -> tuple:
@@ -308,20 +311,18 @@ class Walk:
                     break
                 if m in ("ud2", "hlt", "int3"):
                     break
-                if m == "jmp":
+                if m == "jmp" or CONDITIONAL.match(m):
                     if insn.target is not None and self.begin <= insn.target < self.end:
                         work.append((insn.target, after))
+                        self.predecessors.setdefault(insn.target, []).append(insn.offset)
                     elif insn.relocated or insn.target is not None:
                         self.exits.append((insn.offset, state[0]))
-                    break
-                if CONDITIONAL.match(m):
-                    if insn.target is not None and self.begin <= insn.target < self.end:
-                        work.append((insn.target, after))
-                    elif insn.relocated or insn.target is not None:
-                        self.exits.append((insn.offset, state[0]))
+                    if m == "jmp":
+                        break
                 i += 1
                 if i >= len(self.insns):
                     break
+                self.predecessors.setdefault(self.insns[i].offset, []).append(insn.offset)
                 state = after
 
     def common_problems(self) -> list[str]:
@@ -329,6 +330,88 @@ class Walk:
         # reached here with the depth of the call: whether a return leaves the stack right is
         # the routine's own test, not the unwinder's
         return list(self.problems)
+
+
+STACK_REF = re.compile(r"(?:(\w+) PTR )?\[(rsp|rbp)([+-](?:0x[0-9a-f]+|\d+))?\]")
+WIDTH = {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8, "TBYTE": 10, "XMMWORD": 16,
+         "YMMWORD": 32, "ZMMWORD": 64}
+SAVE_MOVES = {"mov", "movaps", "movups", "movdqa", "movdqu", "movapd", "movupd"}
+
+
+def check_slots(walk: Walk, slots: dict[tuple[str, int], int], rows: list | None = None) -> list[str]:
+    """Direct MOV saves in an ordinary entry. Both formats use the caller's pre-call rsp as zero.
+    A group may be published together after the last store. A local, including one whose address
+    escapes through LEA, must not occupy even the upper bytes of a saved vector."""
+    if not slots or walk.start_depth:
+        return []
+    stored = {}
+    loads = {}
+    problems = []
+    for insn in walk.insns:
+        state = walk.states.get(insn.offset)
+        if state is None:
+            continue
+        depth, _, rbp, _ = state
+        if insn.mnemonic == "lea" and insn.args[0] == "rsp":
+            continue
+        for i, arg in enumerate(insn.args):
+            if "[" not in arg or not (ref := STACK_REF.fullmatch(arg)):
+                continue
+            width, base, disp = ref.groups()
+            origin = depth if base == "rsp" else rbp
+            if origin is None:
+                continue
+            addr = int(disp or "0", 0) - origin - 8
+            size = WIDTH.get(width, 1)
+            for key, published in slots.items():
+                reg, slot = key
+                length = 16 if reg.startswith("xmm") else 8
+                if addr >= slot + length or addr + size <= slot:
+                    continue
+                if (addr == slot and size == length and len(insn.args) == 2 and
+                        insn.mnemonic.removeprefix("v") in SAVE_MOVES and insn.args[1 - i] == reg):
+                    if i == 0 and key not in stored:
+                        stored[key] = insn.offset
+                        if insn.offset + insn.size > published:
+                            problems.append(f"+{insn.offset:#x}: {reg} described before its store finished")
+                        # Win64's caller also owns four home slots above the return address.
+                        home = walk.abi == "coff" and 0 <= slot and slot + length <= 32
+                        # A SysV leaf may use 128 bytes below its current rsp. A slot
+                        # allocated *inside* the frame must not turn into one on exit.
+                        if (walk.abi == "elf" and not walk.calls and depth is not None and
+                                -depth - 136 <= slot < -depth - 8 and slot + length <= -8):
+                            walk.red_zone.add(key)
+                        elif not home and depth is not None and (slot < -depth - 8 or slot + length > -8):
+                            problems.append(f"+{insn.offset:#x}: {reg} saved outside the frame")
+                        continue
+                    if i == 1 and key in stored:
+                        loads[insn.offset] = key
+                        if rows:
+                            rules = next(rules for loc, _, rules in reversed(rows) if loc <= insn.offset - walk.begin)
+                            if rules.get(DWARF_REGS.index(reg)) != ("c", slot):
+                                problems.append(f"+{insn.offset:#x}: {reg} rule missing at reload")
+                        continue
+                # A stack probe can touch this page before the slot becomes live.
+                if key in stored:
+                    problems.append(f"+{insn.offset:#x}: {insn.mnemonic} {arg} overlaps {reg} at CFA{slot:+}")
+    for reg, slot in sorted(slots.keys() - stored.keys()):
+        problems.append(f"{reg} has no store at CFA{slot:+}")
+    # A reload on one branch cannot cover another return. Walk backwards only
+    # as far as the loads, merging outstanding registers at control-flow joins.
+    pending = [(pc, set(stored)) for pc, depth in walk.exits if depth == 0]
+    seen = {}
+    while pending:
+        pc, need = pending.pop()
+        need = need - seen.get(pc, set()) - {loads.get(pc)}
+        if not need:
+            continue
+        seen.setdefault(pc, set()).update(need)
+        # An early exit that bypasses both the store and reload is legal.
+        if pc in stored.values():
+            for reg, slot in sorted(key for key in need if stored[key] == pc):
+                problems.append(f"{reg} can exit without a reload from CFA{slot:+}")
+        pending.extend((prev, need) for prev in walk.predecessors.get(pc, ()))
+    return problems
 
 
 def epilogue_at(insns: list[Insn], i: int, leave: bool = False) -> bool:
@@ -641,6 +724,9 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
             start = (first[1][1] - 8 if first and first[0] == 0 and first[1] and
                      DWARF_REGS[first[1][0]] == "rsp" and first[1][1] > 8 else 0)
             walk = Walk(insns, begin, end, "elf", start)
+            # ms_abi functions in ELF also preserve RDI and RSI.
+            if rows:
+                walk.callee = walk.callee | {DWARF_REGS[r] for _, _, rules in rows for r in (4, 5) if r in rules}
             walk.run()
             problems = walk.common_problems()
             if rows is None:
@@ -650,6 +736,15 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
                     problems.append("calls and has no FDE (an exception cannot leave the callee)")
             else:
                 locations = [row[0] for row in rows]
+                pushed = {(r, -8 - d) for _, saves, _, _ in walk.states.values() for r, d in saves}
+                slots = {}
+                for loc, _, rules in rows:
+                    for reg, (kind, addr) in rules.items():
+                        if kind == "c" and reg != 16 and reg < len(DWARF_REGS):
+                            key = DWARF_REGS[reg], addr
+                            if key not in pushed:
+                                slots.setdefault(key, begin + loc)
+                problems += check_slots(walk, slots, rows)
                 for i, insn in enumerate(walk.insns):
                     state = walk.states.get(insn.offset)
                     if state is None:
@@ -666,14 +761,21 @@ def check_elf(data: bytes) -> tuple[list[tuple[str, str]], int]:
                             found.append(f"+{offset:#x}: the stack depth is not known here, the CFA counts from rsp")
                         elif value != 8 + depth:
                             found.append(f"+{offset:#x}: CFA rsp+{value}, the routine is at rsp+{8 + depth}")
+                    if DWARF_REGS[reg] == "rbp" and state[2] is not None and value != 8 + state[2]:
+                        problems.append(f"+{offset:#x}: CFA rbp+{value}, expected rbp+{8 + state[2]}")
+                    if slots and depth is not None:
+                        for r, (kind, addr) in row[2].items():
+                            if (kind == "c" and r < len(DWARF_REGS) and addr < -8 - depth and
+                                    (DWARF_REGS[r], addr) in slots and
+                                    ((DWARF_REGS[r], addr) not in walk.red_zone or addr < -136 - depth)):
+                                problems.append(f"+{offset:#x}: {DWARF_REGS[r]} described below rsp after release")
                     for register, at in saved:
                         rule = row[2].get(DWARF_REGS.index(register))
                         if rule != ("c", -(8 + at)):
                             found.append(f"+{offset:#x}: {register} pushed to CFA-{8 + at}, the FDE says {rule}")
                     if found and epilogue_at(walk.insns, i, leave=True):
                         epilogue.add(begin)
-                    else:
-                        problems += found
+                    problems += found
             if problems:
                 label = next((s[0] for s in symbols.get(index, []) if s[3] == begin), name)
                 reports.append((label, "; ".join(dict.fromkeys(problems))))
@@ -776,11 +878,15 @@ def unwind_codes(info: bytes) -> tuple[int, bool, list[tuple[int, str, object]]]
         elif op == 3:
             codes.append((at, "frame", None))
             i += 1
-        elif op in (4, 5):
-            codes.append((at, "save", WIN_REGS[arg]))
-            i += 2 if op == 4 else 3
-        elif op in (8, 9):
-            i += 2 if op == 8 else 3
+        elif op in (4, 5, 8, 9):
+            register = WIN_REGS[arg] if op < 8 else f"xmm{arg}"
+            if op in (4, 8):
+                offset = struct.unpack_from("<H", info, 6 + 2 * i)[0] * (8 if op == 4 else 16)
+                i += 2
+            else:
+                offset = struct.unpack_from("<I", info, 6 + 2 * i)[0]
+                i += 3
+            codes.append((at, "save", (register, offset)))
         elif op == 10:
             codes.append((at, "machframe", arg))
             i += 1
@@ -834,8 +940,8 @@ def check_coff(data: bytes) -> tuple[list[tuple[str, str]], int]:
                     parse_error = str(error)
             # no prologue but codes: a fragment entered with the frame they describe (GCC's
             # .text.unlikely part of a function carries its parent's codes that way)
-            start = (sum(8 if op == "push" else arg for _, op, arg in codes if op in ("push", "alloc"))
-                     if codes and prologue == 0 else 0)
+            frame = sum(8 if op == "push" else arg for _, op, arg in codes or () if op in ("push", "alloc"))
+            start = frame if codes and prologue == 0 else 0
             walk = Walk(insns, begin, end, "coff", start)
             walk.run()
             problems = walk.common_problems()
@@ -847,6 +953,23 @@ def check_coff(data: bytes) -> tuple[list[tuple[str, str]], int]:
             else:
                 if parse_error:
                     problems.append(parse_error)
+                if codes:
+                    if prologue and any(at > prologue for at, _, _ in codes):
+                        problems.append("unwind operation past end of prologue")
+                    # An argument register spilled in a Win64 home slot need not be
+                    # reloaded. Only nonvolatiles carry caller state across a call.
+                    slots = {(arg[0], arg[1] - frame - 8): begin + at for at, op, arg in codes
+                             if op == "save" and (arg[0] in walk.callee or arg[0] in WIN_SAVED_XMM)}
+                    problems += check_slots(walk, slots)
+                    # A dropped UWOP leaves no slot for check_slots to examine.
+                    described_regs = {reg for reg, _ in slots}
+                    for insn in walk.insns:
+                        if insn.offset >= begin + prologue:
+                            break
+                        if (len(insn.args) == 2 and insn.mnemonic.removeprefix("v") in SAVE_MOVES and
+                                insn.args[1] in (walk.callee | WIN_SAVED_XMM) and
+                                insn.args[1] not in described_regs and STACK_REF.fullmatch(insn.args[0])):
+                            problems.append(f"+{insn.offset:#x}: {insn.args[1]} saved without an unwind code")
                 for i, insn in enumerate(walk.insns if codes is not None else []):
                     state = walk.states.get(insn.offset)
                     if state is None:
@@ -855,7 +978,7 @@ def check_coff(data: bytes) -> tuple[list[tuple[str, str]], int]:
                     at = insn.offset - begin
                     live = [c for c in codes if c[0] <= at] if at < prologue else codes
                     described = sum(8 if op == "push" else arg for _, op, arg in live if op in ("push", "alloc"))
-                    kept = {arg for _, op, arg in live if op in ("push", "save")}
+                    kept = {arg for _, op, arg in live if op == "push"}
                     if at >= prologue and epilogue_at(walk.insns, i):
                         continue
                     if not (framed and at >= prologue):
@@ -873,7 +996,7 @@ def check_coff(data: bytes) -> tuple[list[tuple[str, str]], int]:
 
 
 def check(path: Path) -> tuple[Path, list[tuple[str, str]], str | None, int]:
-    """(object, reports, error, routines whose only gap is an undescribed epilogue) of an object."""
+    """(object, reports, error, routines with an ELF epilogue mismatch) of an object."""
     try:
         data = path.read_bytes()
         if data[:4] == ELF_MAGIC:
@@ -889,7 +1012,7 @@ def check(path: Path) -> tuple[Path, list[tuple[str, str]], str | None, int]:
 
 def scan(paths: list[str], allow: list[str], jobs: int) -> tuple[list[str], list[str], int, int]:
     """(reports that fail, reports that --allow excuses, objects, routines with an undescribed
-    epilogue only) for the gates that import this."""
+    epilogue) for the gates that import this."""
     allowed = [re.compile(pattern) for pattern in allow]
     failing: list[str] = []
     excused: list[str] = []
@@ -913,17 +1036,20 @@ def scan(paths: list[str], allow: list[str], jobs: int) -> tuple[list[str], list
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+")
+    ap.add_argument("--objdump", help="override OBJDUMP for this run")
     ap.add_argument("--allow", action="append", default=[],
                     help="REGEX of a routine that is reported but does not fail")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     args = ap.parse_args()
+    if args.objdump:
+        os.environ["OBJDUMP"] = args.objdump
     failing, excused, count, epilogues = scan(args.paths, args.allow, args.jobs)
     for line in excused:
         print("ALLOWED " + line)
     for line in failing:
         print("UNDESCRIBED " + line)
     print(f"UNWIND_FRAMES objects={count} reported={len(failing)} allowed={len(excused)} "
-          f"epilogue-only={epilogues}")
+          f"epilogue-mismatches={epilogues}")
     return 1 if failing else 0
 
 

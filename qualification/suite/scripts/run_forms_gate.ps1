@@ -137,12 +137,16 @@ function Invoke-PublicRttiKnownRepro {
 
 Invoke-FormsProgram 'omni_forms' 'tests\mega\omni\omni_forms.dpr'
 Invoke-FormsProgram 'mega_forms' 'tests\mega\integrated-001\mega_forms.dpr'
+$Unwind = Join-Path $Root '../performance/tools/unwind_frames.py'
+python -B $Unwind --jobs 2 --objdump (Join-Path (Split-Path $Compiler) 'objdump.exe') `
+  (Join-Path $Run 'mega_forms-o2/mega_forms.o') (Join-Path $Run 'mega_forms-o3/mega_forms.o')
+If ($LASTEXITCODE -ne 0) { throw 'Mega unwind checks failed' }
 Invoke-PublicRttiKnownRepro
 $Computation = Join-Path $Root 'tests\mega\computation'
 python -B (Join-Path $Computation 'run.py') $Compiler $Config (Join-Path $Run 'computation')
 If ($LASTEXITCODE -ne 0) { throw 'Mega computation checks failed' }
 
-$Inputs = @($Compiler, $Config, $SummaryOracle,
+$Inputs = @($Compiler, $Config, $SummaryOracle, $Unwind,
   (Join-Path $PSScriptRoot 'check_atomic_forms.py'),
   (Join-Path $Root 'tests\known\rtti_public_method_code_address.pas'))
 $Inputs += Get-ChildItem -File -Recurse -Path `

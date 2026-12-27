@@ -130,12 +130,14 @@ run_public_rtti_known_repro() {
 
 run_program omni_forms tests/mega/omni/omni_forms.dpr
 run_program mega_forms tests/mega/integrated-001/mega_forms.dpr
+UNWIND="$ROOT/../performance/tools/unwind_frames.py"
+python3 -B "$UNWIND" --jobs 2 "$RUN/mega_forms-o2/mega_forms.o" "$RUN/mega_forms-o3/mega_forms.o"
 run_public_rtti_known_repro
 python3 -B "$ROOT/tests/mega/computation/run.py" "$FPC" "$CFG" "$RUN/computation"
 
 {
   sha256sum "$FPC" "$CFG" "$SUMMARY_ORACLE" "$ROOT/scripts/check_atomic_forms.py" \
-    "$ROOT/tests/known/rtti_public_method_code_address.pas"
+    "$UNWIND" "$ROOT/tests/known/rtti_public_method_code_address.pas"
   find "$ROOT/tests/mega/omni" "$ROOT/tests/mega/integrated-001" "$ROOT/tests/mega/computation" -type f \
     \( -name '*.pas' -o -name '*.pp' -o -name '*.inc' -o -name '*.dpr' -o -name '*.py' \) \
     -print0 | sort -z | xargs -0 -r sha256sum

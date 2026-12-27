@@ -4,7 +4,10 @@
 {$asmmode intel}
 type
   TXmmCall = function: Int64; ms_abi_default;
-  TXmmState = array[6..15, 0..1] of UInt64;
+  TCallerState = record
+    Vectors: array[6..15, 0..1] of UInt64;
+    Integers: array[0..7] of UInt64;
+  end;
 
 procedure XmmWrite(var Slot: Int64); ms_abi_default; noinline;
 begin
@@ -39,6 +42,39 @@ function XmmBridge: Int64; ms_abi_default; noinline;
 begin
   Result := XmmSysV;
 end;
+
+{$push}{$stackframes on}
+function GprOnly: Int64; ms_abi_default; noinline;
+begin
+  asm
+    xor ebx, ebx
+    xor esi, esi
+    xor edi, edi
+    xor r12, r12
+    xor r13, r13
+    xor r14, r14
+    xor r15, r15
+  end ['RBX', 'RSI', 'RDI', 'R12', 'R13', 'R14', 'R15'];
+  Result := $1122334455667788;
+end;
+
+function MixedLarge: Int64; ms_abi_default; noinline;
+var
+  Slots: array[0..1023] of Int64;
+begin
+  asm
+    xor ebx, ebx
+    xor r12, r12
+    xor r15, r15
+    pxor xmm7, xmm7
+    pxor xmm14, xmm14
+  end ['RBX', 'R12', 'R15', 'XMM7', 'XMM14'];
+  { Keep this a leaf so the Win64 stack probe can touch the future save area. }
+  Slots[0] := $1122334455667788;
+  Slots[High(Slots)] := $1122334455667788;
+  Result := Slots[0] and Slots[High(Slots)];
+end;
+{$pop}
 
 function XmmOne: Int64; ms_abi_default; noinline;
 var
@@ -146,13 +182,13 @@ begin
   end;
 end;
 
-function XmmCallAndCapture(Target: TXmmCall; var State: TXmmState): Int64; ms_abi_default; assembler; nostackframe;
+function XmmCallAndCapture(Target: TXmmCall; var State: TCallerState): Int64; ms_abi_default; assembler; nostackframe;
 asm
   { Independent caller. Preserve our own caller on the stack, outside
-    the frame under test. 32 bytes of shadow space, 10 registers, State. }
-  sub rsp, 200
-  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_def_cfa_offset 208{$endif}
-  {$ifdef win64}.seh_stackalloc 200{$endif}
+    the frame under test. 32 bytes of shadow space, 10 vectors, 8 integers, State. }
+  sub rsp, 264
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_def_cfa_offset 272{$endif}
+  {$ifdef win64}.seh_stackalloc 264{$endif}
   movdqa [rsp+32], xmm6
   {$ifdef win64}.seh_savexmm xmm6, 32{$endif}
   movdqa [rsp+48], xmm7
@@ -173,8 +209,32 @@ asm
   {$ifdef win64}.seh_savexmm xmm14, 160{$endif}
   movdqa [rsp+176], xmm15
   {$ifdef win64}.seh_savexmm xmm15, 176{$endif}
+  mov [rsp+192], rbx
+  {$ifdef win64}.seh_savereg rbx, 192{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset rbx, -80{$endif}
+  mov [rsp+200], rsi
+  {$ifdef win64}.seh_savereg rsi, 200{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset rsi, -72{$endif}
+  mov [rsp+208], rdi
+  {$ifdef win64}.seh_savereg rdi, 208{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset rdi, -64{$endif}
+  mov [rsp+216], r12
+  {$ifdef win64}.seh_savereg r12, 216{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset r12, -56{$endif}
+  mov [rsp+224], r13
+  {$ifdef win64}.seh_savereg r13, 224{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset r13, -48{$endif}
+  mov [rsp+232], r14
+  {$ifdef win64}.seh_savereg r14, 232{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset r14, -40{$endif}
+  mov [rsp+240], r15
+  {$ifdef win64}.seh_savereg r15, 240{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset r15, -32{$endif}
+  mov [rsp+248], rbp
+  {$ifdef win64}.seh_savereg rbp, 248{$endif}
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_offset rbp, -24{$endif}
   {$ifdef win64}.seh_endprologue{$endif}
-  mov [rsp+192], rdx
+  mov [rsp+256], rdx
   movdqu xmm6, [rdx+0]
   movdqu xmm7, [rdx+16]
   movdqu xmm8, [rdx+32]
@@ -185,8 +245,24 @@ asm
   movdqu xmm13, [rdx+112]
   movdqu xmm14, [rdx+128]
   movdqu xmm15, [rdx+144]
+  mov rbx, [rdx+160]
+  mov rsi, [rdx+168]
+  mov rdi, [rdx+176]
+  mov r12, [rdx+184]
+  mov r13, [rdx+192]
+  mov r14, [rdx+200]
+  mov r15, [rdx+208]
+  mov rbp, [rdx+216]
   call rcx
-  mov rdx, [rsp+192]
+  mov rdx, [rsp+256]
+  mov [rdx+160], rbx
+  mov [rdx+168], rsi
+  mov [rdx+176], rdi
+  mov [rdx+184], r12
+  mov [rdx+192], r13
+  mov [rdx+200], r14
+  mov [rdx+208], r15
+  mov [rdx+216], rbp
   movdqu [rdx+0], xmm6
   movdqu [rdx+16], xmm7
   movdqu [rdx+32], xmm8
@@ -207,7 +283,23 @@ asm
   movdqa xmm13, [rsp+144]
   movdqa xmm14, [rsp+160]
   movdqa xmm15, [rsp+176]
-  add rsp, 200
+  mov rbx, [rsp+192]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore rbx{$endif}
+  mov rsi, [rsp+200]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore rsi{$endif}
+  mov rdi, [rsp+208]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore rdi{$endif}
+  mov r12, [rsp+216]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore r12{$endif}
+  mov r13, [rsp+224]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore r13{$endif}
+  mov r14, [rsp+232]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore r14{$endif}
+  mov r15, [rsp+240]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore r15{$endif}
+  mov rbp, [rsp+248]
+  {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_restore rbp{$endif}
+  add rsp, 264
   {$ifdef FPC_HAS_ASM_CFI_OFFSET}.cfi_def_cfa_offset 8{$endif}
 end;
 {$pop}
@@ -216,28 +308,35 @@ end;
   the cross-compiler digest of portable forms. }
 procedure RunXmmSaves;
 var
-  Expected: TXmmState;
+  Expected: TCallerState;
   I: Integer;
 
   procedure Probe(Target: TXmmCall; const Name: AnsiString);
   var
-    Actual: TXmmState;
+    Actual: TCallerState;
     R: Integer;
   begin
     Actual := Expected;
     if XmmCallAndCapture(Target, Actual) <> $1122334455667788 then
       Check(False, Name + '-return');
+    for R := 0 to High(Expected.Integers) do
+      if Expected.Integers[R] <> Actual.Integers[R] then
+        Check(False, Name + '-gpr' + AnsiString(IntToStr(R)));
     for R := 6 to 15 do
-      if (Expected[R, 0] <> Actual[R, 0]) or (Expected[R, 1] <> Actual[R, 1]) then
+      if (Expected.Vectors[R, 0] <> Actual.Vectors[R, 0]) or (Expected.Vectors[R, 1] <> Actual.Vectors[R, 1]) then
         Check(False, Name + '-xmm' + AnsiString(IntToStr(R)));
   end;
 
 begin
   for I := 6 to 15 do
   begin
-    Expected[I, 0] := $1234567800000000 + I;
-    Expected[I, 1] := $7654321000000000 + I;
+    Expected.Vectors[I, 0] := $1234567800000000 + I;
+    Expected.Vectors[I, 1] := $7654321000000000 + I;
   end;
+  for I := 0 to High(Expected.Integers) do
+    Expected.Integers[I] := $5748000010300000 + I;
+  Probe(@GprOnly, 'abi-gpr');
+  Probe(@MixedLarge, 'abi-large');
   Probe(@XmmNoAsm, 'abi-no-asm');
   Probe(@XmmBridge, 'abi-cross');
   Probe(@XmmOne, 'abi-one');

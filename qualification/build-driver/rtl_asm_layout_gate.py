@@ -46,7 +46,7 @@ inside it hangs the program or reaches the caller with the caller's registers
 wrong.  The gate checks that contract on every routine of every object the
 toolchain installs and of the probe's own build (the bundled memory manager):
 qualification/performance/tools/unwind_frames.py walks each routine and compares
-the stack depth at every instruction with its FDE (Linux) or UNWIND_INFO (Win64).
+the stack depth and direct register saves with the FDE (Linux) or UNWIND_INFO (Win64).
 Only the routines of UNWIND_ALLOWED are let through, each for its own reason.
 Before that it compiles qualification/performance/tools/unwind_fixture.pas and
 requires the check to report every Bad* routine of the fixture and no Good* one
@@ -348,9 +348,15 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
             return [f"the unwind fixture does not build:\n{(result.stdout + result.stderr)[-2000:]}"]
         reported, _, _, _ = unwind_frames.scan([str(o) for o in objects], [], 1)
         named = {line.split(": ", 2)[1].rsplit("_$$_", 1)[-1] for line in reported if not line.startswith("ERROR")}
-        bad = {"BADPUSHSILENT", "BADALLOCSILENT", "BADPUSHEARLY"} | ({"BADPUSHUNTOLD"} if os.name != "nt" else set())
-        good = {"GOODLEAF", "GOODPUSH", "GOODALLOC", "GOODPUSHATT"}
-        missed, wrong = sorted(bad - named), sorted(good & named)
+        bad = {"BADPUSHSILENT", "BADALLOCSILENT", "BADPUSHEARLY", "BADMOVEARLY",
+               "BADMOVSLOT", "BADMOVLOCAL", "BADMOVRELOAD", "BADMOVBRANCH"}
+        good = {"GOODLEAF", "GOODPUSH", "GOODALLOC", "GOODPUSHATT", "GOODMOV"}
+        if os.name != "nt":
+            bad.update({"BADPUSHUNTOLD", "BADMOVRELEASED", "BADMOVRETIRED"})
+            good.add("GOODREDZONE")
+        else:
+            bad.add("BADMOVUNTOLD")
+        missed, wrong = sorted(bad - named), sorted(named - bad)
         print(f"unwind fixture: {len(bad) - len(missed)}/{len(bad)} silent frames reported, "
               f"{len(wrong)} of {len(good)} described ones taken for silent")
         if missed or wrong or any(line.startswith("ERROR") for line in reported):
@@ -361,8 +367,8 @@ def check_unwind(compiler: Path, config: Path, probe_dir: Path, work: Path) -> l
         probe_objects = [str(o) for o in sorted(probe_dir.glob("*.o"))]
         failing, excused, count, epilogues = unwind_frames.scan([str(units), *probe_objects],
                                                                  list(UNWIND_ALLOWED), os.cpu_count() or 1)
-        print(f"unwind: {count} objects, {len(excused)} routines let through by name, {epilogues} with only "
-              f"an epilogue the CFI does not follow (the compiler's own, Linux), {len(failing)} reported")
+        print(f"unwind: {count} objects, {len(excused)} routines let through by name, "
+              f"{epilogues} with ELF epilogue mismatches, {len(failing)} reported")
         for line in excused:
             print(f"  let through: {line[:150]}")
         failures += [f"unwind: {line}" for line in failing]

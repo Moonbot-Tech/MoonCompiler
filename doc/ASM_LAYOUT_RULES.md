@@ -412,9 +412,22 @@ unwinder routine.
 `qualification/build-driver/rtl_asm_layout_gate.py` checks this on every
 routine of every object the toolchain installs and of the bundled memory
 manager: `qualification/performance/tools/unwind_frames.py` walks each
-routine along its branches and compares the stack depth and the pushed
-callee-saved registers at every instruction with the routine's FDE or
-UNWIND_INFO. Before that the gate compiles
+routine along its direct branches and compares the stack depth and pushed
+registers with the FDE or UNWIND_INFO. For declared MOV saves it checks
+the actual address and width, including all 16 bytes of an XMM save.
+A local accessed through RBP or RSP must not overlap a live save. This
+includes taking the address of the upper half with LEA. A stack probe
+may touch the same page before the first store.
+
+On Win64 the offsets of `.seh_savereg` and `.seh_setframe` are in bytes,
+aligned to 8 and 16 respectively. The latter is limited to 240. On Linux
+the rule at a PC describes the state before the instruction there. Publish
+an RBP save group after its last store and keep each rule through its reload.
+At POP following MOV RSP,RBP the registers are already restored and RBP
+still defines the CFA. LEAVE changes both in one step. ELF epilogue
+mismatches fail the check.
+
+Before scanning the SDK the gate compiles
 `qualification/performance/tools/unwind_fixture.pas`, whose `Bad*` routines
 the check has to report and whose `Good*` ones it may not. Three things are
 let through by name: `fpc_longjmp`, which gives up its frame on purpose; the
@@ -423,6 +436,10 @@ under `PASCALMAIN` - its FDE marks the return address undefined, so no unwind
 passes them; and three routines of the bundled memory manager whose Linux
 paths push without CFI (`LockMediumBlocks`, `FreeMediumBlock`, `_FreeMem`):
 the manager is MoonORMot's, `runtime/mm` its byte copy, and their repair
-belongs there. The epilogues of compiled code on Linux carry no CFI (a stack
-walk that samples a thread between its pops and its `ret` reads a wrong
-caller; an exception cannot start there); the check counts them apart.
+belongs there.
+
+The scanner cannot infer every missing declaration or follow arbitrary
+pointer aliases and indirect branches. Mega independently checks the
+caller's eight integer registers and all 128 bits of XMM6–15. The Linux
+instruction sampling test also reads the caller's RBX through libunwind
+and compares it with a known value set by the C caller.

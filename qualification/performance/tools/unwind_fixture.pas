@@ -22,6 +22,19 @@ procedure BadPushEarly;
 {$ifdef LINUX}
 procedure BadPushUntold;
 {$endif}
+procedure GoodMov;
+procedure BadMovEarly;
+procedure BadMovSlot;
+procedure BadMovLocal;
+procedure BadMovReload;
+procedure BadMovBranch;
+{$ifdef LINUX}
+procedure BadMovReleased;
+procedure BadMovRetired;
+procedure GoodRedZone;
+{$else}
+procedure BadMovUntold;
+{$endif}
 
 implementation
 
@@ -135,6 +148,186 @@ asm
   xor ebx, ebx
   pop rbx
   .cfi_def_cfa_offset 8
+end;
+{$endif}
+
+{ Keep the address and width tests independent of register values at runtime. }
+procedure GoodMov; assembler; nostackframe;
+asm
+  sub rsp, 40
+  {$ifdef WIN64}
+  .seh_stackalloc 40
+  movdqa [rsp+16], xmm6
+  .seh_savexmm xmm6, 16
+  .seh_endprologue
+  lea rax, [rsp+32]
+  movdqa xmm6, [rsp+16]
+  {$else}
+  .cfi_def_cfa_offset 48
+  mov [rsp+16], rbx
+  .cfi_offset rbx, -32
+  lea rax, [rsp+24]
+  mov rbx, [rsp+16]
+  .cfi_restore rbx
+  {$endif}
+  add rsp, 40
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+procedure BadMovEarly; assembler; nostackframe;
+asm
+  sub rsp, 24
+  {$ifdef WIN64}
+  .seh_stackalloc 24
+  .seh_savereg rbx, 0
+  {$else}
+  .cfi_def_cfa_offset 32
+  .cfi_offset rbx, -32
+  {$endif}
+  mov [rsp], rbx
+  {$ifdef WIN64}.seh_endprologue{$endif}
+  xor ebx, ebx
+  mov rbx, [rsp]
+  {$ifdef LINUX}.cfi_restore rbx{$endif}
+  add rsp, 24
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+procedure BadMovSlot; assembler; nostackframe;
+asm
+  sub rsp, 40
+  {$ifdef WIN64}
+  .seh_stackalloc 40
+  movdqa [rsp], xmm6
+  .seh_savexmm xmm6, 16
+  .seh_endprologue
+  movdqa xmm6, [rsp]
+  {$else}
+  .cfi_def_cfa_offset 48
+  mov [rsp], rbx
+  .cfi_offset rbx, -32
+  mov rbx, [rsp]
+  .cfi_restore rbx
+  {$endif}
+  add rsp, 40
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+procedure BadMovLocal; assembler; nostackframe;
+asm
+  sub rsp, 40
+  {$ifdef WIN64}
+  .seh_stackalloc 40
+  movdqa [rsp+16], xmm6
+  .seh_savexmm xmm6, 16
+  .seh_endprologue
+  lea rcx, [rsp+24]
+  movdqa xmm6, [rsp+16]
+  {$else}
+  .cfi_def_cfa_offset 48
+  mov [rsp+16], rbx
+  .cfi_offset rbx, -32
+  mov [rsp+12], rax
+  mov rbx, [rsp+16]
+  .cfi_restore rbx
+  {$endif}
+  add rsp, 40
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+procedure BadMovBranch; assembler; nostackframe;
+asm
+  sub rsp, 24
+  {$ifdef WIN64}.seh_stackalloc 24{$else}.cfi_def_cfa_offset 32{$endif}
+  mov [rsp], rbx
+  {$ifdef WIN64}
+  .seh_savereg rbx, 0
+  .seh_endprologue
+  {$else}
+  .cfi_offset rbx, -32
+  {$endif}
+  xor ebx, ebx
+  test ecx, ecx
+  jz @done
+  mov rbx, [rsp]
+@done:
+  {$ifdef LINUX}.cfi_restore rbx{$endif}
+  add rsp, 24
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+procedure BadMovReload; assembler; nostackframe;
+asm
+  sub rsp, 24
+  {$ifdef WIN64}.seh_stackalloc 24{$else}.cfi_def_cfa_offset 32{$endif}
+  mov [rsp], rbx
+  {$ifdef WIN64}
+  .seh_savereg rbx, 0
+  .seh_endprologue
+  {$else}
+  .cfi_offset rbx, -32
+  {$endif}
+  xor ebx, ebx
+  mov rbx, [rsp+8]
+  {$ifdef LINUX}.cfi_restore rbx{$endif}
+  add rsp, 24
+  {$ifdef LINUX}.cfi_def_cfa_offset 8{$endif}
+end;
+
+{$ifdef LINUX}
+procedure GoodRedZone; assembler; nostackframe;
+asm
+  test ecx, ecx
+  jz @done
+  push rbp
+  .cfi_def_cfa_offset 16
+  .cfi_offset rbp, -16
+  mov [rsp-128], rbx
+  .cfi_offset rbx, -144
+  xor ebx, ebx
+  mov rbx, [rsp-128]
+  .cfi_restore rbx
+  pop rbp
+  .cfi_restore rbp
+  .cfi_def_cfa_offset 8
+@done:
+  nop
+end;
+
+procedure BadMovRetired; assembler; nostackframe;
+asm
+  sub rsp, 24
+  .cfi_def_cfa_offset 32
+  mov [rsp], rbx
+  .cfi_offset rbx, -32
+  xor ebx, ebx
+  .cfi_restore rbx
+  mov rbx, [rsp]
+  add rsp, 24
+  .cfi_def_cfa_offset 8
+end;
+
+procedure BadMovReleased; assembler; nostackframe;
+asm
+  sub rsp, 24
+  .cfi_def_cfa_offset 32
+  mov [rsp], rbx
+  .cfi_offset rbx, -32
+  xor ebx, ebx
+  mov rbx, [rsp]
+  add rsp, 24
+  .cfi_def_cfa_offset 8
+end;
+{$else}
+procedure BadMovUntold; assembler; nostackframe;
+asm
+  sub rsp, 24
+  .seh_stackalloc 24
+  movdqa [rsp], xmm6
+  .seh_endprologue
+  pxor xmm6, xmm6
+  movdqa xmm6, [rsp]
+  add rsp, 24
 end;
 {$endif}
 
