@@ -30,6 +30,14 @@ covered by this limitation.
   An identical empty pair recreated at the original address cannot be
   distinguished from the original by pointer and name.
 
+## Overloads with distinct array element types
+
+Given `TNew = type Integer`, two ordinary methods overloaded on
+`TArray<Integer>` and `TArray<TNew>` can select the first declaration for
+an argument of the second type. Adding a generic overload can select that
+overload instead. Use separate method names when these arrays need different
+handling. This also affects builds that reuse compiled units.
+
 ## Exact compile-time limitations
 
 Loading a separately compiled unit can fail if an exported inline body

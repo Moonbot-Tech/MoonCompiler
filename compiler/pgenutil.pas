@@ -820,7 +820,13 @@ uses
               paramname:=generic_param_hash(ttypesym(genericdef.genericparas[i]).typedef);
               paramtype:=ttypesym(genericparams.find(paramname));
               if not assigned(paramtype) then
-                internalerror(2021020902);
+                begin
+                  { A nested argument can contribute Box<T> instead of T.
+                    Equal key counts do not imply a complete binding. }
+                  context.free;
+                  context:=nil;
+                  exit;
+                end;
               new(parampos);
               parampos^:=tmpparampos;
               poslist.add(parampos);
@@ -1031,7 +1037,7 @@ uses
         with "integer", as they are both parameter #1
       }
 
-      function handle_procvars(genericparams:tfphashlist;callerparams:tfplist;target_def:tdef;caller_def:tdef):boolean;
+      function handle_procvars(genericparams:tfphashlist;owner:tprocdef;target_def:tdef;caller_def:tdef):boolean;
         var
           newparams : tfphashlist;
 
@@ -1057,8 +1063,7 @@ uses
           end;
 
         var
-          i,j : integer;
-          paravar : tparavarsym;
+          i : integer;
           target_proc,
           caller_proc : tprocvardef;
           target_proc_para,
@@ -1101,15 +1106,8 @@ uses
                   exit(false);
                 end;
 
-              if sp_generic_para in target_proc_para.vardef.typesym.symoptions then
-                begin
-                  paravar:=tparavarsym(tprocvardef(target_proc.genericdef).paras[i]);
-
-                  { find the generic param name in the generic def parameters }
-                  j:=target_proc.genericdef.genericparas.findindexof(paravar.vardef.typesym.name);
-
-                  handle_generic_param(ttypesym(target_proc.genericparas[j]).typedef,caller_proc_para.vardef);
-                end;
+              if owner.is_generic_param(target_proc_para.vardef) then
+                handle_generic_param(target_proc_para.vardef,caller_proc_para.vardef);
 
               inc(valid_params);
             end;
@@ -1124,7 +1122,7 @@ uses
                   exit(false);
                 end;
 
-              if sp_generic_para in target_proc.returndef.typesym.symoptions then
+              if owner.is_generic_param(target_proc.returndef) then
                 begin
                   handle_generic_param(target_proc.returndef,caller_proc.returndef);
                 end;
@@ -1281,7 +1279,7 @@ uses
               else if (caller_def.typ=procvardef) and
                 (target_def.typ=procvardef) and
                 tprocvardef(target_def).is_specialization and
-                handle_procvars(genericparams,callerparams,target_def,caller_def) then
+                handle_procvars(genericparams,genericdef,target_def,caller_def) then
                 begin
                   continue;
                 end
@@ -1396,9 +1394,10 @@ uses
                     generate_implicit_specialization(spezcontext,pd,genericparams);
                     genericparams.free;
                     genericparams := nil;
-                    { finalize the specialization so it can be added to the list of overloads }
-                    if not finalize_specialization(pd,spezcontext) then
+                    { Only a complete, valid binding can participate in overload resolution. }
+                    if not assigned(spezcontext) or not finalize_specialization(pd,spezcontext) then
                       begin
+                        tfplist.FreeAndNilObjects(pd_unnamed_syms);
                         spezcontext.free;
                         spezcontext := nil;
                         continue;

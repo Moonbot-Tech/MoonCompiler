@@ -2888,6 +2888,23 @@
           "asm": []
         },
         {
+          "id": "timpfuncspez38",
+          "state": "active",
+          "source_root": "compiler",
+          "source": "tests/test/timpfuncspez38.pp",
+          "profiles": [
+            "O0",
+            "O2",
+            "O3"
+          ],
+          "args": [],
+          "expectation": {
+            "compile": "pass",
+            "run": "pass"
+          },
+          "asm": []
+        },
+        {
           "id": "tnestedgenericarray1",
           "state": "active",
           "source_root": "compiler",

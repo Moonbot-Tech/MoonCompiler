@@ -3218,6 +3218,39 @@ implementation
 {$endif EXTDEBUG}
 
 
+    { Independent instances of Box<Integer> in different units name
+      the same type for overload ranking. Do not promote mere assignment
+      compatibility, distinct types, or specializations with value arguments. }
+    function same_type_instance(a,b:tdef):boolean;
+      var
+        da,db:tstoreddef;
+        ta,tb:tsym;
+        i:longint;
+      begin
+        if a=b then
+          exit(true);
+        result:=false;
+        if (a.defoptions*[df_specialization,df_unique]<>[df_specialization]) or
+           (b.defoptions*[df_specialization,df_unique]<>[df_specialization]) then
+          exit;
+        da:=tstoreddef(a);
+        db:=tstoreddef(b);
+        if not assigned(da.genericdef) or (da.genericdef<>db.genericdef) or
+           not assigned(da.genericparas) or not assigned(db.genericparas) or
+           (da.genericparas.count<>db.genericparas.count) then
+          exit;
+        for i:=0 to da.genericparas.count-1 do
+          begin
+            ta:=tsym(da.genericparas[i]);
+            tb:=tsym(db.genericparas[i]);
+            if (ta.typ<>typesym) or (tb.typ<>typesym) or
+               not same_type_instance(ttypesym(ta).typedef,ttypesym(tb).typedef) then
+              exit;
+          end;
+        result:=true;
+      end;
+
+
     function next_visible_para(const candidate:pcandidate;var paraidx:integer):tparavarsym;
       begin
         while (paraidx>=0) and
@@ -3604,8 +3637,11 @@ implementation
                  not is_array_constructor(def_from) then
                 eq:=te_equal
               else
-              { same definition -> exact }
-               if (def_from=def_to) then
+              { Compare type identity before computing inheritance distance. }
+               if (def_from=def_to) or
+                  ((df_specialization in def_from.defoptions) and assigned(def_to) and
+                   (m_implicit_function_specialization in current_settings.modeswitches) and
+                   same_type_instance(def_from,def_to)) then
                  begin
                    { A folded constant must not outrank the full range
                      of a distinct Int64 or UInt64 argument. }

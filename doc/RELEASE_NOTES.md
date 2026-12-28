@@ -6,6 +6,8 @@
   before moving lock-free application code from x86-64.
 - Fixed repeated index scaling on x86-64, atomic operand evaluation and
   values lost when re-entering protected loops.
+- Fixed cross-unit overload selection for matching generic types and a
+  compiler failure when inferring callback parameters from cached units.
 - Fixed ownership of managed record copies and nested arrays when a
   constructor, assignment or finalizer raises. See [remaining limitations](KNOWN_ISSUES.md).
 - JSON readers keep the correct position across skip, subtree copy and rewind.
