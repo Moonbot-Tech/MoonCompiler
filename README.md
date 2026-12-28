@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://moonbot.pro">
+  <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=mooncompiler_logo">
     <img src="assets/moonbot-logo-full.svg" alt="Moonbot" width="199">
   </a>
 </p>
@@ -516,4 +516,4 @@ the modified source and original notices are in `runtime/mm`.
 
 ---
 
-Moonbot · MoonCompiler — Delphi-compatible Pascal toolchain · [moonbot.pro](https://moonbot.pro)
+Moonbot · MoonCompiler — Delphi-compatible Pascal toolchain · [moonbot.pro](https://moonbot.pro/?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=mooncompiler_footer)
