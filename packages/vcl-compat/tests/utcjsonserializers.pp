@@ -291,6 +291,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestCanWriteDispatch;
     procedure TestSerializeSetAsInteger;
     procedure TestSerializeEmptySet;
     procedure TestSerializeSingleElementSet;
@@ -1531,6 +1532,35 @@ end;
 procedure TTestJsonSerializerSets.TearDown;
 begin
   FSerializer.Free;
+end;
+
+type
+  TDispatchConverter = class(TJsonSetNamesConverter)
+  public
+    Calls: Integer;
+    function CanWrite: Boolean; override;
+  end;
+
+function TDispatchConverter.CanWrite: Boolean;
+begin
+  Inc(Calls);
+  Result:=Calls=1;
+end;
+
+procedure TTestJsonSerializerSets.TestCanWriteDispatch;
+var
+  C: TJsonConverter;
+  Value: TValue;
+begin
+  C:=TDispatchConverter.Create;
+  try
+    Value:=TValue.From<Integer>(7);
+    AssertTrue(C.CanWrite(Value));
+    AssertFalse(C.CanWrite(Value));
+    AssertEquals(2,TDispatchConverter(C).Calls);
+  finally
+    C.Free;
+  end;
 end;
 
 procedure TTestJsonSerializerSets.TestSerializeSetAsInteger;

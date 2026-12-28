@@ -871,6 +871,8 @@ end;
 function TJsonObjectReader.GetCurrent: TJSONAncestor;
 begin
   Result:=FCurrentNode;
+  if Result=nil then
+    Result:=FRoot.Ancestor;
 end;
 
 function TJsonObjectReader.GetCurrentData: TContainerData;

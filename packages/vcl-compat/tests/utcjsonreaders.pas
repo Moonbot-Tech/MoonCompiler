@@ -660,6 +660,7 @@ begin
 
   // Rewind
   FReader.Rewind;
+  AssertSame('Rewind restores the root', FJsonObject, FReader.Current);
   AssertEquals('State should be Start', Ord(TState.Start), Ord(FReader.CurrentState));
 
   // Read again
