@@ -63,11 +63,6 @@ type
     FCloseOutput: Boolean;
     FDateTimeZoneHandling: TJsonDateTimeZoneHandling;
     FEmptyValueHandling: TJsonEmptyValueHandling;
-    FContainers : Array of TJsonContainerType;
-    FContainerCount : Integer;
-    FPopping: Boolean;
-    Procedure PushContainer(aType : TJsonContainerType);
-    Procedure PopContainer(aType : TJsonContainerType);
     // New state for each current state.
     class var StateArray : array[TJSONToken] of TStateTransition;
     function GetContainerPath: string;
@@ -84,6 +79,7 @@ type
     procedure InternalWritePropertyName(const Name: string);
     procedure InternalWriteStart(Token: TJsonToken; Container: TJsonContainerType);
     procedure InternalWriteValue(Token: TJsonToken);
+    function InternalWriteSizedValue(Token: TJsonToken; Count: SizeInt): Boolean;
     procedure InternalWriteComment;
     procedure SetWriteState(Token: TJsonToken; const Value: TValue);
     procedure WriteEnd(ContainerType: TJsonContainerType); overload;
@@ -214,6 +210,7 @@ type
     procedure WritePropertyName(const aName: string); overload; override;
     procedure WritePropertyName(const aName: string; aEscape: Boolean); overload;
     procedure WriteRaw(const aJson: string); override;
+    procedure WriteRawValue(const aJson: string); override;
     procedure WriteStartConstructor(const aName: string); override;
     procedure WriteStartObject; override;
     procedure WriteStartArray; override;
@@ -264,15 +261,14 @@ type
     FDateFormatHandling: TJsonDateFormatHandling;
     FOwnValue: Boolean;
     FRoot: TJSONAncestor;
-    FContainerStack: TList;
-    FCurrentPropertyName: string;
-    FHasPropertyName: Boolean;
+    FContainerStack: TJSONAncestorList;
+    FPendingPair: TJSONPair;
     function GetContainer: TJSONAncestor;
     procedure SetContainer(AValue: TJSONAncestor);
-    function GetCurrentContainer: TJSONAncestor;
     procedure AddValueToContainer(AValue: TJSONValue);
-    procedure PushContainer(AContainer: TJSONAncestor);
-    function PopContainer: TJSONAncestor;
+  protected
+    procedure InternalWriteEnd(Container: TJsonContainerType); override;
+    procedure OnBeforeWriteToken(Token: TJsonToken); override;
   public
     constructor Create(OwnValue: Boolean = True);
     destructor Destroy; override;
@@ -281,9 +277,7 @@ type
     procedure WritePropertyName(const Name: string); overload; override;
     procedure WriteStartConstructor(const Name: string); override;
     procedure WriteStartObject; override;
-    procedure WriteEndObject; override;
     procedure WriteStartArray; override;
-    procedure WriteEndArray; override;
     procedure WriteRaw(const Json: string); override;
     procedure WriteRawValue(const Json: string); override;
     procedure WriteValue(const aValue: string); override;
@@ -297,10 +291,7 @@ type
     procedure WriteValue(aValue: Extended); override;
 {$ENDIF FPC_HAS_TYPE_EXTENDED}
     procedure WriteValue(aValue: Boolean); override;
-    procedure WriteValue(aValue: Char); override;
-    procedure WriteValue(aValue: Byte); override;
     procedure WriteValue(aValue: TDateTime); override;
-    procedure WriteValue(const aValue: TGUID); override;
     procedure WriteValue(const aValue: TBytes; aBinaryType: TJsonBinaryType = TJsonBinaryType.Generic); override;
     procedure WriteValue(const aValue: TJsonOid); override;
     procedure WriteValue(const aValue: TJsonRegEx); override;
@@ -328,50 +319,6 @@ uses
   System.NetEncoding, System.JSONConsts, System.JSON.Utils;
 
 { TJsonWriter }
-
-procedure TJsonWriter.PushContainer(aType: TJsonContainerType);
-begin
-  if FContainerCount=Length(FContainers) then
-    SetLength(FContainers,FContainerCount+10);
-  FContainers[FContainerCount]:=aType;
-  Inc(FContainerCount);
-end;
-
-procedure TJsonWriter.PopContainer(aType: TJsonContainerType);
-var
-  lCount : Integer;
-begin
-  // Avoid writing twice
-  if FPopping then
-    exit;
-  FPopping:=True;
-  try
-    lCount:=FContainerCount;
-    While (lCount>0) and (FContainers[FContainerCount-1]<>aType) do
-      Dec(lCount);
-    if lCount=0 then
-      Raise EJsonWriterException.Create('Cannot pop container: not in container');
-    While FContainerCount>=lCount do
-      begin
-      if FContainerCount=1 then
-        FCurrentState := TState.&Start
-      else
-        case FContainers[FContainerCount-2] of
-          TJsonContainerType.&Object:
-            FCurrentState := TState.&Object;
-          TJsonContainerType.&Array:
-            FCurrentState := TState.&Array;
-          TJsonContainerType.&Constructor:
-            FCurrentState := TState.&Array;
-          TJsonContainerType.None:
-            FCurrentState := TState.Start;
-        end;
-      Dec(FContainerCount);
-      end;
-  finally
-    FPopping:=False;
-  end;
-end;
 
 function TJsonWriter.GetContainerPath: string;
 begin
@@ -414,68 +361,31 @@ begin
     end;
 end;
 
-class function TokenToContainerType(aToken : TJsonToken) : TJsonContainerType;
-begin
-  case aToken of
-    TJsonToken.StartObject,
-    TJsonToken.EndObject : Result:=TJsonContainerType.&Object;
-    TJsonToken.StartArray,
-    TJsonToken.EndArray : Result:=TJsonContainerType.&Array;
-    TJsonToken.StartConstructor,
-    TJsonToken.EndConstructor : Result:=TJsonContainerType.&Constructor;
-  else
-    Result:=TJsonContainerType.None;
-  end;
-end;
-
 procedure TJsonWriter.AutoComplete(TokenBeingWritten: TJsonToken);
-const
-  closetokens = [TJsonToken.EndObject,TJsonToken.EndArray,TJsonToken.EndConstructor];
 var
-  lOldState,lNewState: TState;
-  lTransition : TStateTransition;
-  lContainer : TJSONContainerType;
+  Next: TState;
 begin
-  if FCurrentState = TState.Error then
-    Exit;
+  Next:=StateArray[TokenBeingWritten,FCurrentState];
+  If Next=TState.Error then
+    raise EJsonWriterException.CreateFmt(Self,'Invalid JSON token "%s" in state %s',
+      [TokenBeingWritten.ToString,FCurrentState.ToString]);
   OnBeforeWriteToken(TokenBeingWritten);
-  lContainer:=TokenToContainerType(TokenBeingWritten);
-  if TokenBeingWritten in CloseTokens then
-    begin
-    PopContainer(lContainer);
-    end
-  else
-    begin
-    lTransition:=StateArray[TokenBeingWritten];
-    lOldState := FCurrentState;
-    lNewState := lTransition[lOldState];
-    if lNewState = TState.Error then
-      begin
-      FCurrentState := TState.Error;
-      raise EJsonWriterException.Create(Self, Format('Invalid JSON token "%s" in state %s', [TokenBeingWritten.ToString, lOldState.ToString]));
-      end;
-    if lContainer<>TJsonContainerType.None then
-      PushContainer(lContainer);
-    FCurrentState := lNewState;
-    end;
+  FCurrentState:=Next;
 end;
 
 function TJsonWriter.GetInsideContainer: Boolean;
 begin
-  Result := FCurrentState in [TState.&Array, TState.&Object, TState.&Constructor];
+  Result:=FCurrentState in [TState.&Property,TState.&Array,TState.&Object,TState.&Constructor];
 end;
 
 function TJsonWriter.GetTop: Integer;
 begin
-  Result := FStack.Count;
+  Result:=FStack.Count+Ord(Peek<>TJsonContainerType.None);
 end;
 
 function TJsonWriter.GetTopContainer: TJsonContainerType;
 begin
-  if FCurrentPosition.ContainerType = TJsonContainerType.None then
-    Result := TJsonContainerType.None
-  else
-    Result := FCurrentPosition.ContainerType;
+  Result:=Peek;
 end;
 
 procedure TJsonWriter.UpdateScopeWithFinishedValue;
@@ -486,24 +396,32 @@ end;
 
 procedure TJsonWriter.InternalWriteEnd(Container: TJsonContainerType);
 begin
+  If Peek<>Container then
+    raise EJsonWriterException.Create(Self,'Cannot close this JSON container');
+  If FCurrentState=TState.&Property then WriteNull;
   case Container of
-    TJsonContainerType.&Object: AutoComplete(TJsonToken.EndObject);
-    TJsonContainerType.&Array: AutoComplete(TJsonToken.EndArray);
-    TJsonContainerType.&Constructor: AutoComplete(TJsonToken.EndConstructor);
+    TJsonContainerType.&Object: OnBeforeWriteToken(TJsonToken.EndObject);
+    TJsonContainerType.&Array: OnBeforeWriteToken(TJsonToken.EndArray);
+    TJsonContainerType.&Constructor: OnBeforeWriteToken(TJsonToken.EndConstructor);
   end;
   Pop;
-  UpdateScopeWithFinishedValue; // Update parent scope after completing this container
+  case Peek of
+    TJsonContainerType.&Object: FCurrentState:=TState.&Object;
+    TJsonContainerType.&Array: FCurrentState:=TState.&Array;
+    TJsonContainerType.&Constructor: FCurrentState:=TState.&Constructor;
+    TJsonContainerType.None: FCurrentState:=TState.Start;
+  end;
 end;
 
 procedure TJsonWriter.InternalWritePropertyName(const Name: string);
 begin
-  FCurrentPosition.PropertyName := Name;
   AutoComplete(TJsonToken.PropertyName);
+  FCurrentPosition.PropertyName := Name;
 end;
 
 procedure TJsonWriter.InternalWriteStart(Token: TJsonToken; Container: TJsonContainerType);
 begin
-  AutoComplete(Token);
+  InternalWriteValue(Token);
   Push(Container);
 end;
 
@@ -546,8 +464,17 @@ begin
 end;
 
 procedure TJsonWriter.WriteToken(const aReader: TJsonReader; aWriteChildren, aWriteDateConstructorAsDate: Boolean);
+var
+  InitialDepth: Integer;
 begin
-  WriteToken(aReader, 0, aWriteChildren, aWriteDateConstructorAsDate);
+  // Before the first token copy to EOF. At a container stop at its matching end.
+  InitialDepth:=-1;
+  If aWriteChildren and (aReader.TokenType<>TJsonToken.None) then
+    If IsStartToken(aReader.TokenType) then
+      InitialDepth:=aReader.Depth
+    else
+      aWriteChildren:=False;
+  WriteToken(aReader,InitialDepth,aWriteChildren,aWriteDateConstructorAsDate);
 end;
 
 
@@ -573,7 +500,6 @@ end;
 procedure TJsonWriter.WriteToken(const aReader: TJsonReader; aInitialDepth: Integer; aWriteChildren,
   aWriteDateConstructorAsDate: Boolean);
 var
-  lTypeData : PTypeData;
   lValue : TValue;
   lToken : TJSONToken;
   lName : string;
@@ -581,8 +507,6 @@ var
   lDouble : Double;
   lExtended : Extended;
   lDate : TDateTime;
-  lDelta : Integer;
-  lDepthOK,lContinue : Boolean;
 
 begin
   repeat
@@ -624,24 +548,7 @@ begin
         end;
       TJsonToken.PropertyName: WritePropertyName(lValue.AsString);
       TJsonToken.Raw: WriteRawValue(lValue.AsString);
-      TJsonToken.Integer:
-        begin
-        lTypeData:=lValue.TypeData;
-        if lValue.TypeInfo^.Kind = tkInteger then
-          begin
-          if lTypeData^.OrdType in [otUByte, otUWord, otULong] then
-            WriteValue(Cardinal(lValue.AsInteger))
-          else
-            WriteValue(lValue.AsInteger);
-          end
-        else
-          begin
-          if lTypeData^.MinInt64Value > lTypeData^.MaxInt64Value then
-            WriteValue(lValue.AsUInt64)
-          else
-            WriteValue(lValue.AsInt64);
-          end;
-        end;
+      TJsonToken.Integer: WriteValue(lValue);
       TJsonToken.Float:
         begin
         lExtended := lValue.AsExtended;
@@ -669,10 +576,7 @@ begin
         WriteValue(lDate);
         end;
     end;
-    lDelta:=Ord(IsEndToken(aReader.TokenType));
-    lDepthOK:=((aInitialDepth - 1) < (aReader.Depth - lDelta));
-    lContinue:=lDepthOK and aWriteChildren and aReader.Read;
-  until not (lContinue);
+  until not aWriteChildren or (IsEndToken(aReader.TokenType) and (aReader.Depth<=aInitialDepth)) or not aReader.Read;
 end;
 
 class procedure TJsonWriter.WriteValue(const Writer: TJsonWriter; const Value: TValue);
@@ -708,8 +612,6 @@ end;
 procedure TJsonWriter.Rewind;
 begin
   inherited Rewind;
-  FContainerCount := 0;
-  FPopping := False;
   FCurrentState:=TState.Start;
 end;
 
@@ -786,8 +688,7 @@ end;
 
 procedure TJsonWriter.WriteRawValue(const Json: string);
 begin
-  UpdateScopeWithFinishedValue;
-  AutoComplete(TJsonToken.Raw);
+  InternalWriteValue(TJsonToken.&String);
 end;
 
 procedure TJsonWriter.WriteUndefined;
@@ -805,12 +706,18 @@ begin
   WriteToken(Reader, WriteChildren, True);
 end;
 
+function TJsonWriter.InternalWriteSizedValue(Token: TJsonToken; Count: SizeInt): Boolean;
+begin
+  Result:=(Count<>0) or (FEmptyValueHandling<>TJsonEmptyValueHandling.Null);
+  If Result then
+    InternalWriteValue(Token)
+  else
+    WriteNull;
+end;
+
 procedure TJsonWriter.WriteValue(const Value: string);
 begin
-  if (Value = '') and (FEmptyValueHandling = TJsonEmptyValueHandling.Null) then
-    WriteNull
-  else
-    InternalWriteValue(TJsonToken.&String);
+  InternalWriteSizedValue(TJsonToken.&String,Length(Value));
 end;
 
 procedure TJsonWriter.WriteValue(const Value: PAnsiChar);
@@ -900,7 +807,7 @@ end;
 
 procedure TJsonWriter.WriteValue(const Value: TBytes; BinaryType: TJsonBinaryType);
 begin
-  InternalWriteValue(TJsonToken.Bytes);
+  InternalWriteSizedValue(TJsonToken.Bytes,Length(Value));
 end;
 
 procedure TJsonWriter.WriteValue(const Value: TJsonOid);
@@ -940,14 +847,19 @@ end;
 
 procedure TJsonWriter.WriteValue(const Value: TJsonTimestamp);
 begin
-
+  InternalWriteValue(TJsonToken.Timestamp);
 end;
 
 procedure TJsonWriter.WriteValue(const Value: TValue);
 begin
   case Value.Kind of
-    tkInteger: WriteValue(Value.AsInteger);
+    tkInteger:
+      If Value.TypeData^.OrdType in [otUByte,otUWord,otULong] then
+        WriteValue(Cardinal(Value.AsUInt64))
+      else
+        WriteValue(Value.AsInteger);
     tkInt64: WriteValue(Value.AsInt64);
+    tkQWord: WriteValue(Value.AsUInt64);
     tkFloat: WriteValue(Value.AsExtended);
     tkString, tkLString, tkWString, tkUString: WriteValue(Value.AsString);
     tkEnumeration:
@@ -1031,14 +943,11 @@ end;
 procedure TJsonTextWriter.WriteIndent;
 var
   i: Integer;
-  IndentLevel: Integer;
 begin
   if FFormatting = TJsonFormatting.Indented then
   begin
     FWriter.WriteLine;
-    // GetTop represents current nesting level
-    IndentLevel := GetTop;
-    for i := 0 to (IndentLevel * FIndentation) - 1 do
+    for i := 0 to (FStack.Count * FIndentation) - 1 do
       FWriter.Write(FIndentChar);
   end;
 end;
@@ -1069,9 +978,7 @@ end;
 
 procedure TJsonTextWriter.InternalWriteEnd(aContainer: TJsonContainerType);
 begin
-  // Indent before closing token if formatted
-  if FFormatting = TJsonFormatting.Indented then
-    WriteIndent;
+  inherited InternalWriteEnd(aContainer);
 
   case aContainer of
     TJsonContainerType.&Object:
@@ -1081,19 +988,20 @@ begin
     TJsonContainerType.&Constructor:
       FWriter.Write(')');
   end;
-  inherited InternalWriteEnd(aContainer);
 end;
 
 procedure TJsonTextWriter.OnBeforeWriteToken(aToken: TJsonToken);
 begin
   case aToken of
+    TJsonToken.EndObject, TJsonToken.EndArray, TJsonToken.EndConstructor:
+      WriteIndent;
     TJsonToken.StartObject, TJsonToken.StartArray, TJsonToken.StartConstructor:
       begin
         // For nested objects/arrays in arrays, write comma before the element (except for the first)
         if (FCurrentPosition.Position >= 0) and (FCurrentPosition.ContainerType = TJsonContainerType.&Array) then
           WriteValueDelimiter;
         // Only indent if we're inside a container (not the root)
-        if (FFormatting = TJsonFormatting.Indented) and (GetTop > 0) then
+        if (FFormatting = TJsonFormatting.Indented) and (FStack.Count > 0) then
           WriteIndent;
       end;
     TJsonToken.PropertyName:
@@ -1153,8 +1061,8 @@ end;
 
 procedure TJsonTextWriter.Close;
 begin
-  FWriter.Close;
   inherited Close;
+  If CloseOutput then FWriter.Close;
 end;
 
 procedure TJsonTextWriter.Flush;
@@ -1178,22 +1086,12 @@ end;
 
 procedure TJsonTextWriter.WritePropertyName(const aName: string);
 begin
-  inherited WritePropertyName(aName);
-
-  if FQuoteName then
-  begin
-    FWriter.Write(FQuoteChar);
-    FWriter.Write(EscapeJsonString(aName));
-    FWriter.Write(FQuoteChar);
-  end
-  else
-    FWriter.Write(aName);
-  FWriter.Write(':');
-  WriteIndentSpace;
+  WritePropertyName(aName,True);
 end;
 
 procedure TJsonTextWriter.WritePropertyName(const aName: string; aEscape: Boolean);
 begin
+  inherited WritePropertyName(aName);
   if FQuoteName then
   begin
     FWriter.Write(FQuoteChar);
@@ -1212,6 +1110,12 @@ end;
 procedure TJsonTextWriter.WriteRaw(const aJson: string);
 begin
   FWriter.Write(aJson);
+end;
+
+procedure TJsonTextWriter.WriteRawValue(const aJson: string);
+begin
+  inherited WriteRawValue(aJson);
+  WriteRaw(aJson);
 end;
 
 procedure TJsonTextWriter.WriteStartConstructor(const aName: string);
@@ -1236,8 +1140,7 @@ end;
 
 procedure TJsonTextWriter.WriteValue(const aValue: string);
 begin
-  inherited WriteValue(aValue);
-  FWriter.Write(DoQuote(aValue));
+  If InternalWriteSizedValue(TJsonToken.&String,Length(aValue)) then FWriter.Write(DoQuote(aValue));
 end;
 
 procedure TJsonTextWriter.WriteValue(aValue: Integer);
@@ -1334,9 +1237,7 @@ procedure TJsonTextWriter.WriteValue(const aValue: TBytes; aBinaryType: TJsonBin
 var
   lbase64,lWrite :string;
 begin
-  inherited WriteValue(aValue, aBinaryType);
-  if (Length(aValue) = 0) and (EmptyValueHandling = TJsonEmptyValueHandling.Null) then
-     Exit;
+  If not InternalWriteSizedValue(TJsonToken.Bytes,Length(aValue)) then Exit;
    LBase64 := DoQuote(TNetEncoding.Base64String.EncodeBytesToString(aValue));
    case ExtendedJsonMode of
      TJsonExtendedJsonMode.None:
@@ -1565,98 +1466,107 @@ end;
 
 function TJsonObjectWriter.GetContainer: TJSONAncestor;
 begin
-  Result := GetCurrentContainer;
-  if Result = nil then
-    Result := FRoot;
+  If FContainerStack.Count=0 then Exit(nil);
+  Result:=FContainerStack.Last;
+end;
+
+function ContainsNode(Root, Node: TJSONAncestor): Boolean;
+var
+  I: Integer;
+begin
+  If Root=Node then Exit(True);
+  If Root is TJSONArray then begin
+    for I:=0 to TJSONArray(Root).Count-1 do
+      If ContainsNode(TJSONArray(Root).Items[I],Node) then Exit(True);
+  end else If Root is TJSONObject then begin
+    for I:=0 to TJSONObject(Root).Count-1 do
+      If ContainsNode(TJSONObject(Root).Pairs[I],Node) then Exit(True);
+  end else If Root is TJSONPair then
+    Exit((TJSONPair(Root).JsonString=Node) or ContainsNode(TJSONPair(Root).JsonValue,Node));
+  Result:=False;
 end;
 
 procedure TJsonObjectWriter.SetContainer(AValue: TJSONAncestor);
 begin
-  if FOwnValue and (FRoot <> nil) then
-    FRoot.Free;
-  FRoot := AValue;
+  If (AValue<>nil) and (AValue=GetContainer) then Exit;
+  inherited Rewind;
   FContainerStack.Clear;
-  FCurrentPropertyName := '';
-  FHasPropertyName := False;
+  FPendingPair:=nil;
+  // Selecting a child must not free its owner.
+  If (AValue=nil) or not FOwnValue or not ContainsNode(FRoot,AValue) then begin
+    If FOwnValue then FRoot.Free;
+    FRoot:=AValue;
+  end;
+  If (AValue is TJSONArray) or (AValue is TJSONObject) then
+    FContainerStack.Add(AValue)
+  else If AValue is TJSONPair then
+    FPendingPair:=TJSONPair(AValue);
 end;
 
-function TJsonObjectWriter.GetCurrentContainer: TJSONAncestor;
+procedure TJsonObjectWriter.OnBeforeWriteToken(Token: TJsonToken);
+var
+  Obj: TJSONObject;
+  I: Integer;
+  Pair: TJSONPair;
 begin
-  if FContainerStack.Count > 0 then
-    Result := TJSONAncestor(FContainerStack[FContainerStack.Count - 1])
-  else
-    Result := FRoot;
+  If FPendingPair=nil then Exit;
+  If FContainerStack.Count=0 then begin
+    // An explicit Container selection can also target a populated pair.
+    If FCurrentState<>TState.&Property then Exit;
+    Pair:=FPendingPair;
+  end else begin
+    // The caller can detach and free the pending pair through JSON.RemovePair.
+    Obj:=TJSONObject(FContainerStack.Last);
+    Pair:=nil;
+    for I:=Obj.Count-1 downto 0 do begin
+      Pair:=Obj.Pairs[I];
+      If Pair=FPendingPair then Break;
+    end;
+  end;
+  If (Pair=FPendingPair) and (Pair.JsonValue=nil) and (Pair.JsonString<>nil) and
+     Pair.JsonString.Equals(FCurrentPosition.PropertyName) then Exit;
+  FPendingPair:=nil;
+  If FContainerStack.Count=0 then FCurrentState:=TState.Start
+  else FCurrentState:=TState.&Object;
+  raise EJsonWriterException.Create(Self,'JSON property removed or replaced');
 end;
 
 procedure TJsonObjectWriter.AddValueToContainer(AValue: TJSONValue);
-var
-  CurrentCont: TJSONAncestor;
-  Added: Boolean;
 begin
-  Added := False;
-  CurrentCont := GetCurrentContainer;
-  if CurrentCont is TJSONObject then
-  begin
-    if FHasPropertyName then
-    begin
-      TJSONObject(CurrentCont).AddPair(FCurrentPropertyName, AValue);
-      FCurrentPropertyName := '';
-      FHasPropertyName := False;
-      Added := True;
-    end;
-  end
-  else if CurrentCont is TJSONArray then
-  begin
-    TJSONArray(CurrentCont).AddElement(AValue);
-    Added := True;
-  end;
-  if not Added then
+  If FPendingPair<>nil then begin
+    FPendingPair.JsonValue:=AValue;
+    FPendingPair:=nil;
+  end else If FContainerStack.Count=0 then begin
+    If FOwnValue then FRoot.Free;
+    FRoot:=AValue;
+  end else If FContainerStack.Last is TJSONArray then
+    TJSONArray(FContainerStack.Last).AddElement(AValue)
+  else begin
     AValue.Free;
-end;
-
-procedure TJsonObjectWriter.PushContainer(AContainer: TJSONAncestor);
-begin
-  FContainerStack.Add(AContainer);
-end;
-
-function TJsonObjectWriter.PopContainer: TJSONAncestor;
-begin
-  if FContainerStack.Count > 0 then
-  begin
-    Result := TJSONAncestor(FContainerStack[FContainerStack.Count - 1]);
-    FContainerStack.Delete(FContainerStack.Count - 1);
-  end
-  else
-    Result := nil;
+    // An externally selected object has no opening token to validate the first write.
+    inherited Rewind;
+    raise EJsonWriterException.Create(Self,'JSON property name expected');
+  end;
 end;
 
 constructor TJsonObjectWriter.Create(OwnValue: Boolean);
 begin
   inherited Create;
-  FOwnValue := OwnValue;
-  FDateFormatHandling := TJsonDateFormatHandling.Iso;
-  FRoot := nil;
-  FContainerStack := TList.Create;
-  FCurrentPropertyName := '';
+  FOwnValue:=OwnValue;
+  FDateFormatHandling:=TJsonDateFormatHandling.Iso;
+  FContainerStack:=TJSONAncestorList.Create;
 end;
 
 destructor TJsonObjectWriter.Destroy;
 begin
-  FContainerStack.Free;
-  if FOwnValue and (FRoot <> nil) then
-    FRoot.Free;
+  FreeAndNil(FContainerStack);
+  If FOwnValue then FreeAndNil(FRoot);
   inherited Destroy;
 end;
 
 procedure TJsonObjectWriter.Rewind;
 begin
-  if FOwnValue and (FRoot <> nil) then
-    FRoot.Free;
-  FRoot := nil;
-  FContainerStack.Clear;
-  FCurrentPropertyName := '';
-  FHasPropertyName := False;
-  inherited Rewind;
+  SetContainer(nil);
 end;
 
 procedure TJsonObjectWriter.WriteNull;
@@ -1666,10 +1576,20 @@ begin
 end;
 
 procedure TJsonObjectWriter.WritePropertyName(const Name: string);
+var
+  Parent: TJSONAncestor;
 begin
+  Parent:=GetContainer;
+  If (Parent<>nil) and not (Parent is TJSONObject) then
+    raise EJsonWriterException.Create(Self,'JSON object expected');
   inherited WritePropertyName(Name);
-  FCurrentPropertyName := Name;
-  FHasPropertyName := True;
+  FPendingPair:=TJSONPair.Create(Name,TJSONValue(nil));
+  If Parent<>nil then
+    TJSONObject(Parent).AddPair(FPendingPair)
+  else begin
+    If FOwnValue then FRoot.Free;
+    FRoot:=FPendingPair;
+  end;
 end;
 
 procedure TJsonObjectWriter.WriteStartConstructor(const Name: string);
@@ -1684,11 +1604,8 @@ var
 begin
   inherited WriteStartObject;
   NewObj := TJSONObject.Create;
-  if FRoot = nil then
-    FRoot := NewObj
-  else
-    AddValueToContainer(NewObj);
-  PushContainer(NewObj);
+  AddValueToContainer(NewObj);
+  FContainerStack.Add(NewObj);
 end;
 
 procedure TJsonObjectWriter.WriteStartArray;
@@ -1697,28 +1614,21 @@ var
 begin
   inherited WriteStartArray;
   NewArr := TJSONArray.Create;
-  if FRoot = nil then
-    FRoot := NewArr
-  else
-    AddValueToContainer(NewArr);
-  PushContainer(NewArr);
+  AddValueToContainer(NewArr);
+  FContainerStack.Add(NewArr);
 end;
 
-procedure TJsonObjectWriter.WriteEndObject;
+procedure TJsonObjectWriter.InternalWriteEnd(Container: TJsonContainerType);
 begin
-  PopContainer;
-  inherited WriteEndObject;
-end;
-
-procedure TJsonObjectWriter.WriteEndArray;
-begin
-  PopContainer;
-  inherited WriteEndArray;
+  inherited InternalWriteEnd(Container);
+  If Container<>TJsonContainerType.&Constructor then
+    FContainerStack.Delete(FContainerStack.Count-1);
 end;
 
 procedure TJsonObjectWriter.WriteRaw(const Json: string);
 begin
-  inherited WriteRaw(Json);
+  If (FPendingPair=nil) and (GetContainer is TJSONObject) then Exit;
+  InternalWriteValue(TJsonToken.&String);
   // Raw JSON is written as a string value
   AddValueToContainer(TJSONString.Create(Json));
 end;
@@ -1738,8 +1648,7 @@ end;
 
 procedure TJsonObjectWriter.WriteValue(const aValue: string);
 begin
-  inherited WriteValue(aValue);
-  AddValueToContainer(TJSONString.Create(aValue));
+  If InternalWriteSizedValue(TJsonToken.&String,Length(aValue)) then AddValueToContainer(TJSONString.Create(aValue));
 end;
 
 procedure TJsonObjectWriter.WriteValue(aValue: Integer);
@@ -1763,7 +1672,10 @@ end;
 procedure TJsonObjectWriter.WriteValue(aValue: UInt64);
 begin
   inherited WriteValue(aValue);
-  AddValueToContainer(TJSONNumber.Create(Int64(aValue)));
+  If aValue<=UInt64(High(Int64)) then
+    AddValueToContainer(TJSONNumber.Create(Int64(aValue)))
+  else
+    AddValueToContainer(TJSONNumber.Create(UIntToStr(aValue)));
 end;
 
 procedure TJsonObjectWriter.WriteValue(aValue: Single);
@@ -1792,18 +1704,6 @@ begin
   AddValueToContainer(TJSONBool.Create(aValue));
 end;
 
-procedure TJsonObjectWriter.WriteValue(aValue: Char);
-begin
-  inherited WriteValue(aValue);
-  AddValueToContainer(TJSONString.Create(string(aValue)));
-end;
-
-procedure TJsonObjectWriter.WriteValue(aValue: Byte);
-begin
-  inherited WriteValue(aValue);
-  AddValueToContainer(TJSONNumber.Create(Integer(aValue)));
-end;
-
 procedure TJsonObjectWriter.WriteValue(aValue: TDateTime);
 var
   DateStr: string;
@@ -1822,16 +1722,10 @@ begin
   AddValueToContainer(TJSONString.Create(DateStr));
 end;
 
-procedure TJsonObjectWriter.WriteValue(const aValue: TGUID);
-begin
-  inherited WriteValue(aValue);
-  AddValueToContainer(TJSONString.Create(GUIDToString(aValue)));
-end;
-
 procedure TJsonObjectWriter.WriteValue(const aValue: TBytes; aBinaryType: TJsonBinaryType);
 begin
-  inherited WriteValue(aValue, aBinaryType);
-  AddValueToContainer(TJSONString.Create(TNetEncoding.Base64String.EncodeBytesToString(aValue)));
+  If InternalWriteSizedValue(TJsonToken.Bytes,Length(aValue)) then
+    AddValueToContainer(TJSONString.Create(TNetEncoding.Base64String.EncodeBytesToString(aValue)));
 end;
 
 procedure TJsonObjectWriter.WriteValue(const aValue: TJsonOid);

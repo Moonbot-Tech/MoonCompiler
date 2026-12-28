@@ -291,6 +291,9 @@ type
   private
     FJsonString: TJSONString;
     FJsonValue: TJSONValue;
+    function IsComplete: Boolean; inline;
+    function AppendBytes(const aData: TByteDynArray; aOffset: Integer; aOptions: TJSONOutputOptions): Integer; inline;
+    procedure AppendPair(Builder: TUnicodeStringBuilder; Options: TJSONOutputOptions); inline;
   protected
     procedure AddDescendant(const aDescendant: TJSONAncestor); override;
     procedure SetJsonString(const aValue: TJSONString);
@@ -534,11 +537,6 @@ end;
 
 function CreateTValue(S : String; aInfo : PTypeInfo; out aValue : TValue) : Boolean;
 
-const
-  // otSByte,otUByte,otSWord,otUWord,otSLong,otULong,otSQWord,otUQWord
-  Lows : Array[TOrdType] of Int64 = (Low(Int8),Low(UInt8),low(Int16),low(UInt16),low(Int32),low(UInt16),Low(Int64),Low(Uint64));
-  Highs : Array[TOrdType] of QWord = (High(Int8),High(UInt8),High(Int16),High(UInt16),High(Int32),High(UInt16),High(Int64),High(Uint64));
-
 Type
   TAnyValue = record
     case Integer of
@@ -551,6 +549,8 @@ Type
       8 : (Cu: Currency);
       9 : (AC: AnsiChar);
       10 : (WC: WideChar);
+      11 : (U32: UInt32);
+      12 : (U64: UInt64);
   end;
 
 var
@@ -572,14 +572,25 @@ begin
     tkInteger :
       begin
       lOrd:=GetTypeData(aInfo)^.OrdType;
-      lTmp.I32:=StrToInt(S);
-      if (lTmp.I32<Lows[lOrd]) or (lTmp.I32>Highs[lOrd]) then
-         raise EConvertError.CreateFmt('Integer not in range %d to %s',[Lows[lOrd],Highs[lOrd]]);
+      case lOrd of
+        otUByte,otUWord,otULong:
+          begin
+          lTmp.U32:=StrToUInt(S);
+          if lOrd=otUByte then Result:=lTmp.U32<=High(Byte)
+          else if lOrd=otUWord then Result:=lTmp.U32<=High(Word);
+          end;
+        else
+          begin
+          lTmp.I32:=StrToInt(S);
+          if lOrd=otSByte then Result:=(lTmp.I32>=Low(ShortInt)) and (lTmp.I32<=High(ShortInt))
+          else if lOrd=otSWord then Result:=(lTmp.I32>=Low(SmallInt)) and (lTmp.I32<=High(SmallInt));
+          end;
       end;
-    tkInt64 :
-      begin
+      end;
+    tkInt64:
       lTmp.I64:=StrToInt64(S);
-      end;
+    tkQWord:
+      lTmp.U64:=StrToUInt64(S);
     tkEnumeration:
       begin
       lTmp.I32:=GetEnumValue(aInfo,S);
@@ -592,7 +603,7 @@ begin
     tkFloat:
       begin
       if (aInfo=System.TypeInfo(TDateTime)) or (aInfo=System.TypeInfo(TDate)) or (aInfo=System.TypeInfo(TTime)) then
-        Result:=TryISO8601ToDate(S,TDateTime(lTmp.Db),False)
+        Result:=TryISO8601ToDate(S,TDateTime(lTmp.Db),True)
       else
         begin
         lFloat:=GetTypeData(aInfo)^.FloatType;
@@ -601,9 +612,10 @@ begin
           ftDouble: val(S,lTmp.db,lCode);
           ftExtended: val(S,lTmp.ex,lCode);
           ftCurr: val(S,lTmp.Cu,lCode);
+          else Exit(False);
         end;
+        Result:=lCode=0;
         end;
-      Result:=lCode=0;
       end;
     tkChar:
       begin
@@ -1467,7 +1479,7 @@ end;
 function TJSONString.AsTValue(aTypeInfo: PTypeInfo; var aValue: TValue): Boolean;
 
 const
-  Kinds = [tkInteger, tkInt64, tkFloat,tkAString, tkLString, tkWString, tkUString, tkChar, tkWChar, tkEnumeration];
+  Kinds = [tkInteger, tkInt64, tkQWord, tkFloat,tkAString, tkLString, tkWString, tkUString, tkChar, tkWChar, tkEnumeration];
 
 
 begin
@@ -1539,41 +1551,46 @@ function TJSONString.ToBytes(const aData: TByteDynArray; aOffset: Integer; aOpti
   end;
 
 var
-  C : UnicodeChar;
-  W : Word absolute C;
-
+  Cursor, Last, Run: PUnicodeChar;
+  W: Word;
 begin
   Result:=aOffset;
-  if FisNull then
-    begin
+  If FIsNull then begin
     MoveRawString('null',aData,Result);
     Exit;
-    end;
+  end;
   MoveAnsiChar('"',aData,Result);
-  for C in FValue do
-    Case C of
-      '"','\','/' : Escape(AnsiChar(W));
-      #8 : Escape('t');
-      #9 : Escape('t');
-      #10 : Escape('n');
-      #12 : Escape('f');
-      #13 : Escape('r');
+  Cursor:=Pointer(FValue);
+  Last:=Cursor+Length(FValue);
+  while Cursor<Last do begin
+    W:=Ord(Cursor^);
+    Inc(Cursor);
+    case UnicodeChar(W) of
+      '"','\','/': Escape(AnsiChar(W));
+      #8: Escape('b');
+      #9: Escape('t');
+      #10: Escape('n');
+      #12: Escape('f');
+      #13: Escape('r');
     else
-      if (W>=32) and (W<=127) then
-        begin
-        aData[Result]:=Ord(W);
+      If (W<=127) and ((W>=32) or not (TJSONOutputOption.EncodeBelow32 in aOptions)) then begin
+        aData[Result]:=W;
         Inc(Result);
-        end
-      else if (TJSONOutputOption.EncodeBelow32 in aOptions) and (W<32) then
-        MoveAnsiChar(AnsiChar(W),aData,Result)
-      else if (TJSONOutputOption.EncodeAbove127 in aOptions) and (W>127) then
-        MoveAnsiChar(AnsiChar(W),aData,Result)
-      else
-        begin
+      end else If (W>127) and not (TJSONOutputOption.EncodeAbove127 in aOptions) then begin
+        // Convert adjacent UTF-16 units together, including surrogate pairs.
+        Run:=Cursor-1;
+        while (Cursor<Last) and (Ord(Cursor^)>127) do Inc(Cursor);
+        Inc(Result,UnicodeToUtf8Buffer(PAnsiChar(@aData[Result]),Length(aData)-Result,Run,Cursor-Run));
+      end else begin
         Escape('u');
-        MoveRawString(BinStr(W,4),aData,Result);
-        end;
+        aData[Result]:=DecimalToHex(W shr 12);
+        aData[Result+1]:=DecimalToHex((W shr 8) and 15);
+        aData[Result+2]:=DecimalToHex((W shr 4) and 15);
+        aData[Result+3]:=DecimalToHex(W and 15);
+        Inc(Result,4);
+      end;
     end;
+  end;
   MoveAnsiChar('"',aData,Result);
 end;
 
@@ -1987,16 +2004,26 @@ begin
   inherited Destroy;
 end;
 
+function TJSONPair.IsComplete: Boolean;
+begin
+  Result:=(FJsonString<>nil) and (FJsonValue<>nil);
+end;
+
 function TJSONPair.EstimatedByteSize: Integer;
 begin
-  // name:value
+  If not IsComplete then Exit(0);
   Result:=FJsonString.EstimatedByteSize+1+FJsonValue.EstimatedByteSize;
 end;
 
 function TJSONPair.ToBytes(const aData: TByteDynArray; aOffset: Integer; aOptions: TJSONAncestor.TJSONOutputOptions): Integer;
 begin
-  if assigned(JSONString) then
-    aOffset:=JsonString.ToBytes(aData,aOffset,aOptions);
+  If not IsComplete then Exit(aOffset);
+  Result:=AppendBytes(aData,aOffset,aOptions);
+end;
+
+function TJSONPair.AppendBytes(const aData: TByteDynArray; aOffset: Integer; aOptions: TJSONOutputOptions): Integer;
+begin
+  aOffset:=FJsonString.ToBytes(aData,aOffset,aOptions);
   aData[aOffset]:=Ord(':');
   inc(aOffset);
   Result:=FJsonValue.ToBytes(aData,aOffset,aOptions);
@@ -2004,11 +2031,14 @@ end;
 
 procedure TJSONPair.ToChars(aBuilder: TUnicodeStringBuilder; aOptions: TJSONAncestor.TJSONOutputOptions);
 begin
-  if Assigned(FJsonString) then
-    FJsonString.ToChars(aBuilder,aOptions);
-  aBuilder.Append(':');
-  if Assigned(FJsonValue) then
-    FJsonValue.ToChars(aBuilder,aOptions);
+  If IsComplete then AppendPair(aBuilder,aOptions);
+end;
+
+procedure TJSONPair.AppendPair(Builder: TUnicodeStringBuilder; Options: TJSONOutputOptions);
+begin
+  FJsonString.ToChars(Builder,Options);
+  Builder.Append(':');
+  FJsonValue.ToChars(Builder,Options);
 end;
 
 function TJSONPair.Clone: TJSONAncestor;
@@ -2085,24 +2115,22 @@ end;
 procedure TJSONObject.Format(aBuilder: TUnicodeStringBuilder; const aParentIndent, aIndent: UnicodeString);
 var
   S: UnicodeString;
-  i,Len: Integer;
-
+  I: Integer;
+  Pair: TJSONPair;
+  Written: Boolean;
 begin
   aBuilder.Append('{').Append(sLineBreak);
   S:=aParentIndent+aIndent;
-  Len:=Count-1;
-  for i:=0 to Len do
-    begin
-    if I>0 then
-      begin
-      aBuilder.Append(',');
-      aBuilder.Append(sLineBreak);
-      end;
+  Written:=False;
+  for I:=0 to Count-1 do begin
+    Pair:=Get(I);
+    If not Pair.IsComplete then Continue;
+    If Written then aBuilder.Append(',').Append(sLineBreak);
     aBuilder.Append(S);
-    Get(i).Format(aBuilder,S,aIndent);
-    end;
-  if Len>=0 then
-    aBuilder.Append(sLineBreak);
+    Pair.AppendPair(aBuilder,[]);
+    Written:=True;
+  end;
+  If Written then aBuilder.Append(sLineBreak);
   aBuilder.Append(aParentIndent);
   aBuilder.Append('}');
 end;
@@ -2276,36 +2304,36 @@ function TJSONObject.ToBytes(const aData: TByteDynArray; aOffset: Integer; aOpti
 
 var
   I: Integer;
-
+  Pair: TJSONPair;
 begin
-  Result:=aOffSet;
+  Result:=aOffset;
   MoveAnsiChar('{',aData,Result);
-  for i:=0 to Count-1 do
-    begin
-    if I>0 then
-      MoveAnsiChar(',',aData,Result);
-    Get(I).ToBytes(aData,Result,aOptions);
-    end;
+  for I:=0 to Count-1 do begin
+    Pair:=Get(I);
+    If not Pair.IsComplete then Continue;
+    If Result>aOffset+1 then MoveAnsiChar(',',aData,Result);
+    Result:=Pair.AppendBytes(aData,Result,aOptions);
+  end;
   MoveAnsiChar('}',aData,Result);
 end;
 
-
 procedure TJSONObject.ToChars(aBuilder: TUnicodeStringBuilder; aOptions: TJSONAncestor.TJSONOutputOptions);
-
 var
   I: Integer;
-
+  Pair: TJSONPair;
+  Written: Boolean;
 begin
   aBuilder.Append('{');
-  for i:=0 to Count-1 do
-    begin
-    if I>0 then
-      aBuilder.Append(',');
-    Get(I).ToChars(aBuilder,aOptions);
-    end;
+  Written:=False;
+  for I:=0 to Count-1 do begin
+    Pair:=Get(I);
+    If not Pair.IsComplete then Continue;
+    If Written then aBuilder.Append(',');
+    Pair.AppendPair(aBuilder,aOptions);
+    Written:=True;
+  end;
   aBuilder.Append('}');
 end;
-
 
 function TJSONObject.Clone: TJSONAncestor;
 

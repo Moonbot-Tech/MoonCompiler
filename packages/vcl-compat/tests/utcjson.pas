@@ -49,6 +49,8 @@ type
     Procedure TestJSONObjectEmpty;
     Procedure TestJSONObjectOneElement;
     Procedure TestJSONObjectTwoElements;
+    Procedure TestPairBytes;
+    Procedure TestStringBytes;
     Procedure TestJSONParseObjectEmpty;
     Procedure TestJSONParseObjectOneElement;
     Procedure TestJSONParseObjectTwoElements;
@@ -341,6 +343,88 @@ begin
                            '    "a":"b",'+sLineBreak+
                            '    "c":"d"'+sLineBreak+'}',Value.Format);
   AssertEquals('Null',False,Value.Null);
+end;
+
+procedure TTestJSONObject.TestStringBytes;
+const
+  Below=TJSONAncestor.TJSONOutputOption.EncodeBelow32;
+  Above=TJSONAncestor.TJSONOutputOption.EncodeAbove127;
+  Sample=#$0416+#8+#1;
+var
+  Obj:TJSONObject;
+
+  procedure CheckBytes(const Expected:string; Options:TJSONAncestor.TJSONOutputOptions; UseDefault:Boolean=False);
+  var
+    Data,Text:TBytes;
+    I,Stop:Integer;
+  begin
+    SetLength(Data,Value.EstimatedByteSize+3);
+    FillChar(Data[0],Length(Data),$55);
+    If UseDefault then
+      Stop:=TJSONAncestor(Value).ToBytes(Data,2)
+    else
+      Stop:=Value.ToBytes(Data,2,Options);
+    Text:=TEncoding.UTF8.GetBytes(Expected);
+    AssertEquals('end of text',Length(Text)+2,Stop);
+    AssertEquals('prefix',$55,Data[1]);
+    for I:=0 to High(Text) do
+      AssertEquals('escaped byte',Text[I],Data[I+2]);
+    AssertEquals('suffix',$55,Data[Stop]);
+  end;
+
+begin
+  Obj:=TJSONObject.Create;
+  Value:=Obj;
+  Obj.AddPair('a',UnicodeString(Sample));
+  CheckBytes('{"a":"\u0416\b\u0001"}',[],True);
+  CheckBytes('{"a":"\u0416\b\u0001"}',[Below,Above]);
+  CheckBytes('{"a":"'+#$0416+'\b\u0001"}',[Below]);
+  CheckBytes('{"a":"\u0416\b'+#1+'"}',[Above]);
+  CheckBytes('{"a":"'+#$0416+'\b'+#1+'"}',[]);
+  Obj.Clear;
+  Obj.AddPair(UnicodeString(#$03BB),UnicodeString(#$D83D#$DE80'"\/'#9#10#12#13#31));
+  CheckBytes('{"\u03BB":"\uD83D\uDE80\"\\\/\t\n\f\r\u001F"}',[],True);
+  CheckBytes('{"'+#$03BB+'":"'+#$D83D#$DE80+'\"\\\/\t\n\f\r'+#31+'"}',[]);
+end;
+
+procedure TTestJSONObject.TestPairBytes;
+var
+  Obj:TJSONObject;
+  Pending:TJSONPair;
+
+  procedure CheckBytes(Node:TJSONAncestor; const Expected:string);
+  var
+    Data:TBytes;
+    I,Stop:Integer;
+  begin
+    AssertEquals('text',Expected,Node.ToJSON);
+    SetLength(Data,Node.EstimatedByteSize+3);
+    FillChar(Data[0],Length(Data),$55);
+    Stop:=Node.ToBytes(Data,2);
+    AssertEquals('offset after value',Length(Expected)+2,Stop);
+    AssertEquals('prefix',$55,Data[1]);
+    for I:=1 to Length(Expected) do
+      AssertEquals('JSON byte',Ord(Expected[I]),Data[I+1]);
+    AssertEquals('suffix',$55,Data[Stop]);
+  end;
+
+begin
+  Obj:=TJSONObject.Create;
+  Value:=Obj;
+  Obj.AddPair(TJSONPair.Create(TJSONString(nil),TJSONNumber.Create(3)));
+  CheckBytes(Obj.Pairs[0],'');
+  Obj.AddPair('x',TJSONNull.Create);
+  Pending:=TJSONPair.Create('b',TJSONValue(nil));
+  Obj.AddPair(Pending);
+  CheckBytes(Pending,'');
+  CheckBytes(Obj,'{"x":null}');
+  Obj.AddPair('end',False);
+  CheckBytes(Obj,'{"x":null,"end":false}');
+  AssertEquals('format skips missing names and values','{'+sLineBreak+'    "x":null,'+sLineBreak+
+    '    "end":false'+sLineBreak+'}',Obj.Format);
+  Pending.JsonValue:=TJSONValue.ParseJSONValue('[1,{"n":2}]');
+  CheckBytes(Pending,'"b":[1,{"n":2}]');
+  CheckBytes(Obj,'{"x":null,"b":[1,{"n":2}],"end":false}');
 end;
 
 procedure TTestJSONObject.TestJSONParseObjectEmpty;

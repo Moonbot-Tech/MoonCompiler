@@ -180,7 +180,7 @@ def main():
                         '-dMOONCOMPILER_VANILLA_RUNTIME', '-B', '-O2', '-gw3', '-gl', '-Xg')
             log = run(work, exe, '--all', '--format=plain')
             totals = [int(n) for n in re.findall(r'Number of [^:]+:\s*(\d+)', log)]
-            if len(totals) != 3 or totals[0] < 757 or totals[1:] != [0, 0]:
+            if len(totals) != 3 or totals[0] < 764 or totals[1:] != [0, 0]:
                 raise SystemExit(log[-1000:])
             print('COMPAT_PASS', totals[0])
             return

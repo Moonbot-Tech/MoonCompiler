@@ -346,6 +346,8 @@ type
 
 implementation
 
+uses System.JSON;
+
 { TTestJsonContractResolver }
 
 procedure TTestJsonContractResolver.SetUp;
@@ -1139,12 +1141,38 @@ begin
 end;
 
 procedure TTestJsonSerializerIntegration.TestDeserializeUnknownProperty;
+const
+  Doc='{"X":1,"Z":[{}],"Y":2}';
 var
   P: TTestPoint;
+  Root: TJSONValue;
+
+  procedure CheckReader(R:TJsonReader);
+  begin
+    try
+      P:=FSerializer.Deserialize<TTestPoint>(R);
+      AssertEquals('before unknown array',1,P.X);
+      AssertEquals('after unknown array',2,P.Y);
+      R.Rewind;
+      P.Y:=0;
+      FSerializer.Populate<TTestPoint>(R,P);
+      AssertEquals('after rewind',2,P.Y);
+    finally
+      R.Free;
+    end;
+  end;
+
 begin
   P := FSerializer.Deserialize<TTestPoint>('{"X":1,"Z":999,"Y":2}');
   AssertEquals('X should be 1', 1, P.X);
   AssertEquals('Y should be 2', 2, P.Y);
+  CheckReader(TJsonTextReader.Create(TStringReader.Create(Doc)));
+  Root:=TJSONObject.ParseJSONValue(Doc);
+  try
+    CheckReader(TJsonObjectReader.Create(Root));
+  finally
+    Root.Free;
+  end;
 end;
 
 { TTestJsonSerializerLifecycle }

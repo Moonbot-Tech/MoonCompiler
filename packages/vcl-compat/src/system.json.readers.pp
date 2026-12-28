@@ -176,33 +176,17 @@ type
 
   { TJsonObjectReader }
 
-  { TJSONAncestorData }
-
-
   TJsonObjectReader = class(TJsonReader)
   private
-    Type
-       TContainerData = Class
-         Ancestor : TJSONAncestor;
-         CurrentIndex : Integer;
-         constructor Create(aAncestor : TJSONAncestor);
-       end;
-       TJSONAncestorDataList = specialize TObjectList<TContainerData>;
-  private
-    FRoot: TContainerData;
-    FReadDone: Boolean;
-    FCurrentNode: TJSONAncestor;
-    FAncestors : TJSONAncestorDataList;
-    function GetCurrent: TJSONAncestor;
-    function GetCurrentData : TContainerData;
+    FRoot, FCurrentNode: TJSONAncestor;
+    FAncestors: TJSONAncestorList;
   protected
     function ReadInternal: boolean; override;
   public
     constructor Create(const aRoot: TJSONAncestor);
     destructor Destroy; override;
-    procedure Close; override;
     procedure Rewind; override;
-    property Current: TJSONAncestor read GetCurrent;
+    property Current: TJSONAncestor read FCurrentNode;
   end;
 
 implementation
@@ -227,6 +211,7 @@ end;
 function TJsonReader.GetDepth: integer;
 begin
   Result:=FStack.Count;
+  If (Peek<>TJsonContainerType.None) and GetInsideContainer then Inc(Result);
 end;
 
 procedure TJsonReader.DoError(const aMsg: String);
@@ -241,8 +226,7 @@ end;
 
 function TJsonReader.GetInsideContainer: boolean;
 begin
-  Result:=(FCurrentState in [TState.&Object, TState.&Array, TState.&Constructor]) and
-    (FTokenType <> TJsonToken.PropertyName);
+  Result:=not IsStartToken(FTokenType);
 end;
 
 procedure TJsonReader.SetStateBasedOnCurrent;
@@ -450,7 +434,8 @@ procedure TJsonReader.SetPostValueState(aUpdateIndex: boolean);
 begin
   if Peek = TJsonContainerType.&Array then
     begin
-    FCurrentPosition.Position:=FCurrentPosition.Position + 1;
+    If aUpdateIndex then
+      Inc(FCurrentPosition.Position);
     FCurrentState:=TState.&Array;
     end
   else if Peek = TJsonContainerType.&Object then
@@ -472,6 +457,15 @@ end;
 procedure TJsonReader.SetToken(aNewToken: TJsonToken; const aValue: TValue;
   aUpdateIndex: boolean);
 begin
+  If aNewToken in JSONStartTokens then
+    begin
+    // The current container is not in FStack until Push.
+    If (FMaxDepth>0) and (Peek<>TJsonContainerType.None) and
+       (FStack.Count>=FMaxDepth-1) then
+      DoError('Maximum JSON nesting depth exceeded');
+    If aUpdateIndex and FCurrentPosition.HasIndex then
+      Inc(FCurrentPosition.Position);
+    end;
   FTokenType:=aNewToken;
   FValue:=aValue;
 
@@ -496,19 +490,12 @@ begin
       FCurrentPosition.PropertyName:=aValue.AsString;
       FCurrentState:=TState.&Property;
       end;
-    TJsonToken.EndObject:
+    TJsonToken.EndObject, TJsonToken.EndArray, TJsonToken.EndConstructor:
       begin
-      if FCurrentState = TState.&Property then
+      If (aNewToken=TJsonToken.EndObject) and (FCurrentState=TState.&Property) then
         DoError(SInvalidState, [GetEnumName(typeInfo(TState), Ord(FCurrentState))]);
       Pop;
-      SetPostValueState(aUpdateIndex);
-      end;
-
-    TJsonToken.EndArray,
-    TJsonToken.EndConstructor:
-      begin
-      Pop;
-      SetPostValueState(aUpdateIndex);
+      SetPostValueState(False);
       end;
     else
       SetPostValueState(aUpdateIndex);
@@ -568,6 +555,9 @@ end;
 procedure TJsonReader.Rewind;
 begin
   inherited Rewind;
+  FCurrentState:=TState.Start;
+  FTokenType:=TJsonToken.None;
+  FValue:=TValue.Empty;
 end;
 
 function TJsonReader.Read: boolean;
@@ -613,24 +603,13 @@ end;
 procedure TJsonReader.Skip;
 var
   lDepth: integer;
-  lState: TState;
 begin
-  if FTokenType = TJsonToken.PropertyName then
+  If FTokenType=TJsonToken.PropertyName then
     Read;
-
-  if FTokenType in [TJsonToken.StartObject, TJsonToken.StartArray,
-    TJsonToken.StartConstructor] then
-    begin
+  If FTokenType in JSONStartTokens then begin
     lDepth:=GetDepth;
-    // Skip until we're back to the original depth
-    while Read and (GetDepth >= lDepth) do ;
-{
-      begin
-      lState:=CurrentState;
-      Writeln(FTokenType,' : ',lState);
-      end;
-}
-    end;
+    while Read and (not IsEndToken(FTokenType) or (GetDepth>lDepth)) do ;
+  end;
 end;
 
 { EJsonReaderException }
@@ -778,8 +757,6 @@ begin
           end;
         jscan.tkCurlyBraceOpen,jscan.tkSquaredBraceOpen:
           begin
-          if (MaxDepth>0) and (Depth>=MaxDepth) then
-            DoError('Maximum JSON nesting depth exceeded');
           if Token=jscan.tkCurlyBraceOpen then
             SetToken(TJsonToken.StartObject)
           else
@@ -828,8 +805,6 @@ end;
 procedure TJsonTextReader.Rewind;
 begin
   inherited Rewind;
-  FCurrentState:=TState.Start;
-
   // Recreate scanner to reset position
   FreeAndNil(FScanner);
   FScanner:=TJSONScanner.Create(UTF8Encode(FContent),[joUTF8]);
@@ -858,152 +833,105 @@ begin
   Result:=assigned(FScanner);
 end;
 
-{ TContainerData }
-
-constructor TJsonObjectReader.TContainerData.Create(aAncestor: TJSONAncestor);
-begin
-  Ancestor:=aAncestor;
-  CurrentIndex:=-2;
-end;
-
 { TJsonObjectReader }
-
-function TJsonObjectReader.GetCurrent: TJSONAncestor;
-begin
-  Result:=FCurrentNode;
-  if Result=nil then
-    Result:=FRoot.Ancestor;
-end;
-
-function TJsonObjectReader.GetCurrentData: TContainerData;
-begin
-  if (FAncestors.Count > 0) then
-    Result:=FAncestors[FAncestors.Count - 1]
-  else
-    Result:=FRoot;
-end;
 
 function TJsonObjectReader.ReadInternal: boolean;
 var
-  Frame: TContainerData;
   Node: TJSONAncestor;
   Obj: TJSONObject;
   Arr: TJSONArray;
 
-  procedure FinishFrame;
+  procedure Finish;
   begin
-    if FAncestors.Count=0 then
-      FReadDone:=True
-    else
-      FAncestors.Delete(FAncestors.Count-1);
+    FAncestors.Delete(FAncestors.Count-1);
+    FCurrentNode:=Node;
   end;
 
 begin
-  if FReadDone then
-    begin
-    SetToken(TJsonToken.None);
-    FCurrentState:=TState.Finished;
-    Exit(False);
-    end;
-  repeat
-    Frame:=GetCurrentData;
-    Node:=Frame.Ancestor;
-    FCurrentNode:=Node;
-    if Node=nil then
-      begin
-      FReadDone:=True;
+  If FCurrentState in [TState.Closed,TState.Finished] then Exit(False);
+  If FAncestors.Count=0 then begin
+    If (FCurrentState<>TState.Start) or (FRoot=nil) then begin
+      SetToken(TJsonToken.None);
+      FCurrentState:=TState.Finished;
       Exit(False);
-      end;
-    if Node is TJSONObject then
-      begin
+    end;
+    Node:=FRoot;
+  end else If TokenType=TJsonToken.PropertyName then begin
+    // A caller can remove the named pair between two Read calls.
+    Obj:=TJSONObject(FAncestors.Last);
+    If (FCurrentPosition.Position>=Obj.Count) or (Obj.Pairs[FCurrentPosition.Position]<>FCurrentNode) then
+      DoError('JSON property changed while reading');
+    If (TJSONPair(FCurrentNode).JsonString=nil) or
+       not TJSONPair(FCurrentNode).JsonString.Equals(FCurrentPosition.PropertyName) then
+      DoError('JSON property renamed while reading');
+    Node:=TJSONPair(FCurrentNode).JsonValue;
+    If Node=nil then DoError('Missing JSON value');
+  end else begin
+    Node:=FAncestors.Last;
+    If Peek=TJsonContainerType.&Object then begin
       Obj:=TJSONObject(Node);
-      if Frame.CurrentIndex=-2 then
-        begin
-        Frame.CurrentIndex:=0;
-        SetToken(TJsonToken.StartObject);
-        Exit(True);
-        end;
-      if Frame.CurrentIndex>=Obj.Count*2 then
-        begin
+      If FCurrentPosition.Position+1<Obj.Count then
+        Node:=Obj.Pairs[FCurrentPosition.Position+1]
+      else begin
         SetToken(TJsonToken.EndObject);
-        FinishFrame;
+        Finish;
         Exit(True);
-        end;
-      if (Frame.CurrentIndex and 1)=0 then
-        begin
-        specialize SetToken<UnicodeString>(TJsonToken.PropertyName,
-          Obj.Pairs[Frame.CurrentIndex div 2].JsonString.Value,True);
-        Inc(Frame.CurrentIndex);
-        Exit(True);
-        end;
-      Node:=Obj.Pairs[Frame.CurrentIndex div 2].JsonValue;
-      Inc(Frame.CurrentIndex);
-      FAncestors.Add(TContainerData.Create(Node));
-      end
-    else if Node is TJSONArray then
-      begin
-      Arr:=TJSONArray(Node);
-      if Frame.CurrentIndex=-2 then
-        begin
-        Frame.CurrentIndex:=0;
-        SetToken(TJsonToken.StartArray);
-        Exit(True);
-        end;
-      if Frame.CurrentIndex>=Arr.Count then
-        begin
-        SetToken(TJsonToken.EndArray);
-        FinishFrame;
-        Exit(True);
-        end;
-      Node:=Arr.Items[Frame.CurrentIndex];
-      Inc(Frame.CurrentIndex);
-      FAncestors.Add(TContainerData.Create(Node));
-      end
-    else
-      begin
-      if Node is TJSONNumber then
-        SetNumberToken(TJSONNumber(Node).Value)
-      else if Node is TJSONString then
-        specialize SetToken<UnicodeString>(TJsonToken.&String,TJSONString(Node).Value,True)
-      else if Node is TJSONBool then
-        specialize SetToken<Boolean>(TJsonToken.Boolean,TJSONBool(Node).Value='true',True)
-      else if Node is TJSONNull then
-        SetToken(TJsonToken.Null)
-      else
-        DoError('Unsupported JSON node type');
-      FinishFrame;
-      Exit(True);
       end;
-  until False;
+    end else begin
+      Arr:=TJSONArray(Node);
+      If FCurrentPosition.Position+1<Arr.Count then
+        Node:=Arr.Items[FCurrentPosition.Position+1]
+      else begin
+        SetToken(TJsonToken.EndArray);
+        Finish;
+        Exit(True);
+      end;
+    end;
+  end;
+
+  If Node is TJSONObject then begin
+    SetToken(TJsonToken.StartObject);
+    FAncestors.Add(Node);
+  end else If Node is TJSONArray then begin
+    SetToken(TJsonToken.StartArray);
+    FAncestors.Add(Node);
+  end else If Node is TJSONNumber then
+    SetNumberToken(TJSONNumber(Node).Value)
+  else If Node is TJSONString then
+    specialize SetToken<UnicodeString>(TJsonToken.&String,TJSONString(Node).Value,True)
+  else If Node is TJSONBool then
+    specialize SetToken<Boolean>(TJsonToken.Boolean,TJSONBool(Node).AsBoolean,True)
+  else If Node is TJSONNull then
+    SetToken(TJsonToken.Null)
+  else If Node is TJSONPair then begin
+    If TJSONPair(Node).JsonString=nil then DoError('Missing JSON property name');
+    specialize SetToken<UnicodeString>(TJsonToken.PropertyName,TJSONPair(Node).JsonString.Value,True);
+    Inc(FCurrentPosition.Position);
+  end else
+    DoError('Unsupported JSON node type');
+  FCurrentNode:=Node;
+  Result:=True;
 end;
 
 constructor TJsonObjectReader.Create(const aRoot: TJSONAncestor);
 begin
   inherited Create;
-  FRoot:=TContainerData.Create(aRoot);
-  FAncestors:=TJSONAncestorDataList.Create(True);
+  FRoot:=aRoot;
+  FCurrentNode:=FRoot;
+  FAncestors:=TJSONAncestorList.Create;
 end;
 
 destructor TJsonObjectReader.Destroy;
 begin
-  FreeAndNil(FRoot);
   FreeAndNil(FAncestors);
   inherited Destroy;
-end;
-
-procedure TJsonObjectReader.Close;
-begin
-  inherited Close;
 end;
 
 procedure TJsonObjectReader.Rewind;
 begin
   inherited Rewind;
   FAncestors.Clear;
-  FRoot.CurrentIndex:=-2;
-  FReadDone:=False;
-  FCurrentNode:=nil;
-  FCurrentState:=TState.Start;
+  FCurrentNode:=FRoot;
 end;
 
 end.

@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, fpcunit, testregistry,
   StreamEx, System.JSON.Types, System.JSON.Writers, System.JSON,
-  TypInfo, DateUtils;
+  TypInfo, DateUtils, Rtti;
 
 type
 
@@ -136,9 +136,16 @@ type
     procedure TestCompleteObject;
     procedure TestCompleteArray;
     procedure TestNestedStructure;
+    procedure TestCopyIntegerTokens;
+    procedure TestRootValues;
+    procedure TestSelectedContainer;
+    procedure TestPendingPair;
+    procedure TestRemovedPair;
   end;
 
 implementation
+
+uses System.JSON.Readers;
 
 procedure TJSONWriterTests.SetUp;
 begin
@@ -1404,6 +1411,239 @@ begin
   AssertEquals('Second element should be "two"', 'two', Arr.Items[1].Value);
   AssertTrue('Fourth element should be true', TJSONBool(Arr.Items[3]).AsBoolean);
   AssertTrue('Fifth element should be null', Arr.Items[4] is TJSONNull);
+end;
+
+procedure TJSONObjectWriterTest.TestSelectedContainer;
+var
+  Root, Other:TJSONObject;
+  Items:TJSONArray;
+  Raised:Boolean;
+begin
+  FWriter.WriteStartObject;
+  FWriter.WritePropertyName('a');
+  FWriter.WriteStartArray;
+  Items:=TJSONArray(FWriter.Container);
+  FWriter.WriteEndArray;
+  FWriter.WriteEndObject;
+  Root:=TJSONObject(FWriter.JSON);
+  FWriter.Container:=Items;
+  FWriter.WriteValue(1);
+  FWriter.WriteStartArray;
+  FWriter.Container:=FWriter.Container;
+  FWriter.WriteValue(2);
+  FWriter.WriteEndArray;
+  FWriter.WriteValue(3);
+  AssertSame('original owner',Root,FWriter.JSON);
+  AssertEquals('selected child','{"a":[1,[2],3]}',Root.ToJSON);
+  FWriter.OwnValue:=False;
+  Other:=TJSONObject.Create;
+  try
+    FWriter.WriteStartObject;
+    FWriter.WritePropertyName('discard');
+    FWriter.Container:=Other;
+    AssertEquals('old nesting cleared',0,FWriter.Top);
+    Raised:=False;
+    try
+      FWriter.WriteStartArray;
+    except
+      on E:EJsonWriterException do Raised:=True;
+    end;
+    AssertTrue('external object requires a property',Raised);
+    AssertSame('failed write keeps selected object',Other,FWriter.Container);
+    AssertEquals('failed write did not open an array',0,FWriter.Top);
+    FWriter.WritePropertyName('');
+    FWriter.WriteValue(9);
+    FWriter.Rewind;
+    AssertEquals('borrowed replacement','{"":9}',Other.ToJSON);
+    AssertEquals('previous tree survived',4,Items.Count);
+  finally
+    Other.Free;
+    Root.Free;
+  end;
+end;
+
+procedure TJSONObjectWriterTest.TestRemovedPair;
+var
+  Root:TJSONObject;
+  Pair:TJSONPair;
+  Raised:Boolean;
+begin
+  FWriter.WriteStartObject;
+  Root:=TJSONObject(FWriter.JSON);
+  FWriter.WritePropertyName('gone');
+  Pair:=Root.RemovePair('gone');
+  Pair.Free;
+  Root.AddPair('replacement',1);
+  Raised:=False;
+  try
+    FWriter.WriteStartArray;
+  except
+    on E:EJsonWriterException do Raised:=True;
+  end;
+  AssertTrue('removed pair rejected before push',Raised);
+  AssertEquals('same nesting',1,FWriter.Top);
+  FWriter.WritePropertyName('kept');
+  Root.AddPair('sibling',2);
+  FWriter.WriteValue(3);
+  FWriter.WriteEndObject;
+  AssertEquals('sibling preserved','{"replacement":1,"kept":3,"sibling":2}',Root.ToJSON);
+end;
+
+procedure TJSONObjectWriterTest.TestPendingPair;
+var
+  Root:TJSONObject;
+  Pair:TJSONPair;
+  Bytes:TBytes;
+  Reader:TJsonObjectReader;
+  Raised:Boolean;
+begin
+  FWriter.WriteStartObject;
+  Root:=TJSONObject(FWriter.JSON);
+  FWriter.WritePropertyName('k');
+  AssertEquals('visible pair',1,Root.Count);
+  Pair:=Root.Pairs[0];
+  AssertNull('pending value',Pair.JsonValue);
+  SetLength(Bytes,Root.EstimatedByteSize);
+  AssertEquals('pending bytes',2,Root.ToBytes(Bytes,0,[]));
+  Reader:=TJsonObjectReader.Create(Root);
+  try
+    AssertTrue('read pending name',Reader.Read and Reader.Read);
+    Raised:=False;
+    try
+      Reader.Read;
+    except
+      on E:EJsonReaderException do Raised:=True;
+    end;
+    AssertTrue('missing value',Raised);
+    FWriter.WriteNull;
+    FWriter.WriteEndObject;
+    AssertTrue('value supplied',Reader.Read and (Reader.TokenType=TJsonToken.Null));
+    AssertSame('same pair',Pair,Root.Pairs[0]);
+    Pair:=TJSONPair.Create(TJSONString(nil),TJSONNumber.Create(7));
+    Root.AddPair(Pair);
+    Root.AddPair('last',9);
+    Raised:=False;
+    try
+      Reader.Read;
+    except
+      on E:EJsonReaderException do Raised:=True;
+    end;
+    AssertTrue('missing name',Raised);
+    Pair.JsonString:=TJSONString.Create('first');
+    AssertTrue('same name after retry',Reader.Read and (Reader.Current=Pair) and (Reader.Path='first'));
+    AssertEquals('retried value',7,Reader.ReadAsInteger);
+    AssertTrue('next name',Reader.Read and (Reader.Path='last'));
+    AssertEquals('next value',9,Reader.ReadAsInteger);
+    AssertTrue('completed',Reader.Read and (Reader.TokenType=TJsonToken.EndObject));
+  finally
+    Reader.Free;
+  end;
+end;
+
+procedure TJSONObjectWriterTest.TestRootValues;
+
+  procedure CopyRoot(const Doc:string);
+  var
+    Reader:TJsonTextReader;
+  begin
+    Reader:=TJsonTextReader.Create(TStringReader.Create(Doc));
+    try
+      FWriter.WriteToken(Reader);
+      AssertNotNull('root '+Doc,FWriter.JSON);
+      AssertEquals('root '+Doc,Doc,FWriter.JSON.ToJSON);
+    finally
+      Reader.Free;
+    end;
+  end;
+
+var
+  External:TJSONArray;
+  Reader:TJsonTextReader;
+  Id:TGUID;
+begin
+  CopyRoot('1');
+  CopyRoot('18446744073709551615');
+  CopyRoot('true');
+  CopyRoot('null');
+  CopyRoot('"ok"');
+  CopyRoot('[1]');
+  CopyRoot('{}');
+  FWriter.Rewind;
+  Reader:=TJsonTextReader.Create(TStringReader.Create('{"k":[1],"t":2}'));
+  try
+    AssertTrue('first name',Reader.Read and Reader.Read);
+    FWriter.WriteToken(Reader);
+    AssertTrue('pair',FWriter.JSON is TJSONPair);
+    AssertTrue('value follows',Reader.Read);
+    FWriter.WriteToken(Reader);
+    AssertEquals('pair value','"k":[1]',FWriter.JSON.ToJSON);
+  finally
+    Reader.Free;
+  end;
+  FWriter.Rewind;
+  FWriter.WriteStartArray;
+  FWriter.WriteValue(1);
+  FWriter.WriteEndArray;
+  External:=TJSONArray(FWriter.JSON);
+  FWriter.Container:=External;
+  FWriter.WriteValue(2);
+  AssertSame('selected root',External,FWriter.JSON);
+  AssertEquals('append','[1,2]',External.ToJSON);
+  FWriter.Rewind;
+  FWriter.WriteValue(UInt64(42));
+  AssertEquals('small unsigned','42',FWriter.JSON.ToJSON);
+  FWriter.Rewind;
+  External:=TJSONArray.Create;
+  try
+    FWriter.OwnValue:=False;
+    FWriter.Container:=External;
+    FWriter.WriteValue(Char('a'));
+    FWriter.WriteValue(Byte(9));
+    Id:=Default(TGUID);
+    FWriter.WriteValue(Id);
+    FWriter.EmptyValueHandling:=TJsonEmptyValueHandling.Null;
+    FWriter.WriteValue(string(''));
+    FWriter.Rewind;
+    AssertEquals('one entry per call','["a",9,"'+GUIDToString(Id)+'",null]',External.ToJSON);
+  finally
+    External.Free;
+    FWriter.OwnValue:=True;
+  end;
+end;
+
+procedure TJSONObjectWriterTest.TestCopyIntegerTokens;
+const
+  Doc='{"items":[-9223372036854775808,9007199254740993,9223372036854775808],"tail":18446744073709551615}';
+var
+  Root: TJSONValue;
+
+  procedure CopyDocument(Reader: TJsonReader);
+  begin
+    try
+      AssertTrue('read first property',Reader.Read and Reader.Read);
+      Reader.Rewind;
+      FWriter.Rewind;
+      FWriter.WriteToken(Reader);
+      AssertEquals(Reader.ClassName,Doc,FWriter.JSON.ToJSON);
+    finally
+      Reader.Free;
+    end;
+  end;
+
+begin
+  FWriter.WriteStartArray;
+  FWriter.WriteValue(TValue.specialize From<UInt64>(High(UInt64)));
+  FWriter.WriteValue(TValue.specialize From<UInt32>(High(UInt32)));
+  FWriter.WriteValue(TValue.specialize From<Int64>(Low(Int64)));
+  FWriter.WriteEndArray;
+  AssertEquals('boxed integers','[18446744073709551615,4294967295,-9223372036854775808]',FWriter.JSON.ToJSON);
+  CopyDocument(TJsonTextReader.Create(TStringReader.Create(Doc)));
+  Root:=TJSONObject.ParseJSONValue(Doc);
+  try
+    CopyDocument(TJsonObjectReader.Create(Root));
+  finally
+    Root.Free;
+  end;
 end;
 
 procedure TJSONObjectWriterTest.TestNestedStructure;
