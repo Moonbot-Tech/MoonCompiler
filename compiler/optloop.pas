@@ -50,9 +50,7 @@ unit optloop;
     uses
       cclasses,cutils,compinnr,cdynset,
       globtype,globals,constexp,
-{$ifdef aarch64}
       systems,
-{$endif}
 {$ifdef i386}
       cpuinfo,
 {$endif i386}
@@ -4604,7 +4602,11 @@ unit optloop;
           Otherwise only the tails of the statement lists containing this
           try can observe a field after its handler. }
         if not foreachnodestatic(root,@may_revisit_before_try,@continuation) then
-          foreachnodestatic(root,@mark_try_continuation,@continuation);
+          foreachnodestatic(root,@mark_try_continuation,@continuation)
+        else if target_info.system in [system_x86_64_win64,system_x86_64_linux,system_aarch64_darwin] then
+          { An exception skips the normal store at the end of the inner
+            loop. A new entry can observe it even inside the same try. }
+          guarded:=nil;
         if not continuation.found then
           mark_fields_observed_in(root,fields,guarded,true);
       end;
