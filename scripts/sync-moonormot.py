@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the three MoonORMot records of this repository on the tip of MoonORMot main.
+"""Keep the MoonORMot records of this repository on the tip of MoonORMot main.
 
 The records:
 
@@ -9,10 +9,11 @@ The records:
                                              units over mORMot refuse to go below
   runtime/mm/mormot.core.fpcx64mm.pas        the bundled memory manager, a copy
                                              of core/mormot.core.fpcx64mm.pas
+  runtime/mm/aarch64-darwin/                matching manager for native macOS
 
     sync-moonormot.py --check   compare the records with the tip of main and
                                 change nothing; exit 1 when any of them differs
-    sync-moonormot.py           bring all three to the tip of main
+    sync-moonormot.py           bring all records to the tip of main
 
 The memory manager is copied only when the copy here still equals the one of
 the old pin.  A copy edited in this repository and not carried to MoonORMot
@@ -113,7 +114,6 @@ class Records:
                 raise SyncError(f"the manifest source has no {key}")
         suite = self.manifest_path.parent
         self.checkout = (suite / self.source["path"]).resolve()
-        self.mm = (suite / self.source["memory_manager"]).resolve()
         self.need = (suite / self.source["runtime_version"]).resolve()
         self.old_commit = self.source["commit"]
 
@@ -122,20 +122,21 @@ class Records:
         self.tip_version = runner.read_mormot_version(
             self.checkout / self.source["version_reference"], "MoonORMot",
         )
-        self.tip_mm = runner.normalized_source_bytes(
-            self.checkout / self.source["memory_manager_reference"],
-        )
+        self.managers = [
+            (path, name, runner.normalized_source_bytes(path),
+             runner.normalized_source_bytes(self.checkout / name))
+            for path, name in runner.memory_manager_pairs(suite, self.checkout, self.source)
+        ]
         self.our_version = runner.read_mormot_version(self.need, "runtime")
-        self.our_mm = runner.normalized_source_bytes(self.mm)
 
     def lines(self) -> list[tuple[str, bool]]:
-        mm_state = "equal to" if self.our_mm == self.tip_mm else "differs from"
         return [
             (f"qualification pin   {self.old_commit[:10]}  main {self.tip[:10]}",
              self.old_commit == self.tip),
             (f"runtime version     {self.our_version}  MoonORMot {self.tip_version}",
              self.our_version == self.tip_version),
-            (f"memory manager      {mm_state} MoonORMot", self.our_mm == self.tip_mm),
+            *((f"memory manager      {self.rel(path)}", ours == tip)
+              for path, _, ours, tip in self.managers),
         ]
 
     def in_sync(self) -> bool:
@@ -148,29 +149,33 @@ class Records:
 
     def apply(self) -> None:
         changed: list[str] = []
-        if self.our_mm != self.tip_mm:
-            reference = self.source["memory_manager_reference"]
+        # Verify both old copies before modifying either of them.
+        updates = [entry for entry in self.managers if entry[2] != entry[3]]
+        for path, reference, ours, _ in updates:
             old_mm = file_at(self.checkout, self.old_commit, reference)
             if old_mm is None:
                 raise SyncError(
                     f"the old pin {self.old_commit[:10]} is not reachable in {self.url}, "
-                    f"so it cannot be proven that {self.mm} carries no edit of its own; "
+                    f"so it cannot be proven that {path} carries no edit of its own; "
                     "the memory manager was not copied and no record was changed"
                 )
-            if self.our_mm != old_mm.replace(b"\r\n", b"\n"):
+            if ours != old_mm.replace(b"\r\n", b"\n"):
                 raise SyncError(
-                    f"{self.mm} differs from the memory manager of the old pin "
+                    f"{path} differs from the memory manager of the old pin "
                     f"{self.old_commit[:10]}: an edit made here was not carried to "
                     f"MoonORMot ({reference}); carry it over first, no record was changed"
                 )
-            self.mm.write_bytes(self.tip_mm)
-            changed.append(f"{self.rel(self.mm)}: copied from MoonORMot {self.tip[:10]}")
+        for path, _, _, tip in updates:
+            path.write_bytes(tip)
+            changed.append(f"{self.rel(path)}: copied from MoonORMot {self.tip[:10]}")
         if self.our_version != self.tip_version:
             self.need.write_text(str(self.tip_version), encoding="utf-8", newline="\n")
             changed.append(
                 f"{self.rel(self.need)}: {self.our_version} -> {self.tip_version}"
             )
         if self.old_commit != self.tip:
+            if len(self.managers) > 1:
+                self.source["requires_arm64_mm"] = True
             self.source["commit"] = self.tip
             self.manifest_path.write_text(
                 dump_manifest(self.manifest), encoding="utf-8", newline="\n",

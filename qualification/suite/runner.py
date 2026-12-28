@@ -57,26 +57,33 @@ def mormot_source_tree(source_root: Path, source: dict[str, Any]) -> Path:
     return source_root / source.get("source_dir", "src")
 
 
+def memory_manager_pairs(root: Path, source_root: Path, source: dict[str, Any]):
+    """Older pins predate the Darwin port. Once present, check both copies."""
+    reference = source.get("memory_manager_reference")
+    if reference is None:
+        return
+    if not source.get("memory_manager"):
+        raise RuntimeError("mORMot MM reference has no embedded memory manager")
+    embedded = (root / source["memory_manager"]).resolve()
+    yield embedded, reference
+    arm = Path(reference).parent / "aarch64-darwin" / Path(reference).name
+    if source.get("requires_arm64_mm") or (source_root / arm).is_file():
+        yield embedded.parent / "aarch64-darwin" / embedded.name, arm.as_posix()
+
+
 def verify_embedded_mormot_memory_manager(
     source_root: Path, source: dict[str, Any],
 ) -> None:
-    """Prove the bundled MM from pinned MoonORMot plus its declared delta."""
-    reference_name = source.get("memory_manager_reference")
-    embedded_name = source.get("memory_manager")
-    if reference_name is None:
-        return
-    if embedded_name is None:
-        raise RuntimeError("mORMot MM reference has no embedded memory manager")
-    reference = source_root / reference_name
-    embedded = ROOT / embedded_name
-    for role, path in (("MoonORMot", reference), ("embedded", embedded)):
-        if not path.is_file():
-            raise RuntimeError(f"{role} memory manager is missing: {path}")
-    if normalized_source_bytes(reference) != normalized_source_bytes(embedded):
-        raise RuntimeError(
-            "embedded memory manager differs from pinned MoonORMot: "
-            f"{embedded} != {reference}"
-        )
+    for embedded, name in memory_manager_pairs(ROOT, source_root, source):
+        reference = source_root / name
+        for role, path in (("MoonORMot", reference), ("embedded", embedded)):
+            if not path.is_file():
+                raise RuntimeError(f"{role} memory manager is missing: {path}")
+        if normalized_source_bytes(reference) != normalized_source_bytes(embedded):
+            raise RuntimeError(
+                "embedded memory manager differs from pinned MoonORMot: "
+                f"{embedded} != {reference}"
+            )
 
 
 def read_mormot_version(path: Path, role: str) -> int:

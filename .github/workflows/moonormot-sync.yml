@@ -249,6 +249,11 @@ jobs:
             echo "MoonORMot main moved during the run ($pin); not publishing, the next run starts over" >&2
             exit 1
           }
+          # The hosted Linux and Windows jobs cannot qualify a new Darwin MM.
+          git diff --quiet -- runtime/mm/aarch64-darwin/mormot.core.fpcx64mm.pas || {
+            echo "Darwin allocator changed. Run the native Mac suite and commit the tested mirror first." >&2
+            exit 1
+          }
           version=$(cat runtime/moonormot.need.inc)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -103,6 +103,39 @@ class CompilerFixture:
 
 
 class SyncMoonORMotTest(unittest.TestCase):
+    def test_arm_copy_is_checked_before_either_manager_is_written(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            orm = MoonORMotFixture(root)
+            arm = orm.path / 'core/aarch64-darwin' / Path(MM_NAME).name
+            arm.parent.mkdir()
+            arm.write_bytes(b'old')
+            compiler = CompilerFixture(root, orm, orm.commit(1, 'old'))
+            compiler.set_records(1, 'old')
+            bundled = compiler.mm.parent / 'aarch64-darwin' / arm.name
+            bundled.parent.mkdir()
+            bundled.write_bytes(b'local')
+            arm.write_bytes(b'new')
+            next_pin = orm.commit(2, 'new')
+            before = compiler.state()
+            self.assertNotEqual(compiler.run().returncode, 0)
+            self.assertEqual(compiler.state(), before)
+            self.assertEqual(bundled.read_bytes(), b'local')
+            bundled.write_bytes(b'old')
+            moved = compiler.run()
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertEqual(compiler.pin(), next_pin)
+            self.assertEqual(bundled.read_bytes(), b'new')
+            self.assertEqual(compiler.mm.read_bytes(), b'new')
+            bundled.write_bytes(b'local')
+            self.assertEqual(compiler.run('--check').returncode, 1)
+            before = compiler.state()
+            arm.unlink()
+            orm.commit(3, 'later')
+            self.assertNotEqual(compiler.run('--check').returncode, 0)
+            self.assertNotEqual(compiler.run().returncode, 0)
+            self.assertEqual(compiler.state(), before)
+
     def test_records_follow_the_tip_of_main_by_one_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
