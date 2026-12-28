@@ -31,7 +31,8 @@
 </p>
 
 MoonCompiler is a self-contained environment for building modern Delphi code on
-Win64 and Linux x86-64. It grew out of a specific need: moving the core of a
+Win64 and Linux x86-64. A [native source build](doc/MACOS_ARM64.md) is
+available for Apple silicon. The project began by moving the core of a
 high-load cryptocurrency-scalping trading terminal, written in and still being
 developed with Delphi 12.2, to Linux.
 
@@ -45,9 +46,8 @@ validate and optimize that configuration as a whole.
 
 The supported surface and intentionally retained boundaries are listed in
 [Known Issues](doc/KNOWN_ISSUES.md); future improvements are in the
-[Backlog](doc/BACKLOG.md). Supported targets are Win64 and Linux x86-64.
-32-bit targets, other CPU architectures, and macOS are neither supported nor
-planned.
+[Backlog](doc/BACKLOG.md). Release archives target Win64 and Linux x86-64.
+The Mac SDK has a separate [native qualification suite](qualification/macos-arm64/README.md).
 
 ## What MoonCompiler Is For
 
@@ -190,8 +190,9 @@ Users should not have to enumerate internal units or remember their ordering.
 The product compiler automatically adds the required prefix before the user's
 `uses` clause:
 
-- Win64: bundled MM → `fpwinmonitor`;
-- Linux x86-64: bundled MM → `cthreads` → `cwstring` → `fpmonitor`.
+- Win64 uses the bundled MM followed by `fpwinmonitor`.
+- Linux x86-64 and macOS ARM64 use their respective bundled MM followed by
+  `cthreads` → `cwstring` → `fpmonitor`.
 
 Plain `String` always means `UnicodeString`. The byte domain is declared
 explicitly with `AnsiString`, `RawByteString`, or `TBytes`. Debug and Release

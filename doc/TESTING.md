@@ -4,6 +4,8 @@ MoonCompiler is tested at three levels: the specific fix, the affected area,
 and the complete product. A short cycle does not replace release qualification,
 and a full run is not needed after every local change.
 
+For macOS on Apple silicon see the [native build](MACOS_ARM64.md) and [test groups](../qualification/macos-arm64/README.md).
+
 ## Working cycle
 
 1. **Focused regression** — the smallest failing form, nearby boundaries, and

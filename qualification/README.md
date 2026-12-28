@@ -7,6 +7,8 @@ systems because a compiler can pass isolated language tests and still fail
 when the same forms meet in a large method, across a PPU boundary, during
 exception cleanup, or under concurrent managed lifetime.
 
+The [native macOS ARM64 runner](macos-arm64/README.md) covers the Apple silicon SDK.
+
 ## Named test systems
 
 | System | What it proves |
