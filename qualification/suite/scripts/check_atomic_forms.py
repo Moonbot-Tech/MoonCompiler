@@ -50,7 +50,20 @@ def check(objdump, obj):
             sys.exit(f"{name}: no locked {opcode} used an address reloaded from the stack")
 
 
+def check_darwin(executable: Path) -> None:
+    # ARM64 emits helper calls. Inspect the linked image so BL relocations have names.
+    listing = subprocess.check_output(["otool", "-tvV", executable], text=True, timeout=60)
+    for routine, helper in (("CASCADECOMPARE", "cmp_xchg"), ("CASCADEADD", "add")):
+        body = re.search(rf"^_.*?\$\$_{routine}\$[^\n]+:\n((?:[0-9a-f]+\t[^\n]*\n)+)", listing, re.M)
+        calls = re.findall(r"\bbl\s+(fpc_atomic_\w+)", body[1]) if body else []
+        if calls != [f"fpc_atomic_{helper}_32"] * 20:
+            sys.exit(f"{routine}: expected 20 atomic {helper} calls, got {calls}")
+
+
 if __name__ == "__main__":
     compiler, obj = map(Path, sys.argv[1:])
+    if sys.platform == "darwin" and os.uname().machine == "arm64":
+        check_darwin(obj.with_suffix(""))
+        sys.exit(0)
     beside = compiler.resolve().with_name("objdump.exe")
     check(beside if beside.is_file() else "objdump", obj)

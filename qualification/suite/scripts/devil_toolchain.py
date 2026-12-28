@@ -81,8 +81,12 @@ def run_process(*args, **kwargs):
 # points here, so its rebuilds cannot touch the working copy.
 ROOT = Path(os.environ.get("DEVIL_TOOLCHAIN_ROOT")
             or Path(__file__).resolve().parents[3])
+MACOS_ARM64 = sys.platform == "darwin" and os.uname().machine == "arm64"
 MM_UNIT = "mormot.core.fpcx64mm"
 MM_SOURCE = ROOT / "runtime" / "mm" / f"{MM_UNIT}.pas"
+if MACOS_ARM64:
+    MAC_SDK = Path(os.environ.get("MOONBOT_TOOLCHAIN", ROOT / "toolchain"))
+    MM_SOURCE = MAC_SDK / "runtime" / "mm" / f"{MM_UNIT}.pas"
 
 LANGUAGE = [
     "-dMOONCOMPILER_UNICODE_DEFAULT",
@@ -143,7 +147,9 @@ def toolchain() -> tuple[Path, Path, list[str], str]:
         base = stand or ROOT / "toolchain"
         return (base / "bin" / "fpc", base / "etc" / "moon-base.cfg",
                 ["-Px86_64", "-Tlinux", "-dPOSIX"], "")
-    raise RuntimeError("Devil supports only Win64 and Linux x86-64")
+    if MACOS_ARM64:
+        return MAC_SDK / "bin/fpc", MAC_SDK / "etc/moon-base.cfg", ["-dPOSIX"], ""
+    raise RuntimeError("Devil requires Win64, Linux x86-64 or macOS ARM64")
 
 
 def required_first_unit() -> str:
@@ -160,7 +166,7 @@ def compile_command(source: Path, output: Path, profile: str,
         raise ValueError(f"unknown profile: {profile}")
     compiler, config, target, _ = toolchain()
     command = [str(compiler), "-n", f"@{config}",
-               *LANGUAGE, *target, "-Rintel", "-B",
+               *LANGUAGE, *target, *([] if MACOS_ARM64 else ["-Rintel"]), "-B",
                "-dMOONBOT_MM_PROFILE_REQUIRED", "-dFPCMM_BOOSTER",
                "-dFPCMM_MOONSHARD", "-dNOPATCHRTL",
                f"--pinned-unit={MM_UNIT}={MM_SOURCE}",

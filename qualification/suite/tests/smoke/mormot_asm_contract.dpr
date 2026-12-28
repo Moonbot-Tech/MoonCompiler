@@ -7,7 +7,9 @@ var
   S: PAnsiChar;
   P: PUtf8Char;
   Digest: UInt64;
+  {$ifdef CPUX86_64}
   Features: TX64CpuFeatures;
+  {$endif}
   L, Offset, I, K, N, Expected, Actual: Integer;
 procedure Fold(V: UInt64);
 begin
@@ -57,10 +59,12 @@ begin
           If Actual <> Expected then Halt(17);
         end;
       end;
-    Features := X64CpuFeatures;
     A := mormot.core.base.PIntegerArray((NativeUInt(@Data[0]) + 31) and not NativeUInt(31));
+    {$ifdef CPUX86_64}
+    Features := X64CpuFeatures;
     for K := 0 to 1 do begin
       If K = 0 then Exclude(X64CpuFeatures, cpuAVX2) else X64CpuFeatures := Features;
+    {$endif}
       for N := 1 to 8 do begin
         L := N * 32;
         for I := 0 to L - 1 do A[I] := I - 37;
@@ -71,8 +75,10 @@ begin
           If A[I] <> Expected then Halt(18);
         end;
       end;
+    {$ifdef CPUX86_64}
     end;
     X64CpuFeatures := Features;
+    {$endif}
     If Digest <> UInt64($F575CB2E1BF6CAF9) then Halt(28);
     WriteLn('MORMOT_ASM_CONTRACT_PASS digest=', IntToHex(Digest, 16));
   except

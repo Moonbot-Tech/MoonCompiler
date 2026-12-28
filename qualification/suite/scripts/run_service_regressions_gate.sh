@@ -20,6 +20,8 @@ COMPILER_ROOT=$(realpath "$ROOT/../..")
   exit 1
 }
 mkdir -p "$RUN"
+macos_arm64=false
+if [[ $(uname -sm) == "Darwin arm64" ]]; then macos_arm64=true; fi
 
 run_case() {
   local source=$1 expected=$2 source_group=$3 option tag out
@@ -63,6 +65,7 @@ run_case() {
       ;;
     lineinfo)
       source_paths=(-gl)
+      if $macos_arm64; then source_paths+=(-gw3 -Xg); fi
       ;;
     driver-modes)
       # the mode switches the product driver passes (build configure_project_profile)
@@ -77,11 +80,11 @@ run_case() {
       ;;
   esac
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/$source-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" -B "-$option" -Fu"$ROOT/tests/smoke" \
-      "${source_paths[@]}" \
+      ${source_paths[@]+"${source_paths[@]}"} \
       -FU"$out" -FE"$out" "$ROOT/tests/smoke/$source.pas" \
       >"$RUN/$source-$tag.compile.log" 2>&1
     timeout 30 "$out/$source" >"$RUN/$source-$tag.run.log" 2>&1
@@ -94,7 +97,7 @@ run_rejected() {
   shift 2
   local option tag out log
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/$source-rejected-$tag"
     mkdir -p "$out"
     log="$RUN/$source-rejected-$tag.compile.log"
@@ -120,7 +123,7 @@ run_inline_forward_inlined() {
     echo "inline_forward/asm: cannot isolate UseAfter" >&2
     exit 1
   }
-  if grep -q $'\tcall\t' "$out/useafter.s"; then
+  if grep -Eq $'\t(call|bl)\t' "$out/useafter.s"; then
     echo 'inline_forward/asm: UseAfter still calls a routine declared "inline; forward;"' >&2
     exit 1
   fi
@@ -144,7 +147,7 @@ run_exit_code() {
   local source=$1 code=$2 option tag out mode rc
   shift 2
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/$source-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" -B "-$option" -FU"$out" -FE"$out" \
@@ -153,7 +156,7 @@ run_exit_code() {
       rc=0
       timeout 30 "$out/$source" "$mode" >"$RUN/$source-$mode-$tag.run.log" 2>&1 || rc=$?
       if [[ $rc -ne $code ]] ||
-         ! grep -q "${source^^}_${mode^^}" "$RUN/$source-$mode-$tag.run.log"; then
+         ! grep -q "$(printf '%s_%s' "$source" "$mode" | tr '[:lower:]' '[:upper:]')" "$RUN/$source-$mode-$tag.run.log"; then
         echo "$source $mode/$option ended with $rc" >&2
         exit 1
       fi
@@ -164,7 +167,7 @@ run_exit_code() {
 run_alias_replay() {
   local option tag out
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/generic_alias_replay-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" "-$option" -Mdelphi \
@@ -186,7 +189,7 @@ run_alias_replay() {
 run_method_value_implicit_finalization_replay() {
   local option tag out
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/method_value_implicit_finalization-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" "-$option" -FU"$out" -FE"$out" \
@@ -229,7 +232,7 @@ run_cyclic_unit_impl_change() {
   local source option tag out
   source="$ROOT/tests/compiler-crash/cyclic-unit-impl-change"
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/cyclic-unit-impl-change-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" "-$option" -Fu"$source" -FU"$out" -FE"$out" \
@@ -249,7 +252,7 @@ run_cdecl_array_const_ppu_replay() {
   local source option tag out
   source="$COMPILER_ROOT/tests/test/cg"
   for option in O- O2 O3; do
-    [[ "$option" == O- ]] && tag=debug || tag=${option,,}
+    [[ "$option" == O- ]] && tag=debug || tag=o${option#O}
     out="$RUN/cdecl-array-const-ppu-$tag"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" "-$option" -FU"$out" -FE"$out" \
@@ -273,9 +276,13 @@ run_cdecl_array_const_ppu_replay() {
   done
 }
 
-run_case priority_repeat_registration PRIORITY_REGISTRATION_NO_ALLOC_OK priority-malloc
-run_case thread_priority_linux THREAD_PRIORITY_LINUX_OK plain
-run_case thread_priority_lifecycle THREAD_PRIORITY_LIFECYCLE_OK plain
+if $macos_arm64; then
+  echo "LINUX_ONLY priority_repeat_registration thread_priority_linux thread_priority_lifecycle"
+else
+  run_case priority_repeat_registration PRIORITY_REGISTRATION_NO_ALLOC_OK priority-malloc
+  run_case thread_priority_linux THREAD_PRIORITY_LINUX_OK plain
+  run_case thread_priority_lifecycle THREAD_PRIORITY_LIFECYCLE_OK plain
+fi
 run_case service_compiler_regressions SERVICE_COMPILER_REGRESSIONS_OK plain
 run_case message_client_list_clear MESSAGE_CLIENT_LIST_CLEAR_OK plain
 run_case fmtbcd_variant_cast FMTBCD_VARIANT_CAST_OK plain
@@ -465,4 +472,8 @@ python3 "$ROOT/scripts/run_exit_runtime_gate.py" --compiler "$FPC" --config "$CF
   find "$RUN" -type f ! -name SHA256SUMS -print0 |
     sort -z | xargs -0 -r sha256sum
 } >"$RUN/SHA256SUMS"
-echo "SERVICE_REGRESSIONS_GATE_OK positive=42 negative=15 modes=3"
+if $macos_arm64; then
+  echo "SERVICE_REGRESSIONS_GATE_OK positive=39 negative=15 modes=3"
+else
+  echo "SERVICE_REGRESSIONS_GATE_OK positive=42 negative=15 modes=3"
+fi

@@ -169,7 +169,10 @@ var
   Hex: string;
   N, I: Integer;
 begin
-  {$ifdef MSWINDOWS}SQLiteDefaultLibrary := 'winsqlite3.dll';{$else}SQLiteDefaultLibrary := 'libsqlite3.so.0';{$endif}
+  {$ifdef MSWINDOWS}SQLiteDefaultLibrary := 'winsqlite3.dll';
+  {$else}
+  SQLiteDefaultLibrary := 'libsqlite3.'+SharedSuffix{$ifndef DARWIN}+'.0'{$endif};
+  {$endif}
   Connection := TSQLite3Connection.Create(nil);
   Transaction := TSQLTransaction.Create(nil);
   Query := TSQLQuery.Create(nil);

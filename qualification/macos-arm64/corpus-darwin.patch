@@ -1,0 +1,22 @@
+diff --git a/src/core/mormot.core.os.mac.pas b/src/core/mormot.core.os.mac.pas
+--- a/src/core/mormot.core.os.mac.pas
++++ b/src/core/mormot.core.os.mac.pas
+@@ -77,5 +77,5 @@
+ // see https://forum.lazarus.freepascal.org/index.php?topic=49358#msg357641
+-procedure _Get(id: PChar; out result: RawUtf8);
++procedure _Get(id: PAnsiChar; out result: RawUtf8);
+ var
+   ref, str: pointer;
+   root: io_registry_entry_t;
+diff --git a/src/core/mormot.core.rtti.fpc.inc b/src/core/mormot.core.rtti.fpc.inc
+--- a/src/core/mormot.core.rtti.fpc.inc
++++ b/src/core/mormot.core.rtti.fpc.inc
+@@ -583,7 +583,7 @@
+     SetLength(Methods, result + n);
+     r := @Methods[result];
+     inc(result, n);
+-    m := @info[1];
++    m := AlignToPtr(@info[1]);
+     repeat
+       ShortStringToAnsi7String(m^.Name^, r^.Name);
+       r^.Method.Data := Instance;

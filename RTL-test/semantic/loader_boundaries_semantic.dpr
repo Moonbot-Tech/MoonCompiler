@@ -16,7 +16,7 @@ begin
   SetMultiByteConversionCodePage(1251);
   SourcePath:=ExtractFilePath(ParamStr(0))+'loader_boundary_fixture.dll';
   {$ELSE}
-  SourcePath:=ExtractFilePath(ParamStr(0))+'libloader_boundary_fixture.so';
+  SourcePath:=ExtractFilePath(ParamStr(0))+'libloader_boundary_fixture.'+SharedSuffix;
   {$ENDIF}
   Directory:=TPath.GetTempFileName;
   Check(DeleteFile(Directory),'release own reserved name');

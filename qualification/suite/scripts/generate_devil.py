@@ -28,11 +28,13 @@ import os
 import random
 import re
 import shutil
+import sys
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+MACOS_ARM64 = sys.platform == "darwin" and os.uname().machine == "arm64"
 DEVIL = ROOT / "tests" / "devil"
 # куда генератор кладёт файлы этого прогона: слои, пишущие собственные юниты,
 # обязаны спрашивать здесь, а не у каталога комплекта
@@ -2598,8 +2600,9 @@ def layer_dispatch(e: Emitter, rng: random.Random, count: int,
                 "UInt64(Ord(%sLeaf.ClassParent = %sMid)), 1);" % (name, cls, cls)]
             body += ["  DevilCheckU('%s-as-same-instance', "
                      "UInt64(Ord(Pointer(%s as %sBase) = Pointer(%s))), 1);"
-                     % (name, obj, cls, obj),
-                     "  %s.Free;" % obj]
+                     % (name, obj, cls, obj)]
+            # Keep the object alive through the two "is" checks.
+            checks.append("  %s.Free;" % obj)
 
         else:   # dynamic-method / class-helper fall back to a virtual probe
             body += ["  %s := %sLeaf.Create;" % (obj, cls),
@@ -9983,39 +9986,62 @@ ASM_SHAPES = ("identity", "sum-four", "callee-saved", "result-in-rax",
 def emit_implicit_asm_frame_matrix(e: Emitter) -> CaseRecord:
     """Exercise Delphi's headerless x86-64 ASM frame contract as one class."""
     name = "dvl-asm-implicit-frame-matrix"
-    e.line("function DvlAsmImplicitEarly(A, B: NativeInt): NativeInt;")
-    e.line("asm")
-    e.line("  {$ifdef MSWINDOWS}")
-    e.line("  CMP RCX, RDX")
-    e.line("  {$else}")
-    e.line("  CMP RDI, RSI")
-    e.line("  {$endif}")
-    e.line("  JNE @Different")
-    e.line("  MOV RAX, 1")
-    e.line("  RET")
-    e.line("@Different:")
-    e.line("  XOR RAX, RAX")
-    e.line("  RET")
-    e.line("end;")
-    e.line()
-    e.line("function DvlAsmImplicitLocal(Value: Byte): NativeInt;")
-    e.line("var")
-    e.line("  Buffer: array[0..31] of Byte;")
-    e.line("asm")
-    e.line("  {$ifdef MSWINDOWS}")
-    e.line("  MOV byte ptr [Buffer], CL")
-    e.line("  {$else}")
-    e.line("  MOV byte ptr [Buffer], DIL")
-    e.line("  {$endif}")
-    e.line("  MOVZX EAX, byte ptr [Buffer]")
-    e.line("end;")
-    e.line()
-    e.line("function DvlAsmImplicitStackParam(A1, A2, A3, A4, A5, A6, A7: "
-           "NativeInt): NativeInt;")
-    e.line("asm")
-    e.line("  MOV RAX, A7")
-    e.line("end;")
-    e.line()
+    if MACOS_ARM64:
+        e.line("function DvlAsmImplicitEarly(A, B: NativeInt): NativeInt; assembler; nostackframe;")
+        e.line("asm")
+        e.line("  cmp x0,x1")
+        e.line("  cset w0,eq")
+        e.line("  ret")
+        e.line("end;")
+        e.line()
+        e.line("function DvlAsmImplicitLocal(Value: Byte): NativeInt; assembler;")
+        e.line("var")
+        e.line("  Buffer: array[0..31] of Byte;")
+        e.line("asm")
+        e.line("  strb w0,Buffer")
+        e.line("  ldrb w0,Buffer")
+        e.line("end;")
+        e.line()
+        # x0..x7 carry the first eight integer arguments.
+        e.line("function DvlAsmImplicitStackParam(A1,A2,A3,A4,A5,A6,A7,A8,A9: NativeInt): NativeInt;")
+        e.line("asm")
+        e.line("  ldr x0,A9")
+        e.line("end;")
+        e.line()
+    else:
+        e.line("function DvlAsmImplicitEarly(A, B: NativeInt): NativeInt;")
+        e.line("asm")
+        e.line("  {$ifdef MSWINDOWS}")
+        e.line("  CMP RCX, RDX")
+        e.line("  {$else}")
+        e.line("  CMP RDI, RSI")
+        e.line("  {$endif}")
+        e.line("  JNE @Different")
+        e.line("  MOV RAX, 1")
+        e.line("  RET")
+        e.line("@Different:")
+        e.line("  XOR RAX, RAX")
+        e.line("  RET")
+        e.line("end;")
+        e.line()
+        e.line("function DvlAsmImplicitLocal(Value: Byte): NativeInt;")
+        e.line("var")
+        e.line("  Buffer: array[0..31] of Byte;")
+        e.line("asm")
+        e.line("  {$ifdef MSWINDOWS}")
+        e.line("  MOV byte ptr [Buffer], CL")
+        e.line("  {$else}")
+        e.line("  MOV byte ptr [Buffer], DIL")
+        e.line("  {$endif}")
+        e.line("  MOVZX EAX, byte ptr [Buffer]")
+        e.line("end;")
+        e.line()
+        e.line("function DvlAsmImplicitStackParam(A1, A2, A3, A4, A5, A6, A7: "
+               "NativeInt): NativeInt;")
+        e.line("asm")
+        e.line("  MOV RAX, A7")
+        e.line("end;")
+        e.line()
     e.line("procedure DvlAsmImplicitFrameMatrix;")
     e.line("begin")
     e.line("  DevilStep('%s');" % name)
@@ -10025,8 +10051,9 @@ def emit_implicit_asm_frame_matrix(e: Emitter) -> CaseRecord:
            % name)
     e.line("  DevilCheckU('%s-local', UInt64(DvlAsmImplicitLocal(37)), 37);"
            % name)
-    e.line("  DevilCheckU('%s-stack-param', UInt64(DvlAsmImplicitStackParam("
-           "1, 2, 3, 4, 5, 6, 7)), 7);" % name)
+    count = 9 if MACOS_ARM64 else 7
+    arguments = ", ".join(map(str, range(1, count + 1)))
+    e.line(f"  DevilCheckU('{name}-stack-param', UInt64(DvlAsmImplicitStackParam({arguments})), {count});")
     e.line("end;")
     e.line()
     return CaseRecord(name, "asm", {
@@ -10050,11 +10077,14 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
         if shape == "identity":
             e.line("function DvlAsmEcho%s(X: NativeInt): NativeInt; assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV RAX, RCX")
-            e.line("  {$else}")
-            e.line("  MOV RAX, RDI")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  mov x0,x0")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV RAX, RCX")
+                e.line("  {$else}")
+                e.line("  MOV RAX, RDI")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10071,17 +10101,22 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
             e.line("function DvlSum4%s(A, B, C, D: NativeInt): NativeInt; "
                    "assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV RAX, RCX")
-            e.line("  ADD RAX, RDX")
-            e.line("  ADD RAX, R8")
-            e.line("  ADD RAX, R9")
-            e.line("  {$else}")
-            e.line("  MOV RAX, RDI")
-            e.line("  ADD RAX, RSI")
-            e.line("  ADD RAX, RDX")
-            e.line("  ADD RAX, RCX")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  add x0,x0,x1")
+                e.line("  add x0,x0,x2")
+                e.line("  add x0,x0,x3")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV RAX, RCX")
+                e.line("  ADD RAX, RDX")
+                e.line("  ADD RAX, R8")
+                e.line("  ADD RAX, R9")
+                e.line("  {$else}")
+                e.line("  MOV RAX, RDI")
+                e.line("  ADD RAX, RSI")
+                e.line("  ADD RAX, RDX")
+                e.line("  ADD RAX, RCX")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10096,15 +10131,21 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
         elif shape == "callee-saved":
             e.line("function DvlAsmKeep%s(X: NativeInt): NativeInt; assembler;" % tag)
             e.line("asm")
-            e.line("  PUSH RBX")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV RBX, RCX")
-            e.line("  {$else}")
-            e.line("  MOV RBX, RDI")
-            e.line("  {$endif}")
-            e.line("  ADD RBX, 1")
-            e.line("  MOV RAX, RBX")
-            e.line("  POP RBX")
+            if MACOS_ARM64:
+                e.line("  str x19,[sp,#-16]!")
+                e.line("  mov x19,x0")
+                e.line("  add x0,x19,#1")
+                e.line("  ldr x19,[sp],#16")
+            else:
+                e.line("  PUSH RBX")
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV RBX, RCX")
+                e.line("  {$else}")
+                e.line("  MOV RBX, RDI")
+                e.line("  {$endif}")
+                e.line("  ADD RBX, 1")
+                e.line("  MOV RAX, RBX")
+                e.line("  POP RBX")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10124,7 +10165,7 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
         elif shape == "result-in-rax":
             e.line("function DvlAsmConst%s: NativeInt; assembler;" % tag)
             e.line("asm")
-            e.line("  MOV RAX, %d" % (seed * 1000))
+            e.line(("  movz x0,#%d" if MACOS_ARM64 else "  MOV RAX, %d") % (seed * 1000))
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10142,11 +10183,14 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
             e.line("procedure DvlAsmStore%s(Target: PNativeInt; Value: NativeInt); "
                    "assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV [RCX], RDX")
-            e.line("  {$else}")
-            e.line("  MOV [RDI], RSI")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  str x1,[x0]")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV [RCX], RDX")
+                e.line("  {$else}")
+                e.line("  MOV [RDI], RSI")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10165,11 +10209,14 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
         elif shape == "sign-extension":
             e.line("function DvlAsmWiden%s(X: Integer): NativeInt; assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOVSXD RAX, ECX")
-            e.line("  {$else}")
-            e.line("  MOVSXD RAX, EDI")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  sxtw x0,w0")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOVSXD RAX, ECX")
+                e.line("  {$else}")
+                e.line("  MOVSXD RAX, EDI")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10186,11 +10233,14 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
             rounds = rng.randrange(3, 7)
             e.line("function DvlAsmStep%s(X: NativeInt): NativeInt; assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  LEA RAX, [RCX + RCX]")
-            e.line("  {$else}")
-            e.line("  LEA RAX, [RDI + RDI]")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  add x0,x0,x0")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  LEA RAX, [RCX + RCX]")
+                e.line("  {$else}")
+                e.line("  LEA RAX, [RDI + RDI]")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
             e.line("procedure %s;" % proc)
@@ -10214,12 +10264,15 @@ def layer_assembler(e: Emitter, rng: random.Random, count: int,
             e.line("function DvlAsmMiddle%s(X: NativeInt): NativeInt; assembler;"
                    % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV RAX, RCX")
-            e.line("  {$else}")
-            e.line("  MOV RAX, RDI")
-            e.line("  {$endif}")
-            e.line("  ADD RAX, RAX")
+            if MACOS_ARM64:
+                e.line("  add x0,x0,x0")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV RAX, RCX")
+                e.line("  {$else}")
+                e.line("  MOV RAX, RDI")
+                e.line("  {$endif}")
+                e.line("  ADD RAX, RAX")
             e.line("end;")
             e.line()
             e.line("function DvlPascalAfter%s(X: NativeInt): NativeInt;" % tag)
@@ -11502,11 +11555,14 @@ def layer_chain(e: Emitter, rng: random.Random, count: int,
                 e.line("function DvlEchoA%s_%d(X: Int64): Int64; assembler;"
                        % (tag, level))
                 e.line("asm")
-                e.line("  {$ifdef MSWINDOWS}")
-                e.line("  MOV RAX, RCX")
-                e.line("  {$else}")
-                e.line("  MOV RAX, RDI")
-                e.line("  {$endif}")
+                if MACOS_ARM64:
+                    e.line("  mov x0,x0")
+                else:
+                    e.line("  {$ifdef MSWINDOWS}")
+                    e.line("  MOV RAX, RCX")
+                    e.line("  {$else}")
+                    e.line("  MOV RAX, RDI")
+                    e.line("  {$endif}")
                 e.line("end;")
                 e.line()
                 e.line("function %s(X: Int64): Int64;" % fn)
@@ -14544,11 +14600,14 @@ def layer_matrix(e: Emitter, rng: random.Random, count: int,
         elif transfer == "assembler-hop":
             e.line("function DvlMxAsm%s(X: Int64): Int64; assembler;" % tag)
             e.line("asm")
-            e.line("  {$ifdef MSWINDOWS}")
-            e.line("  MOV RAX, RCX")
-            e.line("  {$else}")
-            e.line("  MOV RAX, RDI")
-            e.line("  {$endif}")
+            if MACOS_ARM64:
+                e.line("  mov x0,x0")
+            else:
+                e.line("  {$ifdef MSWINDOWS}")
+                e.line("  MOV RAX, RCX")
+                e.line("  {$else}")
+                e.line("  MOV RAX, RDI")
+                e.line("  {$endif}")
             e.line("end;")
             e.line()
         elif transfer == "rtti-read":
@@ -14891,11 +14950,14 @@ def composite_helpers(e: Emitter, transfer: str, carrier: str, tag: str,
         e.line("function DvlCxAsm%s%s(X: Int64): Int64; assembler;"
                % (slot, tag))
         e.line("asm")
-        e.line("  {$ifdef MSWINDOWS}")
-        e.line("  MOV RAX, RCX")
-        e.line("  {$else}")
-        e.line("  MOV RAX, RDI")
-        e.line("  {$endif}")
+        if MACOS_ARM64:
+            e.line("  mov x0,x0")
+        else:
+            e.line("  {$ifdef MSWINDOWS}")
+            e.line("  MOV RAX, RCX")
+            e.line("  {$else}")
+            e.line("  MOV RAX, RDI")
+            e.line("  {$endif}")
         e.line("end;")
         e.line()
     elif transfer == "open-array":

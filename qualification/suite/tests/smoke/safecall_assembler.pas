@@ -1,6 +1,13 @@
 program safecall_assembler;
 {$IFDEF MSWINDOWS}{$APPTYPE CONSOLE}{$ENDIF}
-{$IFDEF FPC}{$mode delphi}{$H+}{$asmmode intel}{$ENDIF}
+{$IFDEF FPC}
+  {$mode delphi}{$H+}
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    {$define MACOS_ARM64}
+  {$else}
+    {$asmmode intel}
+  {$endif}
+{$ENDIF}
 { A safecall routine written in assembler is wrapped like any safecall
   routine, as Delphi 12.2 does on Win64: the body runs inside the implicit
   frame, an exception in it becomes an HRESULT that the caller raises, and
@@ -16,19 +23,31 @@ var
 
 procedure SafeOk; safecall; assembler;
 asm
+{$ifdef MACOS_ARM64}
+  mov w0,wzr
+{$else}
   xor eax, eax
+{$endif}
 end;
 
 { E_FAIL in EAX is no failure: the wrapper returns S_OK }
 procedure SafeEaxIgnored; safecall; assembler;
 asm
+{$ifdef MACOS_ARM64}
+  movz w0,#0x4005
+  movk w0,#0x8000,lsl #16
+{$else}
   mov eax, $80004005
+{$endif}
 end;
 
-{ the only parameter is the hidden result: RCX on Win64, RDI on Linux }
+{ the only parameter is the hidden result: RCX on Win64, RDI on Linux, x8 on macOS ARM64 }
 function SafeAnswer: Integer; safecall; assembler;
 asm
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MACOS_ARM64)}
+  mov w1,#42
+  str w1,[x8]
+{$ELSEIF DEFINED(MSWINDOWS)}
   mov dword ptr [rcx], 42
 {$ELSE}
   mov dword ptr [rdi], 42
@@ -38,16 +57,26 @@ end;
 { an access violation inside the body }
 procedure SafeFaults; safecall; assembler;
 asm
+{$ifdef MACOS_ARM64}
+  mov x1,xzr
+  ldr w0,[x1]
+{$else}
   xor ecx, ecx
   mov eax, dword ptr [rcx]
+{$endif}
 end;
 
 { Delphi also permits an asm body without an explicit assembler directive.
   The compiler must keep its safecall frame around that body. }
 procedure SafeImplicitFault; safecall;
 asm
+{$ifdef MACOS_ARM64}
+  mov x1,xzr
+  ldr w0,[x1]
+{$else}
   xor ecx, ecx
   mov eax, dword ptr [rcx]
+{$endif}
 end;
 
 procedure SafePascalFails; safecall;

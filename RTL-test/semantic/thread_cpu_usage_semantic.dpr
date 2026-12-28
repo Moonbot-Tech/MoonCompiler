@@ -26,6 +26,14 @@ function OsSystemTimes(IdleTime, KernelTime, UserTime: PQWord): LongBool; stdcal
   external 'kernel32' name 'GetSystemTimes';
 {$endif MSWINDOWS}
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+function TaskSelf: Cardinal; cdecl; external 'c' name 'task_self_trap';
+function HostSelf: Cardinal; cdecl; external 'c' name 'mach_host_self';
+function HostStatistics(Host: Cardinal; Flavor: Integer; Ticks: Pointer; var Count: Cardinal): Integer;
+  cdecl; external 'c' name 'host_statistics';
+function ReleasePort(Task, Port: Cardinal): Integer; cdecl; external 'c' name 'mach_port_deallocate';
+{$endif}
+
 procedure Check(ACondition: Boolean; const AMessage: string);
 begin
   if not ACondition then
@@ -38,6 +46,20 @@ function OsTimes(out Times: TThread.TSystemTimes): Boolean;
 begin
   Times:=Default(TThread.TSystemTimes);
   Result:=OsSystemTimes(@Times.IdleTime,@Times.KernelTime,@Times.UserTime);
+end;
+{$elseif defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+var
+  Host, Count: Cardinal;
+  Ticks: array[0..3] of Cardinal;
+begin
+  Host:=HostSelf;
+  Count:=Length(Ticks);
+  Result:=HostStatistics(Host,3,@Ticks,Count)=0;
+  ReleasePort(TaskSelf,Host);
+  Times.UserTime:=Ticks[0];
+  Times.IdleTime:=Ticks[2];
+  Times.KernelTime:=Ticks[1]+Times.IdleTime;
+  Times.NiceTime:=Ticks[3];
 end;
 {$else}
 var

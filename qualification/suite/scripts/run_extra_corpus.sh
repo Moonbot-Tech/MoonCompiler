@@ -7,7 +7,12 @@ FPC=${1:-$REPO/toolchain/bin/fpc}
 CFG=${2:-$REPO/toolchain/etc/moon-base.cfg}
 OUT=$REPO/.qualification/extra-corpus
 
-rm -rf "$OUT"
+if [[ $(uname -sm) == "Darwin arm64" ]]; then
+  OUT="$ROOT/results/runs/${3:?run-id required}/extra-corpus"
+  [[ ! -e "$OUT" ]] || exit 1
+else
+  rm -rf "$OUT"
+fi
 for option in O2 O3; do
   target=$OUT/$option
   mkdir -p "$target"
@@ -27,4 +32,4 @@ for option in O2 O3; do
   "$target/delphi_tb0728" >"$target/delphi_tb0728.out"
   grep -qx DELPHI_TB0728_OK "$target/delphi_tb0728.out"
 done
-echo 'extra corpus Linux: PASS'
+echo "extra corpus $(uname -s): PASS"

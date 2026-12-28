@@ -42,7 +42,7 @@ begin
   {$ENDIF}
   else If ParamStr(1) = 'thread' then begin
     Write('MAIN_BUFFER');
-    If BeginThread(nil, 1 shl 20, @Worker, nil, 0, Id) = 0 then Halt(93);
+    If BeginThread(nil, 1 shl 20, @Worker, nil, 0, Id) = Default(TThreadID) then Halt(93);
     while True do Delay(1000);
   end else
     Write('MAIN_BUFFER');

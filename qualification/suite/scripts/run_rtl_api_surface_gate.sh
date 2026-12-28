@@ -16,47 +16,64 @@ run="$suite_root/results/runs/$1/rtl-api-surface"
   exit 1
 }
 mkdir -p "$run"
+toolchain="$compiler_root/toolchain"
+mm="$compiler_root/runtime/mm/mormot.core.fpcx64mm.pas"
+suffix=so
+if [[ $(uname -sm) == "Darwin arm64" ]]; then
+  toolchain=${MOONBOT_TOOLCHAIN:-$toolchain}
+  mm="$toolchain/runtime/mm/mormot.core.fpcx64mm.pas"
+  suffix=dylib
+fi
 failure_log="$run/freetype-abi.log"
 trap 'status=$?
   echo "RTL_API_SURFACE_GATE_FAILED exit=$status log=$failure_log" >&2
   if [[ -f "$failure_log" ]]; then tail -n 80 "$failure_log" >&2; fi
   exit "$status"' ERR
-cc -std=c11 -I/usr/include/freetype2 "$source_root/freetype_abi_oracle.c" -o "$run/freetype-abi"
-"$run/freetype-abi" >"$run/freetype-abi.log"
-grep -qx FREETYPE_C_ABI_OK "$run/freetype-abi.log"
-cc -std=c11 -Wall -Wextra -Werror -pthread "$source_root/tls_lifetime_host.c" -ldl -o "$run/tls-lifetime-host"
-for profile in debug release; do
-  profile_dir="$run/tls-lifetime/$profile"
-  mkdir -p "$profile_dir"
-  options=(-B "-Fu$source_root" "-FU$profile_dir" "-FE$profile_dir" -otls_lifetime_fixture.so)
-  if [[ "$profile" == release ]]; then options+=(-dRELEASE); fi
-  failure_log="$profile_dir/compile.log"
-  "$compiler_root/toolchain/bin/fpc" "${options[@]}" "$source_root/tls_lifetime_fixture.dpr" >"$failure_log" 2>&1
-  failure_log="$profile_dir/run.log"
-  timeout 30 "$run/tls-lifetime-host" "$profile_dir/tls_lifetime_fixture.so" >"$failure_log" 2>&1
-  grep -qx TLS_LIBRARY_LIFETIME_OK "$failure_log"
-done
-echo 'TLS_LIBRARY_LIFETIME_GATE_OK profiles=2'
+check_tls_lifetime() {
+  cc -std=c11 -Wall -Wextra -Werror -pthread "$source_root/tls_lifetime_host.c" -ldl -o "$run/tls-lifetime-host"
+  for profile in debug release; do
+    profile_dir="$run/tls-lifetime/$profile"
+    mkdir -p "$profile_dir"
+    options=(-B "-Fu$source_root" "-FU$profile_dir" "-FE$profile_dir" -otls_lifetime_fixture.$suffix)
+    if [[ "$profile" == release ]]; then options+=(-dRELEASE); fi
+    failure_log="$profile_dir/compile.log"
+    "$toolchain/bin/fpc" "${options[@]}" "$source_root/tls_lifetime_fixture.dpr" >"$failure_log" 2>&1
+    failure_log="$profile_dir/run.log"
+    timeout 30 "$run/tls-lifetime-host" "$profile_dir/tls_lifetime_fixture.$suffix" >"$failure_log" 2>&1
+    grep -qx TLS_LIBRARY_LIFETIME_OK "$failure_log"
+  done
+  echo 'TLS_LIBRARY_LIFETIME_GATE_OK profiles=2'
+}
 
-cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/zone_clock_fault.c" -ldl -o "$run/zone-clock-fault.so"
-for profile in debug release; do
-  profile_dir="$run/zone-cache/$profile"
-  mkdir -p "$profile_dir"
-  options=(-B "-Fi$compiler_root/rtl/unix" "-FU$profile_dir" "-FE$profile_dir")
-  if [[ "$profile" == release ]]; then options+=(-dRELEASE); fi
-  failure_log="$profile_dir/compile.log"
-  "$compiler_root/toolchain/bin/fpc" "${options[@]}" "$source_root/zone_cache_contracts.dpr" >"$failure_log" 2>&1
-  failure_log="$profile_dir/run.log"
-  timeout 30 env LD_PRELOAD="$run/zone-clock-fault.so" MOON_ZONE_FAULT_SHIM=1 "$profile_dir/zone_cache_contracts" >"$failure_log" 2>&1
-  grep -qx ZONE_CACHE_CONTRACTS_OK "$failure_log"
-done
-echo 'ZONE_CACHE_GATE_OK profiles=2'
+if [[ $suffix == so ]]; then
+  cc -std=c11 -I/usr/include/freetype2 "$source_root/freetype_abi_oracle.c" -o "$run/freetype-abi"
+  "$run/freetype-abi" >"$run/freetype-abi.log"
+  grep -qx FREETYPE_C_ABI_OK "$run/freetype-abi.log"
+  check_tls_lifetime
+  cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/zone_clock_fault.c" -ldl -o "$run/zone-clock-fault.so"
+  for profile in debug release; do
+    profile_dir="$run/zone-cache/$profile"
+    mkdir -p "$profile_dir"
+    options=(-B "-Fi$compiler_root/rtl/unix" "-FU$profile_dir" "-FE$profile_dir")
+    if [[ "$profile" == release ]]; then options+=(-dRELEASE); fi
+    failure_log="$profile_dir/compile.log"
+    "$toolchain/bin/fpc" "${options[@]}" "$source_root/zone_cache_contracts.dpr" >"$failure_log" 2>&1
+    failure_log="$profile_dir/run.log"
+    timeout 30 env LD_PRELOAD="$run/zone-clock-fault.so" MOON_ZONE_FAULT_SHIM=1 "$profile_dir/zone_cache_contracts" >"$failure_log" 2>&1
+    grep -qx ZONE_CACHE_CONTRACTS_OK "$failure_log"
+  done
+  echo 'ZONE_CACHE_GATE_OK profiles=2'
 
-cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -pthread "$source_root/thread_wait_tls.c" -o "$run/thread-wait-tls.so"
-cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/thread_wait_fault.c" -ldl -o "$run/thread-wait-fault.so"
-cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/cwstring_iconv_counter.c" -ldl -o "$run/cwstring-iconv-counter.so"
-export MOON_WAIT_TLS_HELPER="$run/thread-wait-tls.so"
-export MOON_WAIT_FAULT_HELPER="$run/thread-wait-fault.so"
+  cc -std=c11 -Wall -Wextra -Werror -shared -fPIC -pthread "$source_root/thread_wait_tls.c" -o "$run/thread-wait-tls.so"
+  cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/thread_wait_fault.c" -ldl -o "$run/thread-wait-fault.so"
+  cc -std=c11 -Wall -Wextra -Werror -shared -fPIC "$source_root/cwstring_iconv_counter.c" -ldl -o "$run/cwstring-iconv-counter.so"
+  export MOON_WAIT_TLS_HELPER="$run/thread-wait-tls.so"
+  export MOON_WAIT_FAULT_HELPER="$run/thread-wait-fault.so"
+else
+  echo "LINUX_ONLY LD_PRELOAD probes, system FreeType and Linux zone cache"
+  cc -std=c11 -Wall -Wextra -Werror -dynamiclib -pthread "$source_root/thread_wait_tls.c" -o "$run/thread-wait-tls.dylib"
+  export MOON_WAIT_TLS_HELPER="$run/thread-wait-tls.dylib"
+fi
 
 cases=0
 executions=0
@@ -167,29 +184,29 @@ for case_name in cwstring_utf8_contracts thread_wait_contracts rtl_api_release23
         fi
         failure_log="$profile_dir/$kind-compile.log"
         cc "${fixture_options[@]}" "$source_root/moon_freetype_fixture.c" \
-          -o "$profile_dir/moon-freetype-$kind.so" >"$failure_log" 2>&1
+          -o "$profile_dir/moon-freetype-$kind.$suffix" >"$failure_log" 2>&1
       done
     fi
     failure_log="$profile_dir/compile.log"
-    "$compiler_root/toolchain/bin/fpc" "${build_options[@]}" "$project" >"$failure_log" 2>&1
+    "$toolchain/bin/fpc" "${build_options[@]}" "$project" >"$failure_log" 2>&1
     failure_log="$profile_dir/run.log"
     timeout 30 "$profile_dir/$case_name" \
       >"$failure_log" 2>&1
     grep -qx "$expected" "$profile_dir/run.log"
-    if [[ "$case_name" == cwstring_utf8_contracts ]]; then
+    if [[ $suffix == so && "$case_name" == cwstring_utf8_contracts ]]; then
       failure_log="$profile_dir/native-converters.log"
       timeout 30 env LC_ALL=C.UTF-8 LD_PRELOAD="$run/cwstring-iconv-counter.so" \
         "$profile_dir/$case_name" --threads >"$failure_log" 2>&1
       grep -qx CWSTRING_UTF8_CONTRACTS_OK "$failure_log"
       grep -qx CWSTRING_UTF8_THREAD_ICONV_OPENS=0 "$failure_log"
     fi
-    if [[ "$case_name" == thread_wait_contracts ]]; then
+    if [[ $suffix == so && "$case_name" == thread_wait_contracts ]]; then
       failure_log="$profile_dir/fallback.log"
       timeout 30 env LD_PRELOAD="$run/thread-wait-fault.so" MOON_WAIT_FAULT=fallback \
         "$profile_dir/$case_name" >"$failure_log" 2>&1
       grep -qx THREAD_WAIT_CONTRACTS_OK "$failure_log"
       failure_log="$profile_dir/errors-compile.log"
-      "$compiler_root/toolchain/bin/fpc" "${build_options[@]}" "$source_root/thread_wait_errors.dpr" >"$failure_log" 2>&1
+      "$toolchain/bin/fpc" "${build_options[@]}" "$source_root/thread_wait_errors.dpr" >"$failure_log" 2>&1
       for mode in native-error no-provider clock-error; do
         failure_log="$profile_dir/$mode.log"
         timeout 30 env LD_PRELOAD="$run/thread-wait-fault.so" MOON_WAIT_FAULT="$mode" \
@@ -202,6 +219,10 @@ for case_name in cwstring_utf8_contracts thread_wait_contracts rtl_api_release23
     fi
   done
 done
+
+if [[ $suffix == dylib ]]; then
+  check_tls_lifetime
+fi
 
 {
   sha256sum "$source_root/rtl_api_release231_contracts.dpr" \
@@ -249,10 +270,10 @@ done
     "$source_root/rtl_api_array_copy.dpr" \
     "$source_root/rtl_api_fphttp_nodelay.dpr" \
     "$source_root/rtl_api_fphttp_overload_response.dpr" \
-    "$compiler_root/runtime/mm/mormot.core.fpcx64mm.pas" \
-    "$compiler_root/toolchain/bin/fpc" \
-    "$compiler_root/toolchain/etc/fpc.cfg" \
-    "$compiler_root/toolchain/etc/moon-base.cfg"
+    "$mm" \
+    "$toolchain/bin/fpc" \
+    "$toolchain/etc/fpc.cfg" \
+    "$toolchain/etc/moon-base.cfg"
   find "$run" -type f ! -name SHA256SUMS -print0 |
     sort -z | xargs -0 -r sha256sum
 } >"$run/SHA256SUMS"

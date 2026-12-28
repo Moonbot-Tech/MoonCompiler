@@ -111,7 +111,11 @@ begin
   Check(SizeOf(sockaddr_in6) <= SizeOf(sockaddr_storage), 'sockaddr_in6 fits');
   Check(SizeOf(sockaddr_un) <= SizeOf(sockaddr_storage), 'sockaddr_un fits');
   Check(PtrUInt(@Storage) mod 8 = 0, 'storage is 8-byte aligned');
+  {$ifdef DARWIN}
+  Check(PtrUInt(@Storage.ss_family) = PtrUInt(@Storage)+1, 'ss_family follows ss_len');
+  {$else}
   Check(PtrUInt(@Storage.ss_family) = PtrUInt(@Storage), 'ss_family is the first field');
+  {$endif}
   Check(SizeOf(socklen_t) = SizeOf(TSockLen), 'socklen_t is TSockLen');
   RoundTrip(AF_INET);
   RoundTrip(AF_INET6);

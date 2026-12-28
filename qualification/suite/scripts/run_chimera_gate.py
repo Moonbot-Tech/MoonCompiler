@@ -57,7 +57,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHIMERA = ROOT / "tests" / "chimera"
 # Провод Арбитража стоит на настоящем AES-GCM из продуктовой линии mORMot:
 # подменять шифр игрушкой значило бы проверять не ту работу.
-MORMOT = ROOT.parents[1] / ".qualification" / "deps" / "moonormot"
+MORMOT = (tc.MAC_SDK.parent / "mormot" if tc.MACOS_ARM64 else
+          ROOT.parents[1] / ".qualification" / "deps" / "moonormot")
 
 
 # mORMot links these objects through fixed relative paths (`..\static\delphi`
@@ -66,6 +67,7 @@ MORMOT = ROOT.parents[1] / ".qualification" / "deps" / "moonormot"
 # checkout when one is missing - on Linux a missing checkout otherwise reads as
 # one failed build and every census row unexecuted, findings instead of input.
 OBJECTS = {
+    "darwin": ("", ("core/mormot.core.base.pas", "crypt/mormot.crypt.core.pas")),
     "win32": ("static/delphi", ("sha512-x64sse4.obj", "crc32c64.obj")),
     "linux": ("static/x86_64-linux", ("sha512-x64sse4.o", "crc32c64.o")),
 }
@@ -85,8 +87,8 @@ def check_mormot_objects(platform: str = sys.platform) -> None:
 
 def mormot_options() -> list[str]:
     src = MORMOT
-    static = MORMOT / "static" / ("x86_64-win64" if sys.platform == "win32"
-                                  else "x86_64-linux")
+    static = MORMOT / "static" / ("aarch64-darwin" if tc.MACOS_ARM64 else
+                                  "x86_64-win64" if sys.platform == "win32" else "x86_64-linux")
     units = sorted({p.parent for p in src.rglob("*.pas")})
     # Объектные файлы подключаются в mORMot относительным путём от `src`,
     # поэтому каталог объектов обязан указывать именно на него.

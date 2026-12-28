@@ -4,9 +4,16 @@ uses
   {$ifdef FPC}mormot.core.fpcx64mm,{$endif}
   SysUtils, Classes, SyncObjs, System.Diagnostics
   {$ifndef FPC}, Windows{$endif}
-  {$ifdef LINUX}, UnixType, Unix, Linux{$endif};
+  {$ifdef LINUX}, UnixType, Unix, Linux{$endif}
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}, UnixType{$endif};
 
-{$ifdef LINUX}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+const ReferenceMonotonic = 6;
+{$elseif defined(LINUX)}
+const ReferenceMonotonic = 1;
+{$endif}
+
+{$if declared(ReferenceMonotonic)}
 function ReferenceClock(Id: LongInt; out Stamp: TTimeSpec): LongInt;
   cdecl; external 'c' name 'clock_gettime';
 {$endif}
@@ -18,19 +25,24 @@ type
 
 procedure CheckReads;
 var I: Integer; Before, Current, After, Previous: UInt64;
-{$ifdef LINUX}Stamp: TTimeSpec;{$endif}
+{$if declared(ReferenceMonotonic)}Stamp: TTimeSpec;{$endif}
 begin
   Previous := 0;
   for I := 1 to 10000 do begin
-    {$ifdef LINUX}
-    If ReferenceClock(1, Stamp) <> 0 then raise Exception.Create('reference clock failed');
+    {$if declared(ReferenceMonotonic)}
+    If ReferenceClock(ReferenceMonotonic, Stamp) <> 0 then raise Exception.Create('reference clock failed');
     Before := UInt64(Stamp.tv_sec) * 1000 + UInt64(Stamp.tv_nsec) div 1000000;
     {$else}
     Before := {$ifdef FPC}SysUtils.{$else}Windows.{$endif}GetTickCount64;
     {$endif}
     Current := TThread.GetTickCount64;
-    {$ifdef LINUX}
-    If ReferenceClock(1, Stamp) <> 0 then raise Exception.Create('reference clock failed');
+    {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    If not TStopWatch.IsHighResolution or (TStopWatch.Frequency <> 10000000) or
+       (UInt64(TStopWatch.GetTimeStamp) div 10000 < Current) then
+      raise Exception.Create('stopwatch and thread clocks disagree');
+    {$endif}
+    {$if declared(ReferenceMonotonic)}
+    If ReferenceClock(ReferenceMonotonic, Stamp) <> 0 then raise Exception.Create('reference clock failed');
     After := UInt64(Stamp.tv_sec) * 1000 + UInt64(Stamp.tv_nsec) div 1000000;
     {$else}
     After := {$ifdef FPC}SysUtils.{$else}Windows.{$endif}GetTickCount64;

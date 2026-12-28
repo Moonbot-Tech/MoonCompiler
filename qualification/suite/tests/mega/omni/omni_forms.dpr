@@ -13175,6 +13175,80 @@ end;
 
 { ---------------------------------------------------------------- }
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+function MoonHashAsm(BinanceID: Int64; CoinIndex, Profit: Cardinal): Cardinal; assembler; nostackframe;
+asm
+  mov w1,w1
+  mov w2,w2
+  mov x3,x0
+  ror x3,x3,#48
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x1
+  ror x3,x3,#48
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x2
+  ror x3,x3,#48
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x1
+  ror x3,x3,#56
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x0
+  ror x3,x3,#56
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x2
+  movz w4,#0xe8d9
+  movk w4,#0x37b2,lsl #16
+  eor x3,x3,x4
+  ror x3,x3,#32
+  movz w4,#0x29e5
+  movk w4,#0x1a7b,lsl #16
+  eor x3,x3,x4
+  ror x3,x3,#59
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x1
+  ror x3,x3,#57
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x0
+  ror x3,x3,#55
+  and x4,x3,#1
+  add x3,x3,x4
+  add x3,x3,x2
+  lsr x4,x3,#32
+  adds w0,w3,w4
+  adc w0,w0,w3
+end;
+
+function MoonBitCountAsm(X: Cardinal): Integer; assembler; nostackframe;
+asm
+  lsr w1,w0,#1
+  and w0,w0,#1431655765
+  and w1,w1,#1431655765
+  add w0,w0,w1
+  lsr w1,w0,#2
+  and w0,w0,#858993459
+  and w1,w1,#858993459
+  add w0,w0,w1
+  lsr w1,w0,#4
+  and w0,w0,#252645135
+  and w1,w1,#252645135
+  add w0,w0,w1
+  lsr w1,w0,#8
+  and w0,w0,#16711935
+  and w1,w1,#16711935
+  add w0,w0,w1
+  lsr w1,w0,#16
+  and w0,w0,#65535
+  and w1,w1,#65535
+  add w0,w0,w1
+end;
+{$else}
 {$ifdef FPC}
 {$asmmode intel}
 {$endif}
@@ -13280,6 +13354,7 @@ asm
   and edx, $0000ffff
   add eax, edx
 end;
+{$endif}
 
 procedure RunIntelAsmAbiForms;
 begin

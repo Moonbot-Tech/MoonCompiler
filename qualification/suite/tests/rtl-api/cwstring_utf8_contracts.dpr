@@ -193,6 +193,11 @@ begin
   Result:=State;
 end;
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+function GuardPageSize: LongInt; cdecl; external 'c' name 'getpagesize';
+{$else}
+const GuardPageSize = 4096;
+{$endif}
 procedure Boundaries;
 const
   Edge:array[0..13] of Byte=(0,$41,$7f,$80,$8f,$90,$9f,$a0,$bf,$c0,$c2,$ed,$f4,$ff);
@@ -241,23 +246,23 @@ begin
       Wide[1]:='A';
       TestWords(@Wide,2);
     end;
-  Memory:=fpMMap(nil,8192,PROT_READ or PROT_WRITE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
+  Memory:=fpMMap(nil,2*GuardPageSize,PROT_READ or PROT_WRITE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
   Check(Memory<>Pointer(-1),'mmap');
   try
-    Check(fpMProtect(PByte(Memory)+4096,4096,PROT_NONE)=0,'mprotect');
+    Check(fpMProtect(PByte(Memory)+GuardPageSize,GuardPageSize,PROT_NONE)=0,'mprotect');
     State:=421;
     for I:=0 to 5000 do
       begin
         Count:=1+NextRandom(State) mod 128;
-        Source:=PByte(Memory)+4096-Count;
+        Source:=PByte(Memory)+GuardPageSize-Count;
         for J:=0 to Count-1 do PByte(Source)[J]:=Byte(NextRandom(State) shr 24);
         TestBytes(Source,Count);
         Count:=Count div 2;
-        Source:=PByte(Memory)+4096-2*Count;
+        Source:=PByte(Memory)+GuardPageSize-2*Count;
         TestWords(Source,Count);
       end;
   finally
-    Check(fpMunmap(Memory,8192)=0,'munmap');
+    Check(fpMunmap(Memory,2*GuardPageSize)=0,'munmap');
   end;
 end;
 

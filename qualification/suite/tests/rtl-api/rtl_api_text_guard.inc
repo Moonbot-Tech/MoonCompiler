@@ -1,16 +1,21 @@
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+function GuardPageSize: LongInt; cdecl; external 'c' name 'getpagesize';
+{$else}
+const GuardPageSize = 4096;
+{$endif}
 function GuardMap: PByte;
 {$ifdef MSWINDOWS}
 var OldProtect: DWORD;
 {$endif}
 begin
   {$ifdef MSWINDOWS}
-  Result := VirtualAlloc(nil,3*4096,MEM_RESERVE or MEM_COMMIT,PAGE_NOACCESS);
+  Result := VirtualAlloc(nil,3*GuardPageSize,MEM_RESERVE or MEM_COMMIT,PAGE_NOACCESS);
   Require(Result<>nil,'text guard allocation');
-  Require(VirtualProtect(Result+4096,4096,PAGE_READWRITE,OldProtect),'text guard middle page');
+  Require(VirtualProtect(Result+GuardPageSize,GuardPageSize,PAGE_READWRITE,OldProtect),'text guard middle page');
   {$else}
-  Result := fpMMap(nil,3*4096,PROT_NONE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
+  Result := fpMMap(nil,3*GuardPageSize,PROT_NONE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
   Require(Result<>Pointer(-1),'text guard allocation');
-  Require(fpMProtect(Result+4096,4096,PROT_READ or PROT_WRITE)=0,'text guard middle page');
+  Require(fpMProtect(Result+GuardPageSize,GuardPageSize,PROT_READ or PROT_WRITE)=0,'text guard middle page');
   {$endif}
 end;
 procedure ReleaseGuardMap(P: PByte);
@@ -18,7 +23,7 @@ begin
   {$ifdef MSWINDOWS}
   Require(VirtualFree(P,0,MEM_RELEASE),'text guard release');
   {$else}
-  Require(fpMUnmap(P,3*4096)=0,'text guard release');
+  Require(fpMUnmap(P,3*GuardPageSize)=0,'text guard release');
   {$endif}
 end;
 procedure GuardCompare;
@@ -34,8 +39,8 @@ begin
   try
     for N in Counts do
       for LengthB := N to N+1 do begin
-        PA := MapA+2*4096-N*2;
-        PB := MapB+2*4096-LengthB*2;
+        PA := MapA+2*GuardPageSize-N*2;
+        PB := MapB+2*GuardPageSize-LengthB*2;
         FillChar((PA-24)^,24,0);
         FillChar((PB-24)^,24,0);
         PSizeInt(PA-16)^ := -1;

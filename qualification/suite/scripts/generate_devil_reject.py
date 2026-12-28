@@ -106,7 +106,11 @@ end."""),
     ("asm-routine-ok", "accept", """
 function Echo(X: NativeInt): NativeInt; assembler;
 asm
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  mov x0, x0
+  {$else}
   MOV RAX, RCX
+  {$endif}
 end;
 
 begin

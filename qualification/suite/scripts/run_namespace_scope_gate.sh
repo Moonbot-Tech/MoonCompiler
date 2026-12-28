@@ -23,55 +23,55 @@ mkdir -p "$RUN"
 run_fixture() {
   local name=$1 option=$2 source_dir out mode log
   source_dir="$FIXTURES/$name"
-  out="$RUN/$name-${option,,}"
+  out="$RUN/$name-o${option#O}"
   mkdir -p "$out"
 
   for mode in clean reuse; do
-    log="$RUN/$name-${option,,}-$mode.compile.log"
+    log="$RUN/$name-o${option#O}-$mode.compile.log"
     if [[ "$mode" == clean ]]; then
       rebuild=(-B)
     else
       rebuild=()
     fi
     "$FPC" -n "@$CFG" -Mdelphi "-$option" -FN"ScopeX" \
-      "${rebuild[@]}" -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
+      ${rebuild[@]+"${rebuild[@]}"} -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
       "$source_dir/namespace_scope_$name.dpr" >"$log" 2>&1
-    "$out/namespace_scope_$name" >"$RUN/$name-${option,,}-$mode.run.log"
-    grep -q "NAMESPACE_SCOPE_${name^^}_PASS" \
-      "$RUN/$name-${option,,}-$mode.run.log"
+    "$out/namespace_scope_$name" >"$RUN/$name-o${option#O}-$mode.run.log"
+    grep -q "NAMESPACE_SCOPE_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_PASS" \
+      "$RUN/$name-o${option#O}-$mode.run.log"
   done
 }
 
 run_alias_case() {
   local option=$1 source_dir out mode log
   source_dir="$FIXTURES/alias_case"
-  out="$RUN/alias_case-${option,,}"
+  out="$RUN/alias_case-o${option#O}"
   mkdir -p "$out"
 
   for mode in clean reuse; do
-    log="$RUN/alias_case-${option,,}-$mode.compile.log"
+    log="$RUN/alias_case-o${option#O}-$mode.compile.log"
     if [[ "$mode" == clean ]]; then
       rebuild=(-B)
     else
       rebuild=()
     fi
     "$FPC" -n "@$CFG" -Mdelphi "-$option" -FNScopeX -UaFoo=Bar \
-      "${rebuild[@]}" -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
+      ${rebuild[@]+"${rebuild[@]}"} -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
       "$source_dir/namespace_scope_alias_case.dpr" >"$log" 2>&1
-    "$out/namespace_scope_alias_case" >"$RUN/alias_case-${option,,}-$mode.run.log"
+    "$out/namespace_scope_alias_case" >"$RUN/alias_case-o${option#O}-$mode.run.log"
     grep -qx NAMESPACE_SCOPE_ALIAS_CASE_PASS \
-      "$RUN/alias_case-${option,,}-$mode.run.log"
+      "$RUN/alias_case-o${option#O}-$mode.run.log"
   done
 }
 
 run_reverse_alias_case() {
   local option=$1 source_dir out mode log
   source_dir="$FIXTURES/reverse_alias"
-  out="$RUN/reverse_alias-${option,,}"
+  out="$RUN/reverse_alias-o${option#O}"
   mkdir -p "$out"
 
   for mode in clean reuse; do
-    log="$RUN/reverse_alias-${option,,}-$mode.compile.log"
+    log="$RUN/reverse_alias-o${option#O}-$mode.compile.log"
     if [[ "$mode" == clean ]]; then
       rebuild=(-B)
     else
@@ -79,12 +79,12 @@ run_reverse_alias_case() {
     fi
     "$FPC" -n "@$CFG" -Mdelphi "-$option" -FNScopeX \
       -UaScopeX.AliasTarget=AliasTarget \
-      "${rebuild[@]}" -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
+      ${rebuild[@]+"${rebuild[@]}"} -Fu"$source_dir" -Fu"$out" -FU"$out" -FE"$out" \
       "$source_dir/namespace_scope_reverse_alias.dpr" >"$log" 2>&1
     "$out/namespace_scope_reverse_alias" \
-      >"$RUN/reverse_alias-${option,,}-$mode.run.log"
+      >"$RUN/reverse_alias-o${option#O}-$mode.run.log"
     grep -qx NAMESPACE_SCOPE_REVERSE_ALIAS_PASS \
-      "$RUN/reverse_alias-${option,,}-$mode.run.log"
+      "$RUN/reverse_alias-o${option#O}-$mode.run.log"
   done
 }
 

@@ -23,9 +23,12 @@ PROFILE_GATE = ROOT / "qualification" / "build-driver" / "rtl_profile_gate.py"
 EXECUTABLE_GATES = {
     "win64_trailing_call_semantic": ROOT / "qualification" / "build-driver" / "pdata_tail_gate.py",
 }
-MM = ROOT / "runtime" / "mm" / "mormot.core.fpcx64mm.pas"
+MACOS_ARM64 = sys.platform == "darwin" and os.uname().machine == "arm64"
+SDK = Path(os.environ.get("MOONBOT_TOOLCHAIN", ROOT / "toolchain"))
+MM = (SDK if MACOS_ARM64 else ROOT) / "runtime" / "mm" / "mormot.core.fpcx64mm.pas"
 MARKER = re.compile(r"WriteLn\(\s*'([A-Z0-9_]*(?:PASS|OK))'")
-TARGET = re.compile(r"\{\s*%TARGET=(win64|linux)\s*\}", re.IGNORECASE)
+TARGET = re.compile(r"\{\s*%TARGET=(win64|linux|darwin)\s*\}", re.IGNORECASE)
+CALL = r"^\s*bl\b" if MACOS_ARM64 else r"^\s*call"
 FORBIDDEN_O3_ASM = {
     "collections_codegen": ("MOVENEXT", "GETCURRENT"),
 }
@@ -34,45 +37,45 @@ FORBIDDEN_O3_ASM = {
 # routine, with the operator lifecycle preserved at the call site.
 FORBIDDEN_O3_CALL_PATTERNS = {
     "inline_managed_locals_semantic": (
-        r"^\s*call[^\r\n]*_\$\$_USETAG\$ANSICHAR\s*$",
-        r"^\s*call[^\r\n]*_\$\$_USETRACKEDRECORD\s*$",
-        r"^\s*call[^\r\n]*_\$\$_USETRACKEDAGGREGATE\s*$",
+        CALL + r"[^\r\n]*_\$\$_USETAG\$ANSICHAR\s*$",
+        CALL + r"[^\r\n]*_\$\$_USETRACKEDRECORD\s*$",
+        CALL + r"[^\r\n]*_\$\$_USETRACKEDAGGREGATE\s*$",
     ),
 }
 REQUIRED_O3_CALL_PATTERNS = {
     "inline_managed_locals_semantic": (
-        r"^\s*call[^\r\n]*_\$\$_APPENDGLOBAL\$ANSICHAR\s*$",
+        CALL + r"[^\r\n]*_\$\$_APPENDGLOBAL\$ANSICHAR\s*$",
     ),
     "unicode_equality_codegen": (
-        r"^\s*call[^\r\n]*FPC_UNICODESTR_COMPARE_EQUAL_CONTENT",
+        CALL + r"[^\r\n]*FPC_UNICODESTR_COMPARE_EQUAL_CONTENT",
     ),
     # The unconditional post-call checker also passes the semantic oracle;
     # require the buffered entries so qualification covers the accepted path.
     "text_io_predicate_equivalence_semantic": (
-        r"^\s*call[^\r\n]*fpc_text_eof_checked\b",
-        r"^\s*call[^\r\n]*fpc_text_eoln_checked\b",
-        r"^\s*call[^\r\n]*fpc_text_seekeof_checked\b",
-        r"^\s*call[^\r\n]*fpc_text_seekeoln_checked\b",
+        CALL + r"[^\r\n]*fpc_text_eof_checked\b",
+        CALL + r"[^\r\n]*fpc_text_eoln_checked\b",
+        CALL + r"[^\r\n]*fpc_text_seekeof_checked\b",
+        CALL + r"[^\r\n]*fpc_text_seekeoln_checked\b",
     ),
 }
 FORBIDDEN_O3_CALL_PATTERNS.update({
     # Forwarding a fresh managed function result transfers an existing owner;
     # the borrowed-source safety gate must not restore a redundant assignment.
     "inline_fresh_managed_result_codegen": (
-        r"^\s*call[^\r\n]*FPC_DYNARRAY_ASSIGN",
+        CALL + r"[^\r\n]*FPC_DYNARRAY_ASSIGN",
     ),
     # x86-64 lowers the pointer and length fast paths into the caller; only
     # equal-length, distinct payloads reach the content-only helper.
     "unicode_equality_codegen": (
-        r"^\s*call[^\r\n]*FPC_UNICODESTR_COMPARE_EQUAL(?:\s|$)",
+        CALL + r"[^\r\n]*FPC_UNICODESTR_COMPARE_EQUAL(?:\s|$)",
     ),
     # Comparing an Ansi/UTF-8/Short/Wide string with an empty literal only
     # needs its length.  Promoting the non-empty operand to UnicodeString is
     # both unnecessary and, for a large RawByteString, an O(n) temporary.
     "string_empty_compare_semantic": (
-        r"^\s*call[^\r\n]*FPC_ANSISTR_TO_UNICODESTR",
-        r"^\s*call[^\r\n]*FPC_SHORTSTR_TO_UNICODESTR",
-        r"^\s*call[^\r\n]*FPC_WIDESTR_TO_UNICODESTR",
+        CALL + r"[^\r\n]*FPC_ANSISTR_TO_UNICODESTR",
+        CALL + r"[^\r\n]*FPC_SHORTSTR_TO_UNICODESTR",
+        CALL + r"[^\r\n]*FPC_WIDESTR_TO_UNICODESTR",
     ),
     # managed by-value parameters must not block inlining: the copy is
     # materialized with the callee's lifetime (journal 6, deep layer).
@@ -80,18 +83,25 @@ FORBIDDEN_O3_CALL_PATTERNS.update({
     # (..._$$_fin$NNNNNNNN) that buries the materialized copy - that
     # call is the contour working, not the inline failing
     "inline_managed_value_copy_semantic": (
-        r"^\s*call(?![^\r\n]*_fin\$)[^\r\n]*MODIFYRECBYVALUE",
-        r"^\s*call(?![^\r\n]*_fin\$)[^\r\n]*MODIFYSTRBYVALUE",
+        CALL + r"(?![^\r\n]*_fin\$)[^\r\n]*MODIFYRECBYVALUE",
+        CALL + r"(?![^\r\n]*_fin\$)[^\r\n]*MODIFYSTRBYVALUE",
     ),
     # A read-only const-reference helper over non-local storage is safe to
     # inline; the alias gate must not block it merely because the argument is
     # global.  A mutating helper with a value-ABI const scalar must likewise
     # stay inline after the caller snapshot has been materialized.
     "inline_const_alias_semantic": (
-        r"^\s*call[^\r\n]*SUMBIG",
-        r"^\s*call[^\r\n]*READSCALARAFTERWRITE",
+        CALL + r"[^\r\n]*SUMBIG",
+        CALL + r"[^\r\n]*READSCALARAFTERWRITE",
     ),
 })
+if MACOS_ARM64:
+    # nadd.pas inlines the fast path only for x86-64. ARM calls the full helper.
+    FORBIDDEN_O3_CALL_PATTERNS.pop("unicode_equality_codegen")
+    REQUIRED_O3_CALL_PATTERNS["unicode_equality_codegen"] = (
+        CALL + r"\s+_?FPC_UNICODESTR_COMPARE_EQUAL(?:\s|$)",
+    )
+
 SOURCE_OPTIONS = {
     "dictionary_factory_cache_semantic": ("-dENABLE_METHODS_WITH_TEnumerableWithPointers",),
     "variant_cardinal_semantic": (
@@ -106,12 +116,12 @@ CURRENT_TREE_UNIT_DIRS = {
     "conversion_api_semantic": (
         ROOT / "packages" / "rtl-objpas" / "src" / "inc",
         ROOT / "packages" / "rtl-objpas" / "src" / ("win" if os.name == "nt" else "unix"),
-        ROOT / "packages" / "rtl-objpas" / "src" / "x86_64",
+        ROOT / "packages" / "rtl-objpas" / "src" / ("aarch64" if MACOS_ARM64 else "x86_64"),
     ),
     "variant_unicode_semantic": (
         ROOT / "packages" / "rtl-objpas" / "src" / "inc",
         ROOT / "packages" / "rtl-objpas" / "src" / ("win" if os.name == "nt" else "unix"),
-        ROOT / "packages" / "rtl-objpas" / "src" / "x86_64",
+        ROOT / "packages" / "rtl-objpas" / "src" / ("aarch64" if MACOS_ARM64 else "x86_64"),
     ),
     # Cardinal conversion spans the System operator and the rtl-objpas
     # Variant manager.  Compile the latter from the current tree so a stale
@@ -201,6 +211,14 @@ CURRENT_TREE_UNIT_FILES = {
         ROOT / "packages" / "rtl-objpas" / "src" / "inc" / "strutils.pp",
     ),
 }
+if MACOS_ARM64:
+    # Rebuild the consumer of the newly compiled monitor in the same unit directory.
+    for case in ("monitor_semantic", "monitor_wait_contract_semantic", "monitor_data_publication_semantic"):
+        CURRENT_TREE_UNIT_FILES[case] = (
+            ROOT / "packages/rtl-objpas/src/inc/fpmonitor.pp",
+            *CURRENT_TREE_UNIT_FILES["lightweight_mrew_semantic"],
+        )
+
 PPU_ONLY_UNITS = {
     "managed_result_ppu_semantic": ("semtrack", "semmopreload"),
     "ordinal_evaluation_semantic": ("semordinaleval",),
@@ -295,13 +313,16 @@ def toolchain() -> tuple[Path, Path, list[str], str]:
             ["-Px86_64", "-Tlinux", "-dPOSIX"],
             "",
         )
-    raise RuntimeError("RTL qualification supports only Win64 and Linux x86-64")
+    if MACOS_ARM64:
+        return SDK / "bin/fpc", SDK / "etc/moon-base.cfg", ["-dPOSIX", "-dNOPATCHRTL"], ""
+    raise RuntimeError("RTL qualification requires Win64, Linux x86-64 or macOS ARM64")
 
 
 def execute(command: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
         cwd=cwd,
+        env=dict(os.environ, TMPDIR=str(cwd)) if MACOS_ARM64 else None,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -334,7 +355,7 @@ def main() -> int:
     for required in (compiler, config, MM):
         if not required.is_file():
             raise RuntimeError(f"required product file is missing: {required}")
-    if os.name != "nt":
+    if sys.platform == "linux":
         # RTTI Invoke links libffi on Linux (System.JSON.Serializers uses
         # ffi.manager); ld needs the unversioned libffi.so of libffi-dev.
         libffi = execute(["gcc", "-print-file-name=libffi.so"]).stdout.strip()
@@ -344,20 +365,34 @@ def main() -> int:
                 "(Debian/Ubuntu: apt-get install libffi-dev)"
             )
 
-    profile_command = [sys.executable, str(PROFILE_GATE)]
-    if selected_toolchain := os.environ.get("MOONBOT_TOOLCHAIN"):
-        profile_command += ["--toolchain", selected_toolchain]
-    profile = execute(profile_command)
-    if profile.returncode != 0:
-        print(profile.stdout, file=sys.stderr)
-        raise RuntimeError("RTL profile gate failed")
-    print(profile.stdout, end="")
+    if MACOS_ARM64:
+        # The x86 object comparison gate uses the Linux build tree and binutils.
+        profile = (SDK / "profile.txt").read_text().splitlines()
+        options, = [line for line in (ROOT / "scripts/rtl-profile.txt").read_text().splitlines() if line.startswith("-O")]
+        if "platform=aarch64-darwin" not in profile or f"rtl_options={options}" not in profile:
+            raise RuntimeError("macOS SDK profile does not match the source tree")
+    else:
+        profile_command = [sys.executable, str(PROFILE_GATE)]
+        if selected_toolchain := os.environ.get("MOONBOT_TOOLCHAIN"):
+            profile_command += ["--toolchain", selected_toolchain]
+        profile = execute(profile_command)
+        if profile.returncode != 0:
+            print(profile.stdout, file=sys.stderr)
+            raise RuntimeError("RTL profile gate failed")
+        print(profile.stdout, end="")
 
     sources = sorted(SEMANTIC.glob("*.dpr"))
     if args.only:
         selected = re.compile(args.only)
         sources = [source for source in sources if selected.search(source.stem)]
-    host_target = "win64" if os.name == "nt" else "linux"
+    host_target = "win64" if os.name == "nt" else sys.platform
+    if MACOS_ARM64:
+        x86 = {"asm_byref_width_semantic", "asm_delphi_operands_semantic", "cpu_cmpxchg16b_semantic",
+               "hasher_asm_semantic", "delphi_implicit_asm_frame_semantic"}
+        for source in sources:
+            if source.stem in x86:
+                print("X86_ONLY", source.name)
+        sources = [source for source in sources if source.stem not in x86]
     sources = [
         source
         for source in sources
@@ -416,7 +451,7 @@ def main() -> int:
                 f"@{config}",
                 *LANGUAGE,
                 *target,
-                "-Rintel",
+                *([] if MACOS_ARM64 else ["-Rintel"]),
                 *rebuild,
                 "-dMOONBOT_MM_PROFILE_REQUIRED",
                 "-dFPCMM_BOOSTER",
@@ -502,7 +537,7 @@ def main() -> int:
                 leftovers = [
                     name for name in FORBIDDEN_O3_ASM.get(source.stem, ())
                     if re.search(
-                        rf"^\s*call[^\r\n]*{name}",
+                        CALL + rf"[^\r\n]*{name}",
                         asm_text,
                         re.IGNORECASE | re.MULTILINE,
                     )

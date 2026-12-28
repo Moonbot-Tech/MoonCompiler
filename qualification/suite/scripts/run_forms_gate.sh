@@ -12,6 +12,10 @@ FPC=$(realpath "$1")
 CFG=$(realpath "$2")
 RUN="$ROOT/results/runs/$3/forms"
 SUMMARY_ORACLE="$ROOT/tests/mega/forms_expected.tsv"
+if [[ $(uname -sm) == "Darwin arm64" ]]; then
+  # Extended has the same precision as Double on both targets.
+  SUMMARY_ORACLE="$ROOT/tests/mega/forms_expected_win64.tsv"
+fi
 SEEDS=(1 2 3 7885642623054963745 11400714819323198485 18446744073709551615)
 EXPECTED_COMMON=(
   fb1-nan-not-ge
@@ -32,7 +36,7 @@ EXPECTED_OMNI=()
 }
 mkdir -p "$RUN"
 printf '%s\n' "${EXPECTED_COMMON[@]}" | sort -u >"$RUN/expected-mega_forms.txt"
-printf '%s\n' "${EXPECTED_COMMON[@]}" "${EXPECTED_OMNI[@]}" | sort -u \
+printf '%s\n' "${EXPECTED_COMMON[@]}" ${EXPECTED_OMNI[@]+"${EXPECTED_OMNI[@]}"} | sort -u \
   >"$RUN/expected-omni_forms.txt"
 
 normalize_terminal() {
@@ -88,19 +92,19 @@ validate_run() {
 run_program() {
   local name=$1 source=$2 option out seed log rc
   for option in O2 O3; do
-    out="$RUN/$name-${option,,}"
+    out="$RUN/$name-o${option#O}"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" -Mdelphi "-$option" -dHAS_INLINEVAR \
     -dTRY_OLEVARIANT_UTF8 -dTRY_VARIANT_RESERVED_MEMBER \
       -dTRY_VARIANT_DISTINCT_ORDINAL \
       -dTRY_DELPHI_EQUALITY_COMPARER \
       -FU"$out" -FE"$out" -o"$out/$name" "$ROOT/$source" \
-      >"$RUN/$name-${option,,}.compile.log" 2>&1
+      >"$RUN/$name-o${option#O}.compile.log" 2>&1
     if [[ $name == mega_forms ]]; then
       python3 "$ROOT/scripts/check_atomic_forms.py" "$FPC" "$out/mega_forms.o"
     fi
     for seed in "${SEEDS[@]}"; do
-      log="$RUN/$name-${option,,}.seed-$seed.log"
+      log="$RUN/$name-o${option#O}.seed-$seed.log"
       set +e
       timeout 180 "$out/$name" "$seed" >"$log" 2>&1
       rc=$?
@@ -116,7 +120,7 @@ run_public_rtti_known_repro() {
   expected="$RUN/rtti-public-method.expected"
   printf '%s\n' 'METHOD=1' 'CODE=1' 'CALLED=1' >"$expected"
   for option in O2 O3; do
-    out="$RUN/rtti-public-method-${option,,}"
+    out="$RUN/rtti-public-method-o${option#O}"
     mkdir -p "$out"
     "$FPC" -n "@$CFG" -Mdelphi -B "-$option" \
       -FU"$out" -FE"$out" \
@@ -131,7 +135,11 @@ run_public_rtti_known_repro() {
 run_program omni_forms tests/mega/omni/omni_forms.dpr
 run_program mega_forms tests/mega/integrated-001/mega_forms.dpr
 UNWIND="$ROOT/../performance/tools/unwind_frames.py"
-python3 -B "$UNWIND" --jobs 2 "$RUN/mega_forms-o2/mega_forms.o" "$RUN/mega_forms-o3/mega_forms.o"
+if [[ $(uname -sm) == "Darwin arm64" ]]; then
+  echo "X86_ONLY unwind_frames.py (ELF/COFF)"
+else
+  python3 -B "$UNWIND" --jobs 2 "$RUN/mega_forms-o2/mega_forms.o" "$RUN/mega_forms-o3/mega_forms.o"
+fi
 run_public_rtti_known_repro
 python3 -B "$ROOT/tests/mega/computation/run.py" "$FPC" "$CFG" "$RUN/computation"
 
