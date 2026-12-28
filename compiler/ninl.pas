@@ -6751,6 +6751,9 @@ implementation
            in_finalize_x,in_new_x,in_dispose_x,in_exit,in_copy_x,in_initialize_x,in_leave,in_cycle,
            in_and_assign_x_y,in_or_assign_x_y,in_xor_assign_x_y,in_sar_assign_x_y,in_shl_assign_x_y,
            in_shr_assign_x_y,in_rol_assign_x_y,in_ror_assign_x_y,in_neg_assign_x,in_not_assign_x]) or
+{$ifdef aarch64}
+          (inlinenumber=in_a64_acquire_ref) or
+{$endif}
           (inlinenumber=in_volatile_x) or
           (inlinenumber=in_atomic_inc) or
           (inlinenumber=in_atomic_dec) or

@@ -50,6 +50,9 @@ unit optloop;
     uses
       cclasses,cutils,compinnr,cdynset,
       globtype,globals,constexp,
+{$ifdef aarch64}
+      systems,
+{$endif}
 {$ifdef i386}
       cpuinfo,
 {$endif i386}
@@ -4528,12 +4531,20 @@ unit optloop;
       end;
 
 
-    function mark_outlined_finally_in_loop(var n : tnode;arg : pointer) : foreachnoderesult;
+    function mark_guarded_fields_in_loop(var n : tnode;arg : pointer) : foreachnoderesult;
       var
         body : tnode;
         known : boolean;
       begin
         result:=fen_false;
+{$ifdef aarch64}
+        { A loop may re-enter the guarded statement after a caught exception.
+          Darwin longjmp restores the saved registers, including any promoted
+          fields. Keep the guarded accesses in the frame in that case. }
+        if (target_info.system=system_aarch64_darwin) and
+           (n.nodetype in [tryexceptn,tryfinallyn]) then
+          mark_fields_observed_in(tbinarynode(n).left,tlinkedlist(arg),nil,false);
+{$endif}
         if n.nodetype<>tryfinallyn then
           exit;
         body:=outlined_finally_body(n,known);
@@ -4718,7 +4729,7 @@ unit optloop;
           mark_all_fields_observed(fields)
         else
           begin
-            foreachnodestatic(loop,@mark_outlined_finally_in_loop,fields);
+            foreachnodestatic(loop,@mark_guarded_fields_in_loop,fields);
             enclosing.fields:=fields;
             enclosing.loop:=loop;
             enclosing.root:=root;

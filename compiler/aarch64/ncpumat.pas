@@ -69,7 +69,10 @@ implementation
     function taarch64moddivnode.pass_1: tnode;
       begin
         result:=inherited pass_1;
-        if not assigned(result) and not(node_not_zero(right)) then
+        if not assigned(result) and
+           (not node_not_zero(right) or
+            ((target_info.system=system_aarch64_darwin) and (right.nodetype<>ordconstn) and
+             is_signed(left.resultdef))) then
           include(current_procinfo.flags,pi_do_call);
       end;
 
@@ -85,7 +88,6 @@ implementation
          largerresreg,
          resultreg  : tregister;
          hl         : tasmlabel;
-         overflowloc: tlocation;
          power      : longint;
          opsize     : tcgsize;
 
@@ -165,28 +167,37 @@ implementation
          end;
 
        procedure genOverflowCheck;
+         var
+           done: TAsmLabel;
          begin
-           { in case of overflow checking, also check for low(int64) div (-1)
-             (no hardware support for this either) }
-           if (cs_check_overflow in current_settings.localswitches) and
-              is_signed(left.resultdef) and
-              ((right.nodetype<>ordconstn) or
-               (tordconstnode(right).value=-1)) then
+           if not is_signed(left.resultdef) or
+              (not(cs_check_overflow in current_settings.localswitches) and
+               ((target_info.system<>system_aarch64_darwin) or (right.nodetype=ordconstn))) then
+             exit;
+           if right.nodetype=ordconstn then
              begin
-               { num=ffff... and div=8000... <=>
-                 num xor not(div xor 8000...) = 0
-                 (and we have the "eon" operation, which performs "xor not(...)" }
-               tmpreg:=hlcg.getintregister(current_asmdata.CurrAsmList,left.resultdef);
-               hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_XOR,left.resultdef,low(int64),numerator,tmpreg);
-               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_EON,
-                 tmpreg,numerator,tmpreg));
-               current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,tmpreg,0));
-               { now the zero/equal flag is set in case we divided low(int64) by
-                 (-1) }
-               location_reset(overflowloc,LOC_FLAGS,OS_NO);
-               overflowloc.resflags:=F_EQ;
-               cg.g_overflowcheck_loc(current_asmdata.CurrAsmList,location,resultdef,overflowloc);
+               if tordconstnode(right).value<>-1 then
+                 exit;
+               { NEGS already set V for the only overflowing numerator. }
+             end
+           else
+             begin
+               { SDIV never sets flags. Only Low(T) div -1 overflows.
+                 Subtracting one sets V precisely for Low(T), in either width. }
+               current_asmdata.getjumplabel(done);
+               current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMN,divider,1));
+               current_asmdata.CurrAsmList.concat(taicpu.op_cond_sym(A_B,C_NE,done));
+               cg.a_reg_alloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+               current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,numerator,1));
              end;
+           { A variable signed divisor on Darwin must honour the same trap
+             as IDIV even with ordinary arithmetic overflow checks disabled. }
+           if right.nodetype=ordconstn then
+             current_asmdata.getjumplabel(done);
+           current_asmdata.CurrAsmList.concat(taicpu.op_cond_sym(A_B,C_VC,done));
+           cg.a_call_name(current_asmdata.CurrAsmList,'FPC_OVERFLOW',false);
+           cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+           cg.a_label(current_asmdata.CurrAsmList,done);
          end;
 
       begin
@@ -284,7 +295,7 @@ implementation
                           begin
                             largerresreg := newreg(getregtype(resultreg), getsupreg(resultreg), R_SUBWHOLE);
                             largernumreg := newreg(getregtype(numerator), getsupreg(numerator), R_SUBWHOLE);
-                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_MUL,largerresreg,largerresreg,largernumreg));
+                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SMULL,largerresreg,resultreg,numerator));
                             expandword := True; { Merge the shift operation with something below }
                           end;
 
@@ -355,8 +366,7 @@ implementation
                     else
                       begin
                         largerresreg := newreg(getregtype(resultreg), getsupreg(resultreg), R_SUBWHOLE);
-                        largernumreg := newreg(getregtype(numerator), getsupreg(numerator), R_SUBWHOLE);
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_MUL,largerresreg,largerresreg,largernumreg));
+                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_UMULL,largerresreg,resultreg,numerator));
                         expandword := True; { Try to merge the shift operation with something below }
                       end;
 

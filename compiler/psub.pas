@@ -2101,6 +2101,14 @@ implementation
         new(procdef.inlininginfo);
         procdef.inlininginfo^.code:=code.getcopy;
         procdef.inlininginfo^.flags:=flags;
+{$ifdef aarch64}
+        { Explicit inline bodies may be exported before pass_1 marks the
+          exception regions. SJLJ restores registers to their entry values:
+          caller temps visible to an inline handler need a memory home. }
+        if (target_info.system=system_aarch64_darwin) and
+           has_node_of_type(code,[tryexceptn,tryfinallyn]) then
+          include(procdef.inlininginfo^.flags,pi_uses_exceptions);
+{$endif}
         { The blocknode needs to set an exit label }
         if procdef.inlininginfo^.code.nodetype=blockn then
           include(procdef.inlininginfo^.code.flags,nf_block_with_exit);

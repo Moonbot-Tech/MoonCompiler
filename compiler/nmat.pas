@@ -1125,7 +1125,8 @@ implementation
         result:=nil;
         targetshift:=forinline or
           ((m_delphi in current_settings.modeswitches) and
-           (target_info.cpu in [cpu_i386,cpu_x86_64]));
+           ({$ifdef aarch64}(target_info.system=system_aarch64_darwin) or {$endif}
+            (target_info.cpu in [cpu_i386,cpu_x86_64])));
         { constant folding }
         if is_constintnode(right) then
           begin

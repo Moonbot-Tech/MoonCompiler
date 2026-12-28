@@ -270,7 +270,8 @@ Implementation
          not(MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg))) or
          (MatchInstruction(hp1, [A_CMP,A_CMN], [C_None], [PF_None]) and
          (taicpu(hp1).ops=2) and
-         MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg))
+         MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
+         not MatchOperand(taicpu(hp1).oper[0]^, taicpu(p).oper[0]^.reg))
         ) and
         RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
         { reg1 must not be modified in between }
@@ -893,6 +894,11 @@ Implementation
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
+{$ifdef AARCH64}
+                { The replacement writes the final destination at p. Its
+                  previous value may be live until the second extension. }
+                not RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1) and
+{$endif AARCH64}
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxth2Uxtb done', p);
@@ -915,6 +921,11 @@ Implementation
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
+{$ifdef AARCH64}
+                { The replacement writes the final destination at p. Its
+                  previous value may be live until the second extension. }
+                not RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1) and
+{$endif AARCH64}
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxtb2Uxtb done', p);
@@ -1098,6 +1109,11 @@ Implementation
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
+{$ifdef AARCH64}
+                { The replacement writes the final destination at p. Its
+                  previous value may be live until the second extension. }
+                not RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1) and
+{$endif AARCH64}
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxth2Sxtb done', p);
@@ -1120,6 +1136,11 @@ Implementation
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
+{$ifdef AARCH64}
+                { The replacement writes the final destination at p. Its
+                  previous value may be live until the second extension. }
+                not RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1) and
+{$endif AARCH64}
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxtb2Sxtb done', p);
@@ -1140,7 +1161,11 @@ Implementation
               else if MatchInstruction(hp1, A_AND, [C_None], [PF_None]) and
                 (taicpu(hp1).ops=3) and
                 (taicpu(hp1).oper[2]^.typ=top_const) and
+{$ifdef AARCH64}
+                (taicpu(hp1).oper[2]^.val=$FF) and
+{$else}
                 ((taicpu(hp1).oper[2]^.val and $FF)=$FF) and
+{$endif}
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
@@ -1262,7 +1287,11 @@ Implementation
                 MatchInstruction(hp1, A_AND, [C_None], [PF_None]) and
                 (taicpu(hp1).ops=3) and
                 (taicpu(hp1).oper[2]^.typ=top_const) and
+{$ifdef AARCH64}
+                (taicpu(hp1).oper[2]^.val=$FFFF) and
+{$else}
                 ((taicpu(hp1).oper[2]^.val and $FFFF)=$FFFF) and
+{$endif}
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
@@ -2241,7 +2270,13 @@ Implementation
                                               begin
 
                                                 { See if we can merge 4 bytes at once (this benefits ARM mostly, but provides a speed boost for AArch64 too) }
-                                                if GetNextInstruction(hp1_second, hp2) and
+                                                if
+{$ifdef AARCH64}
+                                                  { ThisRef points at the second byte. The wider STR
+                                                    needs a word-aligned scaled offset. }
+                                                  ((ThisRef.offset and 3)=1) and
+{$endif AARCH64}
+                                                  GetNextInstruction(hp1_second, hp2) and
                                                   (
 {$ifdef ARM}
                                                     MatchInstruction(hp2, A_MOVW, [taicpu(p).condition], []) or

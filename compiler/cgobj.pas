@@ -845,10 +845,10 @@ implementation
 {$if not(defined(i386)) and not(defined(i8086)) and not(defined(avr))}
         if uses_registers(R_FPUREGISTER) then
           alloccpuregisters(list,R_FPUREGISTER,paramanager.get_volatile_registers_fpu(pocall_default));
-{$ifdef cpumm}
+{$if defined(cpumm) or defined(aarch64)}
         if needs_mm_for_call(pocall_default) then
           alloccpuregisters(list,R_MMREGISTER,paramanager.get_volatile_registers_mm(pocall_default));
-{$endif cpumm}
+{$endif}
 {$endif not(defined(i386)) and not(defined(i8086)) and not(defined(avr))}
       end;
 
@@ -870,10 +870,10 @@ implementation
 {$if not(defined(i386)) and not(defined(i8086)) and not(defined(avr))}
         if uses_registers(R_FPUREGISTER) then
           dealloccpuregisters(list,R_FPUREGISTER,paramanager.get_volatile_registers_fpu(pocall_default));
-{$ifdef cpumm}
+{$if defined(cpumm) or defined(aarch64)}
         if uses_registers(R_MMREGISTER) then
           dealloccpuregisters(list,R_MMREGISTER,paramanager.get_volatile_registers_mm(pocall_default));
-{$endif cpumm}
+{$endif}
 {$endif not(defined(i386)) and not(defined(i8086)) and not(defined(avr))}
       end;
 

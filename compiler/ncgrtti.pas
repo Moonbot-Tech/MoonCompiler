@@ -1014,6 +1014,19 @@ implementation
       end;
 
 
+    procedure emit_table_count(tcb:ttai_typedconstbuilder;count:longint);
+      begin
+{$ifdef aarch64}
+        { Empty tables have no pointer field to enforce the alignment required
+          by Darwin TypInfo. Emit a zero Word plus its six padding bytes. }
+        if (target_info.system=system_aarch64_darwin) and (count=0) then
+          tcb.emit_ord_const(0,u64inttype)
+        else
+{$endif}
+          tcb.emit_ord_const(count,u16inttype);
+      end;
+
+
     procedure TRTTIWriter.write_extended_method_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;packrecords:longint);
       var
         methodcount,
@@ -1040,7 +1053,7 @@ implementation
           targetinfos[target_info.system]^.alignment.recordalignmin);
         { emit method count }
         maybe_add_comment(tcb,'RTTI Method table: method count');
-        tcb.emit_ord_const(methodcount,u16inttype);
+        emit_table_count(tcb,methodcount);
         { emit method entries (array) }
         if methodcount>0 then
           write_methods(tcb,def.symtable,true,def.rtti_visibilities_for_option(ro_methods));
@@ -1139,7 +1152,7 @@ implementation
         }
         tcb.begin_anonymous_record(internaltypeprefixName[itp_extended_rtti_table]+tostr(total),packrecords,min(reqalign,SizeOf(PInt)),targetinfos[target_info.system]^.alignment.recordalignmin);
         maybe_add_comment(tcb,'RTTI: Extended Field count');
-        tcb.emit_ord_const(total,u16inttype);
+        emit_table_count(tcb,total);
         for i := 0 to list.count-1 do
           begin
             fldsym:=tfieldvarsym(list[i]);
@@ -1538,7 +1551,7 @@ implementation
           maybe_add_comment(tcb,'RTTI: Extended property data: Property count')
         else
           maybe_add_comment(tcb,'RTTI: Legacy property data: Property count');
-        tcb.emit_ord_const(properties_count(st),u16inttype);
+        emit_table_count(tcb,properties_count(st));
         for i:=0 to st.SymList.Count-1 do
           begin
             sym:=tsym(st.SymList[i]);

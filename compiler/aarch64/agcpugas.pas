@@ -45,6 +45,7 @@ unit agcpugas;
       end;
 
       TAArch64AppleAssembler=class(TAppleGNUassembler)
+        procedure WriteExtraFooter; override;
         constructor CreateWithWriter(info: pasminfo; wr: TExternalAssemblerOutputFile; freewriter, smart: boolean); override;
         function MakeCmdLine: TCmdStr; override;
       end;
@@ -172,6 +173,28 @@ unit agcpugas;
       begin
         inherited;
         InstrWriter := TAArch64InstrWriter.create(self);
+      end;
+
+
+    procedure TAArch64AppleAssembler.WriteExtraFooter;
+      var
+        i: longint;
+        sym: TAsmSymbol;
+      begin
+        inherited WriteExtraFooter;
+        { Generic specializations with the same semantic key can be emitted
+          by several units. Let Mach-O coalesce the definitions, not imports. }
+        if target_info.system=system_aarch64_darwin then
+          for i:=0 to current_asmdata.asmsymboldict.count-1 do
+            begin
+              sym:=TAsmSymbol(current_asmdata.asmsymboldict[i]);
+              { Match the canonical *owner* from make_mangledname. A
+                specialized parameter in an ordinary signature also contains
+                '$MGS' followed by a hash and must not weaken that symbol. }
+              if (sym.bind in [AB_GLOBAL,AB_PRIVATE_EXTERN]) and
+                 ((pos('$MGS$_$',sym.name)>0) or (pos('$$MGS_$$_',sym.name)>0)) then
+                writer.AsmWriteLn(#9'.weak_definition '+sym.name);
+            end;
       end;
 
 

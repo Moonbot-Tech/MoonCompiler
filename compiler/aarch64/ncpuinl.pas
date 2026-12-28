@@ -62,12 +62,12 @@ interface
 implementation
 
     uses
-      globtype,verbose,globals,
+      globtype,verbose,globals,systems,
       compinnr,
       cpuinfo, defutil,symdef,aasmbase,aasmdata,aasmcpu,
       cgbase,cgutils,pass_1,pass_2,
       procinfo,
-      ncal,nutils,
+      ncal,nutils,htypechk,
       cpubase,ncgutil,cgobj,cgcpu,hlcgobj;
 
 {*****************************************************************************
@@ -78,6 +78,12 @@ implementation
        begin
          Result:=nil;
          case inlinenumber of
+           in_a64_acquire_ref:
+             begin
+               CheckParameters(1);
+               resultdef:=left.resultdef;
+               make_not_regable(left,[ra_addr_regable,ra_addr_taken]);
+             end;
            in_a64_yield:
              resultdef:=voidtype;
            else
@@ -90,6 +96,8 @@ implementation
       begin
         Result:=nil;
         case inlinenumber of
+          in_a64_acquire_ref:
+            expectloc:=LOC_REGISTER;
           in_a64_yield:
             begin
               expectloc:=LOC_VOID;
@@ -102,8 +110,25 @@ implementation
 
 
      procedure taarch64inlinenode.pass_generate_code_cpu;
+       var
+         ref: treference;
+         r: tregister;
        begin
          case inlinenumber of
+           in_a64_acquire_ref:
+             begin
+               { Only the private System overloads use this intrinsic. LDAR
+                 needs the address in a register, including any field offset. }
+               secondpass(left);
+               if not (left.location.loc in [LOC_REFERENCE,LOC_CREFERENCE]) then
+                 internalerror(2026122801);
+               r:=cg.getintregister(current_asmdata.CurrAsmList,OS_ADDR);
+               cg.a_loadaddr_ref_reg(current_asmdata.CurrAsmList,left.location.reference,r);
+               reference_reset_base(ref,r,0,left.location.reference.temppos,left.location.reference.alignment,[vol_read]);
+               location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+               location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
+               current_asmdata.CurrAsmList.concat(taicpu.op_reg_ref(A_LDAR,location.register,ref));
+             end;
            in_a64_yield:
              current_asmdata.CurrAsmList.concat(taicpu.op_none(A_YIELD));
            else
@@ -246,6 +271,32 @@ implementation
       end;
 
 
+    { Masked invalid conversions on Darwin follow the product's Int64
+      convention. FCVTZS produces zero for NaN or saturates. No Single or
+      Double can represent High(Int64), so V on result+1 identifies positive
+      saturation. An unordered FCMP forces V in the conditional compare. }
+    procedure convert_real_to_int64(src,dst: tregister);
+      var
+        invalid: tregister;
+        check: taicpu;
+      begin
+        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_FCVTZS,dst,src));
+        if target_info.system<>system_aarch64_darwin then
+          exit;
+        invalid:=cg.getintregister(current_asmdata.CurrAsmList,OS_64);
+        cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_64,low(int64),invalid);
+        cg.a_reg_alloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_FCMP,src,src));
+        check:=taicpu.op_reg_const(A_CCMN,dst,1);
+        check.ops:=4;
+        check.loadconst(2,1);
+        check.loadconditioncode(3,C_VC);
+        current_asmdata.CurrAsmList.concat(check);
+        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_cond(A_CSEL,dst,dst,invalid,C_VC));
+        cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+      end;
+
+
     procedure taarch64inlinenode.second_round_real;
       var
         hreg: tregister;
@@ -259,7 +310,7 @@ implementation
         current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_FRINTX,hreg,left.location.register));
         { convert to signed integer rounding towards zero (there's no "round to
           integer using current rounding mode") }
-        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_FCVTZS,location.register,hreg));
+        convert_real_to_int64(hreg,location.register);
         cg.maybe_check_for_fpu_exception(current_asmdata.CurrAsmList);
       end;
 
@@ -271,7 +322,7 @@ implementation
         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
         location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
         { convert to signed integer rounding towards zero }
-        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_FCVTZS,location.register,left.location.register));
+        convert_real_to_int64(left.location.register,location.register);
       end;
 
 

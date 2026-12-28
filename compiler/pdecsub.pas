@@ -2365,7 +2365,13 @@ begin
     end;
   pt:=comp_expr([ef_accept_equal]);
   { message is 1-character long }
-  if is_constcharnode(pt) then
+  if is_constcharnode(pt)
+{$ifdef aarch64}
+     or ((target_info.system=system_aarch64_darwin) and
+         is_objc_class_or_protocol(tprocdef(pd).struct) and is_constwidecharnode(pt) and
+         (tordconstnode(pt).value.uvalue<=127))
+{$endif}
+     then
     begin
       include(pd.procoptions,po_msgstr);
       tprocdef(pd).messageinf.str:=stringdup(chr(byte(tordconstnode(pt).value.uvalue and $FF)));

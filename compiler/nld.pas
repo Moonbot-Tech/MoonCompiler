@@ -1290,7 +1290,7 @@ implementation
                 ttypeconvnode(n).retains_value_location do
             n:=ttypeconvnode(n).left;
           result:=
-            (target_info.system in [system_x86_64_win64,system_x86_64_linux]) and
+            (target_info.system in [system_x86_64_win64,system_x86_64_linux{$ifdef aarch64},system_aarch64_darwin{$endif}]) and
             assigned(n) and
             (n.nodetype=loadn) and
             (tloadnode(n).symtableentry.typ=staticvarsym) and
@@ -1397,7 +1397,7 @@ implementation
            resulttemp:=tempreturnfromcall(false);
            weakresult:=assigned(resulttemp) and has_weak_fields(left.resultdef);
            if assigned(resulttemp) and (weakresult or has_custom_value_lifetime(left.resultdef)) and
-              (target_info.system in [system_x86_64_win64,system_x86_64_linux]) then
+              (target_info.system in [system_x86_64_win64,system_x86_64_linux{$ifdef aarch64},system_aarch64_darwin{$endif}]) then
              begin
                result:=consume_result_temp(resulttemp,weakresult);
                firstpass(result);

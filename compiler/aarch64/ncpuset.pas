@@ -187,7 +187,7 @@ implementation
 
     procedure taarch64casenode.genjumptable(hp: pcaselabel; min_, max_: int64);
       var
-        last: TConstExprInt;
+        emitted: qword;
         tablelabel: TAsmLabel;
         basereg,indexreg,jumpreg: TRegister;
         href: TReference;
@@ -197,30 +197,31 @@ implementation
 
       procedure genitem(list:TAsmList;t : pcaselabel);
         var
-          i : int64;
+          firstslot, lastslot: qword;
         begin
           if assigned(t^.less) then
             genitem(list,t^.less);
-          { fill possible hole }
-          i:=last.svalue+1;
-          while i<=t^._low.svalue-1 do
+          { Count slots from the base, never increment High(Int64) or High(QWord). }
+          {$push}{$q-}{$r-}
+          firstslot:=qword(t^._low.svalue)-qword(min_);
+          lastslot:=qword(t^._high.svalue)-qword(min_);
+          {$pop}
+          while emitted<firstslot do
             begin
               if target_info.system=system_aarch64_win64 then
                 list.concat(Tai_const.Create_sym(elselabel))
               else
                 list.concat(Tai_const.Create_rel_sym(jtitemconsttype,tablelabel,elselabel));
-              inc(i);
+              inc(emitted);
             end;
-          i:=t^._low.svalue;
-          while i<=t^._high.svalue do
+          while emitted<=lastslot do
             begin
               if target_info.system=system_aarch64_win64 then
                 list.concat(Tai_const.Create_sym(blocklabel(t^.blockid)))
               else
                 list.concat(Tai_const.Create_rel_sym(jtitemconsttype,tablelabel,blocklabel(t^.blockid)));
-              inc(i);
+              inc(emitted);
             end;
-          last:=t^._high;
           if assigned(t^.greater) then
             genitem(list,t^.greater);
         end;
@@ -232,7 +233,7 @@ implementation
           { see https://gmplib.org/list-archives/gmp-bugs/2012-December/002836.html }
           jtitemconsttype:=aitconst_darwin_dwarf_delta32;
 
-        last:=min_;
+        emitted:=0;
         opcgsize:=def_cgsize(opsize);
         { a <= x <= b <-> unsigned(x-a) <= (b-a) }
         cg.a_op_const_reg(current_asmdata.CurrAsmList,OP_SUB,opcgsize,aint(min_),hregister);
@@ -240,7 +241,7 @@ implementation
           begin
              { case expr greater than max_ => goto elselabel }
              cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opcgsize,OC_A,aint(max_)-aint(min_),hregister,elselabel);
-             min_:=0;
+
           end;
         if target_info.system=system_aarch64_win64 then
           current_asmdata.getstaticdatalabel(tablelabel)

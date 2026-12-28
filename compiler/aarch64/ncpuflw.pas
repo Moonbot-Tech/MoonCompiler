@@ -56,7 +56,7 @@ implementation
     globtype,globals,verbose,systems,fmodule,
     nbas,ncal,nutils,
     symconst,symsym,symdef,
-    cgbase,cgobj,cgutils,tgobj,
+    cgbase,cgobj,cgutils,tgobj,cgexcept,parabase,
     cpubase,htypechk,
     pass_1,pass_2,
     aasmbase,aasmtai,aasmdata,aasmcpu,
@@ -572,7 +572,61 @@ errorexit:
       tryflowcontrol - [fc_inflowcontrol]);
   end;
 
+type
+  tarm64exceptionhandler=class(tcgexceptionstatehandler)
+    class procedure new_exception(list:TAsmList;const t:texceptiontemps;const kind:texceptframekind;
+      out state:texceptionstate);override;
+  end;
+
+class procedure tarm64exceptionhandler.new_exception(list:TAsmList;const t:texceptiontemps;
+  const kind:texceptframekind;out state:texceptionstate);
+  var
+    pd: tprocdef;
+    i,n,size: longint;
+    loc: pcgparalocation;
+    saved: array[0..16] of record
+      reg: tregister;
+      slot: treference;
+    end;
+  begin
+    pd:=current_procinfo.procdef;
+    if (target_info.system<>system_aarch64_darwin) or (kind<>tek_implicitfinally) or
+       not (po_assembler in pd.procoptions) or not pd.generate_safecall_wrapper then
+      begin
+        inherited;
+        exit;
+      end;
+    { The raw assembler body consumes the incoming ABI registers directly.
+      Keep them across the two calls establishing the implicit SJLJ frame.
+      This includes X8 for indirect results, X0..7 and V0..7. }
+    n:=0;
+    for i:=0 to pd.paras.count-1 do
+      begin
+        loc:=tparavarsym(pd.paras[i]).paraloc[calleeside].location;
+        while assigned(loc) do
+          begin
+            if loc^.loc in [LOC_REGISTER,LOC_MMREGISTER] then
+              begin
+                if n>high(saved) then internalerror(2026122802);
+                saved[n].reg:=loc^.register;
+                size:=tcgsize2size[reg_cgsize(loc^.register)];
+                tg.gettemp(list,size,size,tt_persistent,saved[n].slot);
+                list.concat(taicpu.op_reg_ref(A_STR,saved[n].reg,saved[n].slot));
+                inc(n);
+              end;
+            loc:=loc^.next;
+          end;
+      end;
+    inherited;
+    for i:=n-1 downto 0 do
+      begin
+        list.concat(taicpu.op_reg_ref(A_LDR,saved[i].reg,saved[i].slot));
+        tg.ungettemp(list,saved[i].slot);
+      end;
+  end;
+
 initialization
+  cexceptionstatehandler:=tarm64exceptionhandler;
   craisenode:=taarch64raisenode;
   connode:=taarch64onnode;
   ctryexceptnode:=taarch64tryexceptnode;

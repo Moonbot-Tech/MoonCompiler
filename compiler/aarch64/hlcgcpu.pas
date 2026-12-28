@@ -58,41 +58,39 @@ implementation
     var
       op: tasmop;
       tocgsize: tcgsize;
-      tmpdestreg: tregister;
+      bits: byte;
+      src, dst: tregister;
     begin
+      { A field in a register may be read through a narrowing typecast.
+        Extract only the bits that survive and extend from the same sign
+        bit as the corresponding memory load. }
       tocgsize:=def_cgsize(tosize);
-      if (sreg.startbit<>0) or
-         not((sreg.subsetregsize in [OS_32,OS_S32]) and
-             (sreg.bitlen=32)) or
-         not((sreg.subsetregsize in [OS_64,OS_S64]) and
-             (sreg.bitlen=64)) then
+      bits:=tcgsize2size[tocgsize]*8;
+      op:=A_UBFX;
+      if sreg.bitlen<bits then
         begin
+          bits:=sreg.bitlen;
           if is_signed(subsetsize) then
-            op:=A_SBFX
-          else
-            op:=A_UBFX;
-          { source and destination register of SBFX/UBFX have to be the same size }
-          if (sreg.subsetregsize in [OS_64,OS_S64]) and
-             not(tocgsize in [OS_64,OS_S64]) then
-            tmpdestreg:=cg.getintregister(list,OS_64)
-          else if not(sreg.subsetregsize in [OS_64,OS_S64]) and
-             (tocgsize in [OS_64,OS_S64]) then
-            tmpdestreg:=cg.getintregister(list,OS_32)
-          else
-            tmpdestreg:=destreg;
-          list.concat(taicpu.op_reg_reg_const_const(op,tmpdestreg,sreg.subsetreg,sreg.startbit,sreg.bitlen));
-          { need to sign extend further or truncate? }
-          if (sreg.subsetregsize=OS_S64) and
-             not(tocgsize in [OS_64,OS_S64]) then
-            cg.a_load_reg_reg(list,OS_S64,tocgsize,tmpdestreg,destreg)
-          else if is_signed(subsetsize) and
-             (tocgsize in [OS_8,OS_16]) then
-            cg.a_load_reg_reg(list,OS_32,tocgsize,tmpdestreg,destreg)
-          else if tmpdestreg<>destreg then
-            cg.a_load_reg_reg(list,def_cgsize(subsetsize),tocgsize,tmpdestreg,destreg)
+            op:=A_SBFX;
         end
+      else if is_signed(tosize) then
+        op:=A_SBFX;
+
+      src:=sreg.subsetreg;
+      dst:=destreg;
+      { BFX operands must use the same register width. For a field in
+        the upper half of X, normalize the extracted result to W. }
+      if tocgsize in [OS_64,OS_S64] then
+        src:=cg.makeregsize(list,src,OS_64)
+      else if sreg.startbit+bits>32 then
+        dst:=cg.getintregister(list,OS_64)
       else
-        cg.a_load_reg_reg(list,def_cgsize(subsetsize),tocgsize,sreg.subsetreg,destreg);
+        src:=cg.makeregsize(list,src,OS_32);
+      list.concat(taicpu.op_reg_reg_const_const(op,dst,src,sreg.startbit,bits));
+      if dst<>destreg then
+        cg.a_load_reg_reg(list,OS_64,tocgsize,dst,destreg)
+      else if (op=A_SBFX) and (tocgsize in [OS_8,OS_16]) then
+        cg.a_load_reg_reg(list,OS_32,tocgsize,dst,destreg);
     end;
 
 

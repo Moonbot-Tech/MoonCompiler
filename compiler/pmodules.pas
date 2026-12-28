@@ -383,7 +383,8 @@ implementation
         {$else MOONCOMPILER_PRODUCT_RUNTIME}
         result:=defined_macro('MOONCOMPILER_RUNTIME_PREFIX') and
         {$endif MOONCOMPILER_PRODUCT_RUNTIME}
-          (target_info.system in [system_x86_64_linux,system_x86_64_win64]);
+          (target_info.system in [system_x86_64_linux,system_x86_64_win64
+            {$ifdef aarch64},system_aarch64_darwin{$endif}]);
       end;
 
     function productruntimeusescmem : boolean;
@@ -397,7 +398,7 @@ implementation
         if (s='CMEM') or (s='HEAPTRC') then
           exit(true);
         case target_info.system of
-          system_x86_64_linux:
+          system_x86_64_linux{$ifdef aarch64},system_aarch64_darwin{$endif}:
             result:=(s='MORMOT.CORE.FPCX64MM') or (s='CTHREADS') or
               (s='CWSTRING') or (s='FPMONITOR');
           system_x86_64_win64:
@@ -460,7 +461,7 @@ implementation
                if (cs_use_heaptrc in current_settings.globalswitches) then
                  QueueProductUnit('heaptrc');
                case target_info.system of
-                 system_x86_64_linux:
+                 system_x86_64_linux{$ifdef aarch64},system_aarch64_darwin{$endif}:
                    begin
                      QueueProductUnit('cthreads');
                      QueueProductUnit('cwstring');
@@ -3187,7 +3188,8 @@ type
          { be finalized, so they can finalize any units they use                       }
          { Place in "pure assembler" list so that the llvm assembler writer
            directly emits the generated directives }
-         if (islibrary) then
+         { Apple silicon registers __cxa_atexit in fpc_LibInitializeUnits. }
+         if islibrary{$ifdef aarch64} and (target_info.system<>system_aarch64_darwin){$endif} then
            cnodeutils.RegisterModuleFiniFunction(search_system_proc('fpc_lib_exit'));
 
         { all labels must be defined before generating code }
