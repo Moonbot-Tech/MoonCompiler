@@ -113,6 +113,8 @@ implementation
                internalerror(2008091401);
             end;
             location.reference.base:=hreg;
+            { The previous scale is already in the base. }
+            location.reference.scalefactor:=0;
           end
          else
           begin

@@ -218,7 +218,7 @@ begin"""
 def offsets_program():
     yield """program NestedOffsets;
 {$mode delphiunicode}
-var Checks, Errors, Known: Integer;
+var Checks, Errors: Integer;
 
 function Fetch(Index:Integer):Integer; noinline;
 begin
@@ -229,16 +229,6 @@ procedure Check(Outer,Inner,Base,I,J,Mode:Integer; Got,Expected:NativeInt);
 begin
   Inc(Checks);
   If Got<>Expected then begin
-    {$ifdef CPUX86_64}
-    { Only the recorded old second scaling on these five width pairs. }
-    If ((ParamStr(1)='debug') or ((ParamStr(1)='optimized') and (Mode=1))) and
-       ((((Outer=36) and (Inner in [14,16])) and (Got-Expected=3*Inner*J)) or
-        ((((Outer=40) and (Inner=16)) or ((Outer=72) and (Inner in [28,32]))) and
-         (Got-Expected=7*Inner*J))) then begin
-      Inc(Known);
-      Exit;
-    end;
-    {$endif}
     Inc(Errors);
     WriteLn('OFFSET ',Mode,' ',Outer,' ',Inner,' ',Base,' ',I,' ',J,' ',Got,' ',Expected);
   end;
@@ -269,7 +259,6 @@ end;"""
     for k, (width, prefix, low) in enumerate(cases):
         for i, j in product(range(2), repeat=2):
             yield f'  Probe{k}({i},{low + j},{i * (2 * width + prefix) + prefix + j * width});'
-    yield """  If Known<>0 then WriteLn('KNOWN x86 nested offsets ',Known);
-  If Errors<>0 then Halt(1);
+    yield """  If Errors<>0 then Halt(1);
   WriteLn('NESTED_OFFSETS_PASS ',Checks);
 end."""
