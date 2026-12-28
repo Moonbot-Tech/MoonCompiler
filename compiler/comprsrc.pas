@@ -433,7 +433,10 @@ function CopyResFile(inf,outf : TCmdStr) : boolean;
 var
   src,dst : TCCustomFileStream;
 begin
-  { Copy .res file to units output dir. }
+  { The source and output paths can be aliases, e.g. /var and
+    /private/var on macOS. fmCreate would truncate the input too. }
+  if SamePhysicalFile(inf,current_module.outputpath+outf) then
+    exit(true);
   Result:=false;
   src:=CFileStreamClass.Create(inf,fmOpenRead or fmShareDenyNone);
   if CStreamError<>0 then
