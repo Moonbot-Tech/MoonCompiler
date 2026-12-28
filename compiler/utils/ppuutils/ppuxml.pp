@@ -92,6 +92,18 @@ begin
   while slen > 0 do begin
     c:=ps^;
     case c of
+      { XML references denote scalar values, never individual UTF-16 surrogates. }
+      #$D800..#$DBFF:
+        if (slen>1) and (ord(ps[1]) and $FC00=$DC00) then
+          begin
+            _AddStr('&#x'+HexStr($10000+((ord(c)-$D800) shl 10)+ord(ps[1])-$DC00,6)+';');
+            Inc(ps);
+            Dec(slen);
+          end
+        else
+          _AddStr('\u'+HexStr(ord(c),4));
+      #$DC00..#$DFFF, #$FFFE, #$FFFF:
+        _AddStr('\u'+HexStr(ord(c),4));
       '<': _AddStr('&lt;');
       '>': _AddStr('&gt;');
       '&': _AddStr('&amp;');
