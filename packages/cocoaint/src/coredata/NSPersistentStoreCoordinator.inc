@@ -80,7 +80,7 @@ type
         0: (_anonBitField__flags0: cuint);
         1: (
           _isRegistered: 0..1;
-          _reservedFlags: 0..((1 shl 31)-1);
+          _reservedFlags: 0..$7fffffff;
         );
       end;
     {$ifdef __LP64__}

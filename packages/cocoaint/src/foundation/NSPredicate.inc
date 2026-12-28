@@ -16,7 +16,7 @@ type
         0: (_anonBitField__predicateFlags0: cuint);
         1: (
           _evaluationBlocked: 0..1;
-          _reservedPredicateFlags: 0..((1 shl 31)-1);
+          _reservedPredicateFlags: 0..$7fffffff;
         );
       end;
     {$ifdef __LP64__}

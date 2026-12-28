@@ -27,7 +27,7 @@ const
   NSTextCheckingTypeTransitInformation = 1 shl 12 { available in 10_7, 4_0 };
 const
   NSTextCheckingAllSystemTypes = $ffffffff;
-  NSTextCheckingAllCustomTypes = $ffffffff shl 32;
+  NSTextCheckingAllCustomTypes = QWord($ffffffff) shl 32;
   NSTextCheckingAllTypes = NSTextCheckingAllSystemTypes + NSTextCheckingAllCustomTypes;
 
 type

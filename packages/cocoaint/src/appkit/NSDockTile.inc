@@ -28,7 +28,7 @@ type
         0: (_anonBitField__dFlags0: cuint);
         1: (
           showsAppBadge: 0..1;
-          reserved: 0..((1 shl 31)-1);
+          reserved: 0..$7fffffff;
         );
       end;
     _dockTileSize: NSSize;

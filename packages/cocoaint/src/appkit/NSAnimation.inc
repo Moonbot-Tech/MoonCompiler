@@ -155,7 +155,7 @@ type
       case byte of
         0: (_anonBitField__vaFlags0: cuint);
         1: (
-          reserved: 0..((1 shl 32)-1);
+          reserved: 0..$ffffffff;
         );
       end;
     _reserved5: NSUInteger;

@@ -21,7 +21,7 @@ type
         0: (_anonBitField__modelMappingFlags0: cuint);
         1: (
           _isInUse: 0..1;
-          _reservedModelMapping: 0..((1 shl 31)-1);
+          _reservedModelMapping: 0..$7fffffff;
         );
       end;
   public
