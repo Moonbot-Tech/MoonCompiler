@@ -15,6 +15,22 @@ belongs in the [Backlog](BACKLOG.md).
 `ucaShifted`; it has no separate implementation. The other UCA modes are not
 covered by this limitation.
 
+## Active correctness defects
+
+- **x86-64 nested indexing** can give an incorrect address when the inner and
+  outer arrays both have variable indices. A 40-byte record containing two
+  16-byte entries is one example. The second stride can be multiplied by 8
+  again. This affects Debug and can affect Release when index expressions
+  call functions. Treat this as a [repair priority](BACKLOG.md#nested-index-addresses).
+  The [address probes](../qualification/suite/tests/mega/effects/generate.py)
+  compare offsets without writing through them.
+- **JSON reader position.** After a property name, Rewind can leave TokenType
+  and Value stale on both text and object readers. An immediate Skip can then
+  consume the whole document. On PropertyName, the object reader's Current
+  can also refer to the containing object instead of its pair.
+  [JsonCursor](../qualification/suite/tests/mega/effects/JsonCursor.dpr)
+  exercises both observations against the Delphi contract.
+
 ## Exact compile-time limitations
 
 These forms are pinned by standalone fixtures. The accepted boundary applies
@@ -122,6 +138,20 @@ that reads raw `VType` can observe the carrier. The exact oracle is
   [PPU and compile-time checks](../qualification/rtl-ownership/cases/RttiWeakPpu.dpr).
 
 ### Record, lifetime, and RTTI boundaries
+
+- When a routine takes a custom managed record by value, catching an exception
+  inside a loop around the same call may leave copies unfinalized after scope
+  exit. A failure in the body may also trigger a stale cleanup. This is an
+  [active correctness issue](BACKLOG.md#by-value-record-cleanup).
+  [CopyRetry](../qualification/suite/tests/mega/effects/CopyRetry.dpr) checks
+  each copy independently. Use a const reference when copy semantics are
+  unnecessary.
+- In an open array of records containing a fixed array of two managed elements,
+  a throwing custom finalizer can strand its own string and a preceding
+  field of the enclosing record. Throwing from the first element also
+  skips its sibling. Keep user finalizers non-throwing.
+  [ArrayEffects](../qualification/suite/tests/mega/effects/ArrayEffects.dpr)
+  checks the exact references and element identities at all four positions.
 
 - Two anonymous variant-record forms have different offsets from Delphi:
   `fty-anon-varpart-arm-hi` and `fty-anon-varpart-arm-lo`. Do not use such a

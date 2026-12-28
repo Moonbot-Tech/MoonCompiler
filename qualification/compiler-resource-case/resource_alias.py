@@ -1,12 +1,12 @@
 """A resource may be visible through multiple names in the unit output directory."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 
-def check(compiler, work, case):
+def check(compiler, tool, work, case, flags):
     src = work / case
     src.mkdir()
     out = src / 'out'
@@ -17,6 +17,7 @@ def check(compiler, work, case):
     (src / 'example.rc').write_text('101 RCDATA "example.bin"\n')
     source = src / 'ResourceAlias.dpr'
     source.write_text('''program ResourceAlias;
+{$mode delphiunicode}
 uses {$ifdef MSWINDOWS}Windows,{$endif} Classes, SysUtils;
 {$R example.res}
 var
@@ -33,7 +34,6 @@ begin
   WriteLn('RESOURCE_PASS');
 end.
 ''')
-    tool = compiler.with_name('fpcres' + compiler.suffix)
     subprocess.run([tool, '-of', 'res', 'example.rc', '-o', 'example.res'], cwd=src, check=True)
     resource = src / 'example.res'
     expected = resource.read_bytes()
@@ -44,9 +44,11 @@ end.
     elif case == 'directory-link':
         out.rmdir()
         out.symlink_to(src, target_is_directory=True)
+    elif case == 'file-link':
+        target.symlink_to(resource)
     elif case == 'overwrite':
         target.write_bytes(bytes(len(expected)))
-    result = subprocess.run([compiler, '-B', '-vew', '-dRELEASE', '-FU' + str(out), '-FE' + str(out), source],
+    result = subprocess.run([compiler, *flags, '-B', '-vew', '-dRELEASE', '-FU' + str(out), '-FE' + str(out), source],
                             cwd=src, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     if resource.read_bytes() != expected:
         raise SystemExit(case + ' corrupted the input resource')
@@ -61,7 +63,15 @@ end.
 
 
 if __name__ == '__main__':
-    compiler = Path(sys.argv[1]).absolute()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--bindir', type=Path)
+    args = parser.parse_args()
+    compiler = args.compiler.resolve()
+    tools = (args.bindir or compiler.parent).resolve()
+    flags = ['-n', '@' + str(args.config.resolve()), '-FD' + str(tools)]
+    tool = tools / ('fpcres' + ('.exe' if os.name == 'nt' else ''))
     with tempfile.TemporaryDirectory() as temp:
-        for case in ['copy', 'overwrite', 'hardlink'] + (['directory-link'] if os.name != 'nt' else []):
-            check(compiler, Path(temp), case)
+        for case in ['copy', 'overwrite', 'hardlink'] + (['file-link', 'directory-link'] if os.name != 'nt' else []):
+            check(compiler, tool, Path(temp), case, flags)

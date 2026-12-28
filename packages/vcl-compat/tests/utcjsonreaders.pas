@@ -63,6 +63,7 @@ type
     procedure TestReadFromSimpleArray;
     procedure TestReadFromNestedStructure;
     procedure TestRewindAndReread;
+    procedure TestRewindEveryToken;
     procedure TestGetCurrent;
     procedure TestCloseAndReset;
   end;
@@ -666,6 +667,45 @@ begin
   // Read again
   AssertTrue('Should read start object after rewind', FReader.Read);
   AssertEquals('Should be StartObject after rewind', Ord(TJsonToken.StartObject), Ord(FReader.TokenType));
+end;
+
+procedure TTestTJsonObjectReader.TestRewindEveryToken;
+const
+  Tokens: array[0..7] of TJsonToken = (
+    TJsonToken.StartObject, TJsonToken.PropertyName, TJsonToken.StartArray,
+    TJsonToken.StartObject, TJsonToken.EndObject, TJsonToken.&String,
+    TJsonToken.EndArray, TJsonToken.EndObject);
+var
+  Items: TJSONArray;
+  Child: TJSONObject;
+  Stop, I: Integer;
+begin
+  FJsonObject:=TJSONObject.Create;
+  Items:=TJSONArray.Create;
+  FJsonObject.AddPair('items',Items);
+  Child:=TJSONObject.Create;
+  Items.Add(Child);
+  Items.Add('value');
+  FReader:=TJsonObjectReader.Create(FJsonObject);
+  for Stop:=0 to Length(Tokens) do begin
+    for I:=1 to Stop do
+      AssertTrue('prefix',FReader.Read);
+    FReader.Rewind;
+    AssertSame('root after interrupted read',FJsonObject,FReader.Current);
+    AssertEquals('stack cleared',0,FReader.Depth);
+    for I:=0 to High(Tokens) do begin
+      AssertTrue('token present',FReader.Read);
+      AssertEquals('token',Ord(Tokens[I]),Ord(FReader.TokenType));
+      case I of
+        0,7: AssertSame('root node',FJsonObject,FReader.Current);
+        2,6: AssertSame('array node',Items,FReader.Current);
+        3,4: AssertSame('object node',Child,FReader.Current);
+        5: AssertSame('value node',Items.Items[1],FReader.Current);
+      end;
+    end;
+    AssertFalse('end of document',FReader.Read);
+    FReader.Rewind;
+  end;
 end;
 
 procedure TTestTJsonObjectReader.TestGetCurrent;

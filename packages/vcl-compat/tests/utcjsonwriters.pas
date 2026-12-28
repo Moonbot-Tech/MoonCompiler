@@ -650,7 +650,7 @@ begin
                    '  ]' + #10 +
                    '}';
 
-  AssertEquals('Writer example output format', ExpectedOutput, StringWriter.ToString);
+  AssertEquals('Writer example output format', AdjustLineBreaks(ExpectedOutput), StringWriter.ToString);
 end;
 
 { TJSONObjectWriterTest }

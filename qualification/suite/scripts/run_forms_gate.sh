@@ -142,14 +142,16 @@ else
 fi
 run_public_rtti_known_repro
 python3 -B "$ROOT/tests/mega/computation/run.py" "$FPC" "$CFG" "$RUN/computation"
+python3 -B "$ROOT/tests/mega/effects/run.py" "$FPC" "$CFG" "$RUN/effects"
 
 {
   sha256sum "$FPC" "$CFG" "$SUMMARY_ORACLE" "$ROOT/scripts/check_atomic_forms.py" \
     "$UNWIND" "$ROOT/tests/known/rtti_public_method_code_address.pas"
-  find "$ROOT/tests/mega/omni" "$ROOT/tests/mega/integrated-001" "$ROOT/tests/mega/computation" -type f \
-    \( -name '*.pas' -o -name '*.pp' -o -name '*.inc' -o -name '*.dpr' -o -name '*.py' \) \
+  find "$ROOT/tests/mega/omni" "$ROOT/tests/mega/integrated-001" "$ROOT/tests/mega/computation" \
+    "$ROOT/tests/mega/effects" "$ROOT/../../packages/vcl-compat/tests" -type f \
+    \( -name '*.pas' -o -name '*.pp' -o -name '*.inc' -o -name '*.dpr' -o -name '*.lpr' -o -name '*.py' \) \
     -print0 | sort -z | xargs -0 -r sha256sum
   find "$RUN" -type f ! -name SHA256SUMS -print0 |
     sort -z | xargs -0 -r sha256sum
 } >"$RUN/SHA256SUMS"
-echo "FORMS_GATE_OK common=${#EXPECTED_COMMON[@]} omni_extra=${#EXPECTED_OMNI[@]} modes=2 seeds=${#SEEDS[@]} programs=2 standalone=2 computation=1"
+echo "FORMS_GATE_OK common=${#EXPECTED_COMMON[@]} omni_extra=${#EXPECTED_OMNI[@]} modes=2 seeds=${#SEEDS[@]} programs=2 standalone=2 computation=1 effects=1"

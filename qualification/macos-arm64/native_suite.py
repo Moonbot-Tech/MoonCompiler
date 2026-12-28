@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 import os
 import re
 
@@ -68,22 +67,9 @@ def installed_tools(work, sdk):
                     raise SystemExit('invalid non-finite constant ' + name)
         if unit == 'sysconst' and values['SOutOfMemory'] != 'Out of memory':
             raise SystemExit('missing resource string')
-    source = work / 'LiteralProbe.pas'
-    source.write_text("unit LiteralProbe; {$codepage utf8} interface const S=UnicodeString('abc'); C=#255; N=42; F=1.25; "
-                      "Bits=[65]; U=High(QWord); I=-1; W=UInt128(1) shl 64; "
-                      "resourcestring R='Ж<&💎'; implementation end.\n", encoding='utf-8')
-    build(work, compiler, source, '-B')
-    unit, = [p for p in work.glob('*.ppu') if p.stem.lower() == 'literalprobe']
-    data, = json.loads(run(work, sdk / 'bin/ppudump', '-Fj', '-VISD', unit))
-    values = {v.get('Name'): v.get('Value') for v in data['Interface']}
-    expected_values = dict(S='abc', C=255, N=42, F=1.25, R='Ж<&💎', I=-1, U=2**64-1, W=2**64,
-                           Bits='00'*8 + '02' + '00'*23)
-    for name, expected in expected_values.items():
-        if values[name] != expected:
-            raise SystemExit(f'wrong {name}={values[name]!r}')
-    xml = ET.fromstring(run(work, sdk / 'bin/ppudump', '-Fx', '-VISD', unit))
-    if expected_values['R'] not in [v.text for v in xml.iter('value')]:
-        raise SystemExit('XML resource string lost')
+    literals = ROOT / 'qualification/suite/tests/mega/effects/literals.py'
+    run(work, sys.executable, '-B', literals, compiler, sdk / 'etc/moon-base.cfg', work / 'literals',
+        expect='PPU_LITERALS_OK')
     source = work / 'Pin.dpr'
     source.write_text("program Pin; begin WriteLn(SizeOf(Char)); end.\n")
     no_pin = subprocess.run([compiler, '-n', '-Fu' + str(units / 'rtl'), source], cwd=work,
@@ -93,7 +79,8 @@ def installed_tools(work, sdk):
     source.write_text('program Pin; var P: Pointer; begin GetMem(P,117); end.\n')
     run(work, build(work, compiler, source, '-B', '-gh'), expect='1 unfreed memory blocks : 117')
     aliases = ROOT / 'qualification/compiler-resource-case/resource_alias.py'
-    run(work, sys.executable, '-B', aliases, compiler, expect='RESOURCE_PASS directory-link')
+    run(work, sys.executable, '-B', aliases, '--compiler', compiler, '--config', sdk / 'etc/moon-base.cfg',
+        expect='RESOURCE_PASS directory-link')
     print('SDK_TOOLS_PASS')
 
 
@@ -193,7 +180,7 @@ def main():
                         '-dMOONCOMPILER_VANILLA_RUNTIME', '-B', '-O2', '-gw3', '-gl', '-Xg')
             log = run(work, exe, '--all', '--format=plain')
             totals = [int(n) for n in re.findall(r'Number of [^:]+:\s*(\d+)', log)]
-            if len(totals) != 3 or totals[0] < 683 or totals[1:] != [0, 0]:
+            if len(totals) != 3 or totals[0] < 757 or totals[1:] != [0, 0]:
                 raise SystemExit(log[-1000:])
             print('COMPAT_PASS', totals[0])
             return

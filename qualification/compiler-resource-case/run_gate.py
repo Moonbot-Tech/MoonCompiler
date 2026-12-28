@@ -182,12 +182,13 @@ def main():
     failures = [r for r in rows if not r['passed']]
     for row in failures[:5]: print(row['case'], row['error'][-700:])
     # Exercise resources created after the compiler has cached a directory.
-    command = [sys.executable, str(Path(__file__).with_name('stale_cache.py')),
-               '--compiler', str(args.compiler.resolve()), '--config', str(args.config.resolve()),
-               '--output', str(root / 'stale-cache')]
+    flags = ['--compiler', str(args.compiler.resolve()), '--config', str(args.config.resolve())]
     if args.bindir:
-        command += ['--bindir', str(args.bindir.resolve())]
-    stale = subprocess.run(command, check=False, timeout=150)
+        flags += ['--bindir', str(args.bindir.resolve())]
+    stale = subprocess.run([sys.executable, str(Path(__file__).with_name('stale_cache.py')), *flags,
+                            '--output', str(root / 'stale-cache')], check=False, timeout=150)
+    subprocess.run([sys.executable, str(Path(__file__).with_name('resource_alias.py')), *flags],
+                   env=env, check=True, timeout=150)
     failed = bool(failures) or stale.returncode != 0
     print(f'RESOURCE_CASE_GATE {"FAIL" if failed else "PASS"}: {len(rows)-len(failures)}/{len(rows)} cases; stale-cache exit {stale.returncode}')
     raise SystemExit(failed)

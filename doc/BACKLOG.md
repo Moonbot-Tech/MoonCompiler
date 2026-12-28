@@ -5,6 +5,28 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
+## Nested index addresses
+
+- Clear the previous scale once its index has been folded into the base.
+  Check x86 addressing, alignment and generated instructions across direct,
+  computed and nested indices before shipping. The strict probe covers both
+  simple locals and calls in 2,112 address calculations per mode.
+
+## JSON reader state
+
+- Reset token, value and state together before either reader starts again.
+  Expose the current pair on property names. Check Skip, direct reads, writers
+  consuming readers and the existing integer precision contract independently.
+
+## By-value record cleanup
+
+- [CopyRetry](../qualification/suite/tests/mega/effects/CopyRetry.dpr) catches
+  five exceptions at one call site. A failed copy needs its own cleanup
+  before another iteration can reuse the temporary. A callee that has taken
+  ownership must remain the only finalizer, including when its body throws.
+  Verify both paths, nested and mixed arguments, other managed types and
+  ordinary successful calls before removing the separate strict replay.
+
 ## Additional application compatibility checks
 
 - Keep the [integer regression tests](INTEGER_EXPRESSIONS.md) for Boolean
