@@ -9,7 +9,7 @@ python3 -Bu qualification/macos-arm64/run.py --sdk "$HOME/moon-sdk" --jobs 3 --r
 
 Use a new SDK destination and a fresh run identifier. Omit `--run-id` for a timestamp. Run identifiers use ASCII letters, digits, underscores and hyphens. The controller continues after a failed group and exits with a nonzero status if any selected group failed. Each group has a log under `qualification/suite/results/runs/native01`. The controller updates `report.json` there with the planned groups, compiler and configuration hashes, exact commands, durations and exit codes. The historical fixtures and Mega runner also write `native01-fixtures` and `native01-mega` next to that directory.
 
-Select groups by appending their names to the command. Without names all 31 groups below run.
+Select groups by appending their names to the command. Without names all 32 groups below run.
 
 | Groups | Coverage |
 | --- | --- |
@@ -18,13 +18,17 @@ Select groups by appending their names to the command. Without names all 31 grou
 | `ownership`, `native`, `memory`, `compat` | System acquire loads, target-specific probes and diagnostics, full memory manager including failure paths, VCL compatibility |
 | `fixtures`, `mega`, `repairs`, `tracker` | Reviewed regression inventories, semantic and diagnostic checks, and issue tracker cases |
 | `posix` | Installed Posix units compared with the Xcode headers and libSystem exports, plus runtime checks at O-, O2 and O3 |
+| `surface` | Both profiles, JSON and XML dumps of every installed RTL unit, compiler load traces and executable groups, code pages, collations and native Unix checks |
 | `api`, `rtl` | RTL API contracts including dynamic library TLS lifetime, and the RTL semantic suite with the current source surface |
-| `service`, `forms` | Service regressions with PPU replay and process exit checks, Omni and Integrated with six seeds at O2/O3, and Mega computations |
+| `service`, `forms` | Service regressions with PPU replay and process exit checks, Omni and Integrated with six seeds at O2/O3, Mega computations and [effect checks](../suite/tests/mega/effects/README.md) |
 | `namespace`, `monitor`, `exceptions`, `rtti`, `extra` | Namespace lookup with PPU reuse, monitor finalization, exception capture, RTTI enumeration and adjacent corpus checks |
 | `devil`, `modes`, `env`, `stress`, `reject`, `finalization`, `zeroext` | All Devil layers and supporting gates. The primary run uses 200 cases per layer, seeds 1–3 and both fresh and reused PPUs |
 | `topology`, `plant` | Unit relationships and initialization order |
 
 ## Reading the results
+
+- `surface` separates incompatible managers and readers. It runs programs importing every RTL unit and reports the procedure entries in their interfaces. Those counts include overloads and type members. They measure the inventory, not executed branches. The terminal checks operate on a private PTY. The IPC check creates and removes its own semaphore.
+- `posix` checks the C names referenced by both installed RTL profiles and executes two test programs. Their object files must directly import every declared Posix C binding at each optimization level. A name resolved by the loader alone says nothing about its signature or the application's use of it.
 
 - `fixtures` compares reviewed outputs and diagnostics. The Zen-specific Bsf cases run with native O3. The Intel MOVSS operand probe is listed as x86-only. FPC 41679 must pass as required by its semantic oracle and the reviewed Win64 result. FPC 41541, 41594, 41598 and 41614 retain their documented compile-time deviations at both optimization levels. The runner records them as semantic defects even when they match exactly. Only the interrupted address prefix of an exception diagnostic and the target-specific generated specialization checksum in 41614 are normalized.
 - `forms` uses the reviewed Win64 summaries because Extended has Double precision on both systems. Each run must reproduce the eight named deviations and its complete summary. The ARM64 atomic cascades must each issue twenty calls to the correct helper.

@@ -30,7 +30,7 @@ SHELL_GATES = {
     "extra": "extra_corpus",
 }
 GENERATORS = ("devil", "modes", "env", "stress", "reject", "finalization", "zeroext", "topology", "plant")
-GROUPS = ("tools", "optimizer", "chimera", "resident", "ownership", "native", "memory", "compat", "fixtures", "mega", "repairs", "tracker", "posix", "api", "rtl", *SHELL_GATES, *GENERATORS)
+GROUPS = ("tools", "optimizer", "chimera", "resident", "ownership", "native", "memory", "compat", "fixtures", "mega", "repairs", "tracker", "posix", "api", "surface", "rtl", *SHELL_GATES, *GENERATORS)
 
 
 def namespace_config(sdk: Path, config: Path, out: Path) -> Path:
@@ -74,6 +74,8 @@ def command(group: str, sdk: Path, out: Path, jobs: int) -> list:
         return ["bash", SCRIPTS / "run_rtl_api_surface_gate.sh", run_id]
     if group == "posix":
         return [*py, HERE / "abi.py", "--sdk", sdk, "--out", work]
+    if group == "surface":
+        return [*py, HERE / "rtl_surface.py", sdk]
     if group == "rtl":
         return [*py, ROOT / "RTL-test/run.py", "--jobs", jobs]
     if group in ("fixtures", "mega"):

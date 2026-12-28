@@ -45,7 +45,25 @@ FIELDS = {
 }
 
 
-def generate(out: Path) -> tuple[int, int]:
+def rtl_imports(sdk: Path) -> set[str]:
+    names = set()
+    for profile in ("lib/fpc", "ide/fpc"):
+        folder, = (sdk / profile).glob("*/units/aarch64-darwin")
+        objects = sorted(folder.glob("rtl*/*.o"))
+
+        def symbols(option):
+            lines = subprocess.check_output(["xcrun", "nm", option, *objects], text=True, timeout=30)
+            return {s[1:] for s in lines.splitlines() if s.startswith("_") and not s.endswith(":")}
+
+        # Resolve unit-to-unit imports first. Startup supplies these two symbols in the executable.
+        found = symbols("-uj") - symbols("-gUj") - {"PASCALMAIN", "_stklen"}
+        if len(found) < 170:
+            raise SystemExit(f"Unexpected RTL inventory for {profile}: {len(found)}")
+        names.update(found)
+    return names
+
+
+def generate(out: Path, imports: set[str]) -> tuple[int, set[str]]:
     units = sorted(UNITS.glob("posix.*.pp"))
     if len(units) != 17:
         raise SystemExit(f"expected 17 Darwin Posix units, found {len(units)}")
@@ -73,7 +91,8 @@ def generate(out: Path) -> tuple[int, int]:
             compare(f"offset.{name}.{field}", f"offsetof({native}, {field})", offset)
             compare(f"width.{name}.{field}", f"sizeof((({native}*)0)->{field})", f"SizeOf({var}.x.{field})")
 
-    constants = symbols = 0
+    constants = 0
+    symbols = set()
     for unit in units:
         interface = unit.read_text().split("implementation")[0]
         for name in re.findall(r"^  ([A-Z][A-Z0-9_]+) = ", interface, re.M):
@@ -81,11 +100,11 @@ def generate(out: Path) -> tuple[int, int]:
             constants += 1
         for name, alias in re.findall(r"^(?:function|procedure) (\w+)[^\n]*external 'c'(?: name '(\w+)')?;",
                                       interface, re.M):
-            symbol = alias or name
-            c.append(f'  if (!dlsym(RTLD_DEFAULT,"{symbol}")) puts("missing: {symbol}");')
-            symbols += 1
-    if constants < 145 or symbols < 120:
-        raise SystemExit(f"binding inventory shrank to {constants} constants and {symbols} exports")
+            symbols.add(alias or name)
+    for symbol in sorted(symbols | imports):
+        c.append(f'  if (!dlsym(RTLD_DEFAULT,"{symbol}")) puts("missing: {symbol}");')
+    if constants < 145 or len(symbols) < 120:
+        raise SystemExit(f"binding inventory shrank to {constants} constants and {len(symbols)} exports")
     (out / "abi.c").write_text("\n".join([*c, "  return 0;", "}", ""]))
     (out / "abi.pp").write_text("\n".join([*pas, *body, "end.", ""]))
     return constants, symbols
@@ -109,9 +128,10 @@ def main() -> None:
             raise SystemExit(f"{log} failed with exit {result.returncode}\n{data[-1600:]}")
         return data
 
-    constants, symbols = generate(out)
+    imports = rtl_imports(sdk)
+    constants, symbols = generate(out, imports)
     run(["xcrun", "--sdk", "macosx", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror",
-         "abi.c", "-o", "native"], "clang.log")
+         "abi.c", "-Wl,-needed-liconv", "-o", "native"], "clang.log")
     expected = run([out / "native"], "clang.txt")
     fpc = [sdk / "bin/fpc", "-n", f"@{sdk}/etc/moon-base.cfg", f"-FU{out}", f"-FE{out}"]
     run([*fpc, "-O2", "abi.pp"], "pascal.log")
@@ -119,13 +139,28 @@ def main() -> None:
     if expected != actual:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True), "clang", "Pascal", n=0)
         raise SystemExit("".join(diff))
-    print(f"ABI_MATCH {len(expected.splitlines())} comparisons, {constants} constants, {symbols} C exports")
+    print(f"ABI_MATCH {len(expected.splitlines())} comparisons, {constants} constants, "
+          f"{len(symbols)} Posix and {len(imports)} RTL C exports")
+    extra = Path(__file__).with_name("DarwinPosixCalls.dpr")
     for opt in ("-O-", "-O2", "-O3"):
-        run([*fpc, opt, CONTRACT], opt + ".compile")
-        result = run([out / CONTRACT.stem], opt + ".run").strip()
-        if result != "RTL_API_POSIX_CONTRACTS_OK":
-            raise SystemExit(f"{opt} unexpected output {result!r}")
-        print(opt, result)
+        hits = set()
+        for test, marker in [(CONTRACT, "RTL_API_POSIX_CONTRACTS_OK"), (extra, "POSIX_EXTRA_PASS")]:
+            tag = test.stem + opt
+            run([*fpc, opt, test], tag + ".compile")
+            obj = out / (test.stem + ".o")
+            nm = run(["xcrun", "nm", "-ju", obj], tag + ".nm")
+            hits.update(s[1:] for s in nm.splitlines() if s.startswith("_"))
+            link = out / "link"
+            link.symlink_to(".")
+            try:
+                result = run([out / test.stem], tag + ".run")
+            finally:
+                link.unlink()
+            if marker not in result or (test == extra and "POSIX_MARK" not in result):
+                raise SystemExit(f"{tag} unexpected output {result!r}")
+        if symbols - hits:
+            raise SystemExit(f"{opt} missing direct imports: {sorted(symbols-hits)}")
+        print(opt, "POSIX_CALLS_PASS", len(symbols))
 
 
 if __name__ == "__main__":
