@@ -685,7 +685,7 @@ end;
 
 { TDateTimeInfoRec }
 
-{$ifdef linux}
+{$if defined(linux) or (defined(darwin) and defined(cpuaarch64))}
 function LocalFileDateTime(Seconds, Nanoseconds: Int64): TDateTime;
 var
   Year, Month, Day, Hour, Minute, Second: Word;
@@ -705,6 +705,8 @@ begin
         Result:=LocalFileDateTime(data.stx_ctime.tv_sec,data.stx_ctime.tv_nsec)
       {$elseif defined(linux)}
         Result:=LocalFileDateTime(data.st_ctime,data.st_ctime_nsec)
+      {$elseif defined(darwin) and defined(cpuaarch64)}
+        Result:=LocalFileDateTime(data.st_birthtime,data.st_birthtimensec)
       {$else}
         Result:=FileDateToDateTime(data.st_ctime)
       {$endif}
@@ -724,6 +726,8 @@ begin
         Result:=LocalFileDateTime(data.stx_atime.tv_sec,data.stx_atime.tv_nsec)
       {$elseif defined(linux)}
         Result:=LocalFileDateTime(data.st_atime,data.st_atime_nsec)
+      {$elseif defined(darwin) and defined(cpuaarch64)}
+        Result:=LocalFileDateTime(data.st_atime,data.st_atimensec)
       {$else}
         Result:=FileDateToDateTime(data.st_atime)
       {$endif}
@@ -743,6 +747,8 @@ begin
         Result:=LocalFileDateTime(data.stx_mtime.tv_sec,data.stx_mtime.tv_nsec)
       {$elseif defined(linux)}
         Result:=LocalFileDateTime(data.st_mtime,data.st_mtime_nsec)
+      {$elseif defined(darwin) and defined(cpuaarch64)}
+        Result:=LocalFileDateTime(data.st_mtime,data.st_mtimensec)
       {$else}
         Result:=FileDateToDateTime(data.st_mtime)
       {$endif}

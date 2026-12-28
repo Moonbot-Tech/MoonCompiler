@@ -55,6 +55,8 @@ const
   Priorities: array [TThreadPriority] of Integer =
 {$if defined(LINUX) and not defined(ANDROID)}
    (-19,-10,-5,0,5,10,20);
+{$elseif defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+   (-16,-10,-5,0,5,10,16);
 {$else}
    (-20,-19,-10,0,9,18,19);
 {$endif}
@@ -271,7 +273,7 @@ end;
 
 
 function TThread.WaitFor: Integer;
-{$if defined(LINUX) and not defined(ANDROID)}
+{$ifdef HAS_TIMED_THREAD_WAIT}
 var
   Code: DWord;
   NativeError: LongInt;
@@ -293,7 +295,7 @@ begin
     }
     While not FFinished do
       CheckSynchronize(100);
-{$if defined(LINUX) and not defined(ANDROID)}
+{$ifdef HAS_TIMED_THREAD_WAIT}
   if WaitForThreadTerminateEx(FHandle,High(Cardinal),Code,NativeError)<>twrSignaled then
     begin
       { An old custom manager still owns its ordinary blocking wait. A present
@@ -330,7 +332,8 @@ var
   P: Integer;
   I: TThreadPriority;
 begin
-{$if defined(LINUX) and not defined(ANDROID)}
+{$if (defined(LINUX) and not defined(ANDROID)) or
+     (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
   if FThreadReaped then raise EThread.Create('Thread has already been joined');
   P := ThreadGetPriority(FThreadID);
   if P=High(Integer) then raise EThread.Create(SysErrorMessage(GetLastOSError));
@@ -350,7 +353,8 @@ end;
 
 procedure TThread.SetPriority(Value: TThreadPriority);
 begin
-{$if defined(LINUX) and not defined(ANDROID)}
+{$if (defined(LINUX) and not defined(ANDROID)) or
+     (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
   { Scheduling is best effort; a joined id may already belong to another thread. }
   if FThreadReaped then exit;
   ThreadSetPriority(FThreadID, Priorities[Value]);

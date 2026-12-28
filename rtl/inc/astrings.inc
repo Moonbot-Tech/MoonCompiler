@@ -153,7 +153,7 @@ Begin
   If p=Nil then
     exit;
   s:=nil;
-  If (PAnsiRec(p-AnsiFirstOff)^.ref=1) or { Shortcut declocked on ref = 1. }
+  If ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(p-AnsiFirstOff)^.ref)=1) or { Shortcut declocked on ref = 1. }
      (PAnsiRec(p-AnsiFirstOff)^.ref>0) { ref = -1 is constant string. }
      and declocked(PAnsiRec(p-AnsiFirstOff)^.ref) then
     FreeMem(p-AnsiFirstOff);
@@ -181,7 +181,7 @@ begin
         begin
           data[i]:=nil;
           with PAnsiRec(p-AnsiFirstOff)^ do
-            if Ref=1 then
+            if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(Ref)=1 then
               FreeMem(p-AnsiFirstOff)
             else if Ref>0 then
               begin
@@ -304,7 +304,7 @@ begin
     inclocked(PAnsiRec(S2-AnsiFirstOff)^.Ref);
   { Inlined decr_ref(old). }
   If (old<>nil) and
-     ((PAnsiRec(old-AnsiFirstOff)^.ref=1) or { Shortcut declocked on ref = 1. }
+     (({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(old-AnsiFirstOff)^.ref)=1) or { Shortcut declocked on ref = 1. }
       (PAnsiRec(old-AnsiFirstOff)^.ref>0) { ref = -1 is constant string. }
       and declocked(PAnsiRec(old-AnsiFirstOff)^.ref)) then
     FreeMem(old-AnsiFirstOff);
@@ -421,7 +421,7 @@ begin
   S2Len:=PAnsiRec(Pointer(S2)-AnsiFirstOff)^.Len;
   OldDestP:=Pointer(DestS);
   { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-  if Assigned(OldDestP) and (PAnsiRec(OldDestP-AnsiFirstOff)^.Ref=1) then
+  if Assigned(OldDestP) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(OldDestP-AnsiFirstOff)^.Ref)=1) then
     begin
       RealDestP:=OldDestP-AnsiFirstOff;
       NewDestP:=ReallocMem(RealDestP,AnsiFirstOff+1+S1Len+S2Len)+AnsiFirstOff;
@@ -534,7 +534,7 @@ begin
     begin
       olddestp:=pointer(dests);
       { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-      if assigned(olddestp) and (PAnsiRec(olddestp-AnsiFirstOff)^.Ref=1) then
+      if assigned(olddestp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(olddestp-AnsiFirstOff)^.Ref)=1) then
         begin
           realdestp:=olddestp-AnsiFirstOff;
           newdestp:=ReallocMem(realdestp,AnsiFirstOff+1+NewLen)+AnsiFirstOff;
@@ -1066,7 +1066,7 @@ begin
       exit;
     end;
   sp:=Pointer(S);
-  if (sp<>nil) and (PAnsiRec(sp-AnsiFirstOff)^.Ref=1) then
+  if (sp<>nil) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(sp-AnsiFirstOff)^.Ref)=1) then
     begin
       lens:=MemSize(sp-AnsiFirstOff);
       lena:=L+(AnsiFirstOff+1);
@@ -1173,7 +1173,7 @@ Function fpc_ansistr_Unique(Var S : Pointer): Pointer; [Public,Alias : 'FPC_ANSI
 }
 begin
   pointer(result) := pointer(s);
-  if (result<>Nil) and (PAnsiRec(result-AnsiFirstOff)^.Ref<>1) then
+  if (result<>Nil) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(result-AnsiFirstOff)^.Ref)<>1) then
     result:=fpc_truely_ansistr_unique(s);
 end;
 {$endif FPC_SYSTEM_HAS_ANSISTR_UNIQUE}
@@ -1196,7 +1196,7 @@ begin
      fpc_ansistr_decr_ref(Pointer(Result));
      exit;
    end;
-  if Assigned(Pointer(Result)) and (PAnsiRec(Pointer(Result)-AnsiFirstOff)^.Ref=1) then
+  if Assigned(Pointer(Result)) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(Pointer(Result)-AnsiFirstOff)^.Ref)=1) then
    begin
      ResultAddress:=Pointer(Result);
      if PAnsiRec(ResultAddress-AnsiFirstOff)^.Len<>Size then
@@ -1853,7 +1853,7 @@ procedure SetCodePage(var s : RawByteString; CodePage : TSystemCodePage; Convert
     TranslatedCodePage:=TranslatePlaceholderCP(CodePage);
     Convert:=Convert and
       (TranslatedCurrentCodePage<>TranslatedCodePage);
-    if not Convert and (PAnsiRec(pointer(S)-AnsiFirstOff)^.Ref=1) then
+    if not Convert and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PAnsiRec(pointer(S)-AnsiFirstOff)^.Ref)=1) then
       PAnsiRec(pointer(S)-AnsiFirstOff)^.CodePage:=CodePage
     else
       InternalSetCodePage(S,CodePage,Convert);

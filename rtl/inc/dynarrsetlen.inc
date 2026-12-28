@@ -42,14 +42,14 @@
        oldlen:=0;
      customcopy:=false;
      if assigned(olddata) then
-       if pdynarray(olddata-sizeof(tdynarray))^.refcount<>1 then
+       if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(pdynarray(olddata-sizeof(tdynarray))^.refcount)<>1 then
          customcopy:=dynarray_copy_may_raise(eletypemngd);
      custominitialize:=(newlen>oldlen) and
        dynarray_has_custom_operation(eletypemngd,rotInitialize,_size);
 
      if assigned(p) then
        begin
-          if pdynarray(p-sizeof(tdynarray))^.refcount<>1 then
+          if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(pdynarray(p-sizeof(tdynarray))^.refcount)<>1 then
             begin
                freshcarrier:=true;
                newp:=getmem(size);

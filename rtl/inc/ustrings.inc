@@ -230,7 +230,7 @@ Begin
   If p=Nil then
     exit;
   s:=nil;
-  If (PUnicodeRec(p-UnicodeFirstOff)^.ref=1) or { Shortcut declocked on ref = 1. }
+  If ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(p-UnicodeFirstOff)^.ref)=1) or { Shortcut declocked on ref = 1. }
      (PUnicodeRec(p-UnicodeFirstOff)^.ref>0) { ref = -1 is constant string. }
      and declocked(PUnicodeRec(p-UnicodeFirstOff)^.ref) then
     FreeMem(p-UnicodeFirstOff);
@@ -257,7 +257,7 @@ begin
         begin
           data[i]:=nil;
           with PUnicodeRec(p-UnicodeFirstOff)^ do
-            if Ref=1 then
+            if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(Ref)=1 then
               FreeMem(p-UnicodeFirstOff)
             else if Ref>0 then
               begin
@@ -598,7 +598,7 @@ begin
   S2Len:=PUnicodeRec(Pointer(S2)-UnicodeFirstOff)^.Len;
   OldDestP:=Pointer(DestS);
   { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-  if Assigned(OldDestP) and (PUnicodeRec(OldDestP-UnicodeFirstOff)^.Ref=1) then
+  if Assigned(OldDestP) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(OldDestP-UnicodeFirstOff)^.Ref)=1) then
     begin
       RealDestP:=OldDestP-UnicodeFirstOff;
       NewDestP:=ReallocMem(RealDestP,UnicodeFirstOff+sizeof(UnicodeChar)+(S1Len+S2Len)*sizeof(UnicodeChar))+UnicodeFirstOff;
@@ -656,7 +656,7 @@ begin
     end;
   OldDestP:=Pointer(DestS);
   { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-  if Assigned(OldDestP) and (PUnicodeRec(OldDestP-UnicodeFirstOff)^.Ref=1) then
+  if Assigned(OldDestP) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(OldDestP-UnicodeFirstOff)^.Ref)=1) then
     begin
       RealDestP:=OldDestP-UnicodeFirstOff;
       NewDestP:=ReallocMem(RealDestP,UnicodeFirstOff+sizeof(UnicodeChar)+NewLen*sizeof(UnicodeChar))+UnicodeFirstOff;
@@ -1188,7 +1188,7 @@ begin
       exit;
     end;
   sp:=Pointer(S);
-  if (sp<>nil) and (PUnicodeRec(sp-UnicodeFirstOff)^.Ref=1) then
+  if (sp<>nil) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(sp-UnicodeFirstOff)^.Ref)=1) then
     begin
       lens:=MemSize(sp-UnicodeFirstOff);
       lena:=L*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar));
@@ -1398,7 +1398,7 @@ Function fpc_unicodestr_Unique(Var S : Pointer): Pointer; [Public,Alias : 'FPC_U
 }
 begin
   result:=S;
-  If (result<>nil) and (PUnicodeRec(result-UnicodeFirstOff)^.Ref<>1) then
+  If (result<>nil) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(result-UnicodeFirstOff)^.Ref)<>1) then
     result:=fpc_truely_unicodestr_unique(S);
 end;
 {$endif FPC_HAS_UNICODESTR_UNIQUE}
@@ -1422,7 +1422,7 @@ begin
      fpc_unicodestr_decr_ref(Pointer(Result));
      exit;
    end;
-  if Assigned(Pointer(Result)) and (PUnicodeRec(Pointer(Result)-UnicodeFirstOff)^.Ref=1) then
+  if Assigned(Pointer(Result)) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(PUnicodeRec(Pointer(Result)-UnicodeFirstOff)^.Ref)=1) then
    begin
      ResultAddress:=Pointer(Result);
      if PUnicodeRec(ResultAddress-UnicodeFirstOff)^.Len<>Size then

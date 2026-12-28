@@ -1,7 +1,7 @@
 {$push}
 {$packrecords c}
 type
-  { Linux libc struct tm: nine int fields followed by long and char*. }
+  { Linux and Darwin libc struct tm: nine int fields followed by long and char*. }
   TZoneCalendar = record
     Second, Minute, Hour, Day, Month, Year, WeekDay, YearDay, Daylight: LongInt;
     Offset: NativeInt;

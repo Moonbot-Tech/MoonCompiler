@@ -1567,6 +1567,31 @@ var
   name : ShortString;
   level : Integer;
 
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+  NameOffset: QWord;
+
+  { dsymutil interns subprogram names. Read only the matched name,
+    using the same bounded section reader as inline DW_FORM_string. }
+  procedure ReadDsymName;
+  var
+    Strings: TDebugSection;
+    Reader: TEReader;
+    Offset, Size: LongInt;
+  begin
+    FillChar(Strings,SizeOf(Strings),0);
+    if not OpenSection('.debug_str',Strings,Offset,Size) then exit;
+    if NameOffset<QWord(Size) then
+      begin
+        Reader.Init;
+        Reader.Bind(Strings);
+        Reader.Seek(NameOffset);
+        Reader.ReadString(@name);
+        if Reader.Failed then name:='';
+      end;
+    ReleaseSection(Strings);
+  end;
+{$endif}
+
 procedure SkipAttr(var er: TEReader; form : QWord);
   var
     dl: DWord;
@@ -1756,6 +1781,9 @@ begin
           low_pc:=1;
           high_pc:=0;
           name:='';
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+          NameOffset:=High(QWord);
+{$endif}
           for i:=PtrInt(curAbbrev^.firstAttr) to PtrInt(curAbbrev^.firstAttr)+PtrInt(curAbbrev^.nAttrs)-1 do
             case abbrevs.Attrs[i].attr or uint32(abbrevs.Attrs[i].form) shl 8 of { Dispatch on attr and form at once. }
               $11 or DW_FORM_addr shl 8: { DW_AT_low_pc }
@@ -1768,6 +1796,14 @@ begin
                   high_pc:=0;
                   er.ReadNext(high_pc,header64.address_size);
                 end;
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+              $3 or DW_FORM_strp shl 8:
+                begin
+                  NameOffset:=0;
+                  if isdwarf64 then er.ReadNext(NameOffset,8)
+                  else er.ReadNext(NameOffset,4);
+                end;
+{$endif}
               $3 or DW_FORM_string shl 8: { DW_AT_name; avoid that we accidentally read an DW_FORM_strp entry }
                 begin
                   er.ReadString(@name);
@@ -1779,6 +1815,9 @@ begin
           if (addr>=low_pc) and (addr<high_pc) then
             begin
               found:=true;
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+              if NameOffset<>High(QWord) then ReadDsymName;
+{$endif}
               func:=name;
             end;
         end

@@ -2459,7 +2459,9 @@ type
     procedure Suspend; deprecated;
     procedure Terminate;
     function WaitFor: Integer; overload;
-{$if defined(MSWINDOWS) or (defined(LINUX) and not defined(ANDROID))}
+{$if defined(MSWINDOWS) or (defined(LINUX) and not defined(ANDROID)) or
+     (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
+{$define HAS_TIMED_THREAD_WAIT}
     function WaitFor(TimeoutMs: Cardinal): Boolean; overload;
 {$endif}
     class function CurrentIsMain : Boolean; static; inline;

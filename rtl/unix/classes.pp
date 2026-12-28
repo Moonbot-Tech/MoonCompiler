@@ -223,7 +223,37 @@ begin
 end;
 {$endif}
 
-{$IFDEF LINUX}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$DEFINE HAS_TTHREAD_GETSYSTEMTIMES}
+var
+  mach_task_self_: Cardinal; cvar; external;
+function mach_host_self: Cardinal; cdecl; external 'c';
+function mach_port_deallocate(Task, Port: Cardinal): cint; cdecl; external 'c';
+function host_statistics(Host: Cardinal; Flavor: cint; Data: Pointer; var Count: Cardinal): cint; cdecl; external 'c';
+
+class function TThread.GetSystemTimes(out aSystemTimes: TSystemTimes): Boolean;
+const
+  HOST_CPU_LOAD_INFO = 3;
+var
+  Host, Count: Cardinal;
+  Ticks: record
+    User, Kernel, Idle, Nice: Cardinal;
+  end;
+begin
+  aSystemTimes:=Default(TSystemTimes);
+  Host:=mach_host_self;
+  Count:=SizeOf(Ticks) div SizeOf(Cardinal);
+  Result:=host_statistics(Host,HOST_CPU_LOAD_INFO,@Ticks,Count)=0;
+  mach_port_deallocate(mach_task_self_,Host);
+  if Result then
+    begin
+      aSystemTimes.UserTime:=Ticks.User;
+      aSystemTimes.NiceTime:=Ticks.Nice;
+      aSystemTimes.IdleTime:=Ticks.Idle;
+      aSystemTimes.KernelTime:=QWord(Ticks.Kernel)+Ticks.Idle;
+    end;
+end;
+{$elseif defined(LINUX)}
 {$DEFINE HAS_TTHREAD_GETSYSTEMTIMES}
 class function TThread.GetSystemTimes(out aSystemTimes : TSystemTimes) : Boolean;
 var

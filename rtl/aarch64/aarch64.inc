@@ -149,9 +149,16 @@ procedure SysInitFPU;
     setfpcr(getfpcr and $ff3fffff);
     { clear all "exception happened" flags we care about}
     setfpsr(getfpsr and not(fpu_exception_mask shr fpu_exception_mask_to_status_mask_shift));
+{$if defined(darwin) and not defined(ios) and not defined(iphonesim)}
+    { Match the product FP environment in the main and all RTL threads.
+      SetExceptionMask can enable individual traps explicitly. }
+    setfpcr(getfpcr and not(fpu_exception_mask));
+    softfloat_exception_mask:=[Low(TFPUException)..High(TFPUException)];
+{$else}
     { enable invalid operations, overflow and division by zero exceptions. }
     setfpcr(((getfpcr and not(fpu_exception_mask)) or fpu_dze or fpu_ofe or fpu_ioe));
     softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
+{$endif}
     softfloat_exception_flags:=[];
   end;
 
@@ -215,7 +222,18 @@ Function Sptr : Pointer;assembler; nostackframe;
                              Multithreading
 ****************************************************************************}
 
-{ perform a thread-safe inc/dec }
+{$ifdef FPC_REF_ACQUIRE}
+{ A plain Ref=1 check skips the interlocked decrement. The final
+  owner must acquire the previous owner's release (2 -> 1) before
+  reusing a buffer, consulting weak registrations or running user code. }
+const fpc_in_aarch64_acquire_ref = fpc_in_cpu_first+2; { compiler/aarch64/ccpuinnr.inc }
+function AcquireRef(constref R: LongInt): LongInt; overload; [internproc:fpc_in_aarch64_acquire_ref];
+function AcquireRef(constref R: Int64): Int64; overload; [internproc:fpc_in_aarch64_acquire_ref];
+{$endif}
+
+{ Interlocked operations also publish data protected by the atomic word.
+  Use acquire/release for both LSE and exclusive loops. Never discard the
+  result into ZR on LSE: that can remove the acquire part. }
 
 {$define FPC_SYSTEM_HAS_DECLOCKED_LONGINT}
 function declocked(var l : longint) : boolean;assembler;nostackframe;
@@ -224,14 +242,14 @@ function declocked(var l : longint) : boolean;assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#-1
-    ldadd  w1,w2,[x0]
+    ldaddal  w1,w2,[x0]
     adds   w2,w2,w1
     cset   w0,eq
   {$else CPUAARCH64_HAS_LSE}
   .LDecLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr    w1,[x0]
     subs   w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr    w2,w1,[x0]
     cbnz   w2,.LDecLockedLoop
     cset   w0, eq
   {$endif CPUAARCH64_HAS_LSE}
@@ -242,12 +260,12 @@ procedure inclocked(var l : longint);assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#1
-    ldadd  w1,w2,[x0]
+    ldaddal  w1,w2,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LIncLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr    w1,[x0]
     add    w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr    w2,w1,[x0]
     cbnz   w2,.LIncLockedLoop
   {$endif CPUAARCH64_HAS_LSE}
   end;
@@ -260,14 +278,14 @@ function declocked(var l : int64) : boolean;assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#-1
-    ldadd  x1,x2,[x0]
+    ldaddal  x1,x2,[x0]
     adds   x2,x2,x1
     cset   w0,eq
    {$else CPUAARCH64_HAS_LSE}
   .LDecLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr    x1,[x0]
     subs   x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr    w2,x1,[x0]
     cbnz   w2,.LDecLockedLoop
     cset   w0, eq
   {$endif CPUAARCH64_HAS_LSE}
@@ -279,12 +297,12 @@ procedure inclocked(var l : int64);assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#1
-    ldadd  x1,x2,[x0]
+    ldaddal  x1,x2,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LIncLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr    x1,[x0]
     add    x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr    w2,x1,[x0]
     cbnz   w2,.LIncLockedLoop
   {$endif CPUAARCH64_HAS_LSE}
   end;
@@ -302,13 +320,13 @@ function fpc_atomic_dec_32 (var Target: longint) : longint; assembler; nostackfr
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#-1
-    ldadd  w1,w2,[x0]
+    ldaddal  w1,w2,[x0]
     add    w0,w2,w1
   {$else CPUAARCH64_HAS_LSE}
   .LInterDecLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr    w1,[x0]
     subs   w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr    w2,w1,[x0]
     cbnz   w2,.LInterDecLockedLoop
     mov    w0,w1
   {$endif CPUAARCH64_HAS_LSE}
@@ -327,13 +345,13 @@ function fpc_atomic_inc_32 (var Target: longint) : longint; assembler; nostackfr
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#1
-    ldadd  w1,w2,[x0]
+    ldaddal  w1,w2,[x0]
     add    w0,w2,w1
   {$else CPUAARCH64_HAS_LSE}
   .LInterIncLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr    w1,[x0]
     add    w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr    w2,w1,[x0]
     cbnz   w2,.LInterIncLockedLoop
     mov    w0,w1
   {$endif CPUAARCH64_HAS_LSE}
@@ -351,11 +369,11 @@ function fpc_atomic_xchg_32 (var Target: longint;Source : longint) : longint; as
   { side-effect: target := source                 }
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    swp    w1,w0,[x0]
+    swpal    w1,w0,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LInterLockedXchgLoop:
-    ldxr   w2,[x0]
-    stxr   w3,w1,[x0]
+    ldaxr    w2,[x0]
+    stlxr    w3,w1,[x0]
     cbnz   w3,.LInterLockedXchgLoop
     mov    w0,w2
   {$endif CPUAARCH64_HAS_LSE}
@@ -370,12 +388,12 @@ function fpc_atomic_add_32 (var Target: longint;Value : longint) : longint; asse
 {$endif VER3_2}
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    ldadd    w1,w0,[x0]
+    ldaddal  w1,w0,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LInterLockedXchgAddLoop:
-    ldxr   w2,[x0]
+    ldaxr    w2,[x0]
     add    w4,w2,w1
-    stxr   w3,w4,[x0]
+    stlxr    w3,w4,[x0]
     cbnz   w3,.LInterLockedXchgAddLoop
     mov    w0,w2
   {$endif CPUAARCH64_HAS_LSE}
@@ -393,14 +411,14 @@ function fpc_atomic_cmp_xchg_32(var Target: longint; NewValue: longint; Comparan
   { side-effect: NewValue stored in target if (target = comparand)   }
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    cas    w2,w1,[x0]
+    casal    w2,w1,[x0]
     mov    w0,w2
   {$else CPUAARCH64_HAS_LSE}
   .LInterlockedCompareExchangeLoop:
-    ldxr   w3,[x0]
+    ldaxr    w3,[x0]
     cmp    w3,w2
     csel   w4,w1,w3,eq
-    stxr   w5,w4,[x0]
+    stlxr    w5,w4,[x0]
     cbnz   w5,.LInterlockedCompareExchangeLoop
     mov    w0,w3
   {$endif CPUAARCH64_HAS_LSE}
@@ -416,13 +434,13 @@ function fpc_atomic_dec_64 (var Target: int64) : int64; assembler; nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#-1
-    ldadd  x1,x2,[x0]
+    ldaddal  x1,x2,[x0]
     add    x0,x2,x1
   {$else CPUAARCH64_HAS_LSE}
   .LInterDecLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr    x1,[x0]
     sub    x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr    w2,x1,[x0]
     cbnz   w2,.LInterDecLockedLoop
     mov    x0,x1
   {$endif CPUAARCH64_HAS_LSE}
@@ -438,13 +456,13 @@ function fpc_atomic_inc_64 (var Target: int64) : int64; assembler; nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#1
-    ldadd  x1,x2,[x0]
+    ldaddal  x1,x2,[x0]
     add    x0,x2,x1
   {$else CPUAARCH64_HAS_LSE}
   .LInterIncLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr    x1,[x0]
     add    x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr    w2,x1,[x0]
     cbnz   w2,.LInterIncLockedLoop
     mov    x0,x1
   {$endif CPUAARCH64_HAS_LSE}
@@ -459,11 +477,11 @@ function fpc_atomic_xchg_64 (var Target: int64;Source : int64) : int64; assemble
 {$endif VER3_2}
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    swp    x1,x0,[x0]
+    swpal    x1,x0,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LInterLockedXchgLoop:
-    ldxr   x2,[x0]
-    stxr   w3,x1,[x0]
+    ldaxr    x2,[x0]
+    stlxr    w3,x1,[x0]
     cbnz   w3,.LInterLockedXchgLoop
     mov    x0,x2
   {$endif CPUAARCH64_HAS_LSE}
@@ -478,12 +496,12 @@ function fpc_atomic_add_64 (var Target: int64;Value : int64) : int64; assembler;
 {$endif VER3_2}
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    ldadd    x1,x0,[x0]
+    ldaddal  x1,x0,[x0]
   {$else CPUAARCH64_HAS_LSE}
   .LInterLockedXchgAddLoop:
-    ldxr   x2,[x0]
+    ldaxr    x2,[x0]
     add    x4,x2,x1
-    stxr   w3,x4,[x0]
+    stlxr    w3,x4,[x0]
     cbnz   w3,.LInterLockedXchgAddLoop
     mov    x0,x2
   {$endif CPUAARCH64_HAS_LSE}
@@ -498,14 +516,14 @@ function fpc_atomic_cmp_xchg_64 (var Target: int64; NewValue, Comparand : int64)
 {$endif VER3_2}
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
-    cas    x2,x1,[x0]
+    casal    x2,x1,[x0]
     mov    x0,x2
   {$else CPUAARCH64_HAS_LSE}
   .LInterlockedCompareExchangeLoop:
-    ldxr   x3,[x0]
+    ldaxr    x3,[x0]
     cmp    x3,x2
     csel   x4,x1,x3,eq
-    stxr   w5,x4,[x0]
+    stlxr    w5,x4,[x0]
     cbnz   w5,.LInterlockedCompareExchangeLoop
     mov    x0,x3
   {$endif CPUAARCH64_HAS_LSE}

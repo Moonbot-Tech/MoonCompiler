@@ -129,6 +129,10 @@ procedure fpc_threaderror; [external name 'FPC_THREADERROR'];
 { Include OS specific parts. }
 {$i pthread.inc}
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$define DARWIN_ARM64}
+{$endif}
+
 {$if defined(linux) and not defined(android)}
 {$ifdef cpu64}
 function EventLibcClock(Id: LongInt; Stamp: PTimeSpec): LongInt;
@@ -442,8 +446,50 @@ end;
       end;
 
 
+{$ifdef DARWIN_ARM64}
+    { An external pthread can outlive the host's dlclose. Keep one loader
+      reference per attached thread. Transfer it to libSystem only once
+      DoneThread has finished, so cleanup never returns into an unloaded
+      image. Explicit detach/reattach reuses the pending reference. }
+    var
+      ReleaseKey: pthread_key_t;
+    threadvar
+      LibraryRef: Pointer;
+
+    function pthread_key_delete(key:pthread_key_t):cint; cdecl; external 'c';
+    { Only the argument matters to pthread. Use the actual libSystem
+      entry point, never a wrapper returning to this image. }
+    procedure LibraryRelease(Handle:Pointer); cdecl; external 'c' name 'dlclose';
+
+    procedure RetainThreadLibrary;
+      var
+        Info: dl_info;
+      begin
+        LibraryRef:=pthread_getspecific(ReleaseKey);
+        if Assigned(LibraryRef) then
+          begin
+            if pthread_setspecific(ReleaseKey,nil)<>0 then fpc_threaderror;
+          end
+        else
+          begin
+            if dladdr(@CthreadCleanup,@Info)=0 then
+              fpc_threaderror;
+            LibraryRef:=dlopen(Info.dli_fname,RTLD_NOLOAD or RTLD_LOCAL or RTLD_LAZY);
+            if not Assigned(LibraryRef) then
+              fpc_threaderror;
+          end;
+      end;
+{$endif}
+
     procedure RegisterThreadCleanup;
       begin
+{$ifdef DARWIN_ARM64}
+        if IsLibrary then
+          begin
+            if IsLibraryFinalizing then exit;
+            RetainThreadLibrary;
+          end;
+{$endif}
 {$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)}
         if IsLibrary then
           begin
@@ -453,7 +499,11 @@ end;
             exit;
           end;
 {$endif}
+{$ifdef DARWIN_ARM64}
+        if pthread_setspecific(CleanupKey,pthread_getspecific(tlskey))<>0 then fpc_threaderror;
+{$else}
         pthread_setspecific(CleanupKey,pthread_getspecific(tlskey));
+{$endif}
       end;
 
 
@@ -499,6 +549,10 @@ end;
         ReleasePriorityThread;
 {$endif}
 {$ifndef FPC_SECTION_THREADVARS}
+{$ifdef DARWIN_ARM64}
+        if IsLibrary and not IsLibraryFinalizing and Assigned(pthread_getspecific(tlskey)) and Assigned(LibraryRef) then
+          if pthread_setspecific(ReleaseKey,LibraryRef)<>0 then fpc_threaderror;
+{$endif}
         Fpmunmap(pointer(pthread_getspecific(tlskey)),threadvarblocksize);
 {$endif FPC_SECTION_THREADVARS}
         { Explicit DoneThread and destructor cleanup share the same release. }
@@ -589,7 +643,7 @@ end;
 
         { Initialize thread }
         InitThread(ti.stklen);
-{$if defined(LINUX) and not defined(ANDROID)}
+{$if (defined(LINUX) and not defined(ANDROID)) or defined(DARWIN_ARM64)}
         RegisterThreadCleanup;
 {$endif}
 
@@ -616,7 +670,11 @@ end;
     if (InterLockedExchange(longint(TLSInitialized),ord(true)) = 0) then
       begin
         { We're still running in single thread mode, setup the TLS }
+{$ifdef DARWIN_ARM64}
+        if pthread_key_create(@TLSKey,nil)<>0 then fpc_threaderror;
+{$else}
         pthread_key_create(@TLSKey,nil);
+{$endif}
 {$if defined(LINUX) and not defined(ANDROID)}
         EnsurePriorityProcess;
 {$endif}
@@ -638,7 +696,17 @@ end;
           pthread_key_create(@CleanupKey,nil)
         else
 {$endif}
+{$ifndef DARWIN_ARM64}
           pthread_key_create(@CleanupKey,@CthreadCleanup);
+{$else}
+        if pthread_key_create(@CleanupKey,@CthreadCleanup)<>0 then fpc_threaderror;
+        if IsLibrary then
+          begin
+            if pthread_key_create(@ReleaseKey,@LibraryRelease)<>0 then
+              fpc_threaderror;
+            RegisterThreadCleanup;
+          end;
+{$endif}
 {$if defined(LINUX) and not defined(ANDROID)}
         RegisterThreadCleanup;
 {$endif}
@@ -800,23 +868,104 @@ end;
       result:=0;
     end;
 
-{$if defined(LINUX) and not defined(ANDROID)}
+{$ifdef DARWIN_ARM64}
+function pthread_cond_timedwait_relative_np(Cond: ppthread_cond_t; Mutex: ppthread_mutex_t; Timeout: PTimeSpec): cint;
+  cdecl; external 'c';
+
+{ A relative wait cannot jump with wall-clock adjustments. Recompute the
+  remaining duration after spurious wakes without restarting the timeout. }
+function DarwinWaitUntil(Cond: ppthread_cond_t; Mutex: ppthread_mutex_t; Deadline: QWord): cint;
+var
+  Remaining: QWord;
+  Pause: TTimeSpec;
+begin
+  Remaining:=clock_gettime_nsec_np(CLOCK_MONOTONIC);
+  if Remaining>=Deadline then
+    exit(ESysETIMEDOUT);
+  Remaining:=Deadline-Remaining;
+  Pause.tv_sec:=Remaining div 1000000000;
+  Pause.tv_nsec:=Remaining mod 1000000000;
+  Result:=pthread_cond_timedwait_relative_np(Cond,Mutex,@Pause);
+end;
+
+function pthread_threadid_np(Thread: pthread_t; out Id: QWord): cint; cdecl; external 'c';
+function pthread_mach_thread_np(Thread: pthread_t): Cardinal; cdecl; external 'c';
+function thread_info(Port: Cardinal; Flavor: cint; Data: Pointer; var Count: Cardinal): cint; cdecl; external 'c';
+
+{ Darwin has no timed pthread_join. Finished and pthread_kill(...,0) can both
+  indicate exit before TLS destructors finish. Wait for native termination,
+  checking the unique ID in case the Mach port name has already been reused.
+  Only pthread_join consumes the joinable thread and returns its exit code. }
+function DarwinTimedJoin(Thread: TThreadID; TimeoutMs: Cardinal; Value: PPointer): cint;
+const
+  THREAD_IDENTIFIER_INFO = 4;
+  KERN_TERMINATED = 37;
+  MACH_SEND_INVALID_DEST = $10000003;
+var
+  Id, Deadline, NowNs: QWord;
+  Port, Count: Cardinal;
+  Info: record
+    ThreadId, ThreadHandle, DispatchQueue: QWord;
+  end;
+  Pause: TTimeSpec;
+begin
+  if TimeoutMs<>0 then
+    Deadline:=clock_gettime_nsec_np(CLOCK_MONOTONIC)+QWord(TimeoutMs)*1000000;
+  Result:=pthread_threadid_np(Thread,Id);
+  if Result<>0 then
+    exit;
+  Port:=pthread_mach_thread_np(Thread);
+  repeat
+    Count:=SizeOf(Info) div SizeOf(cint);
+    Result:=thread_info(Port,THREAD_IDENTIFIER_INFO,@Info,Count);
+    if (Result=KERN_TERMINATED) or (Result=MACH_SEND_INVALID_DEST) or
+       ((Result=0) and (Info.ThreadId<>Id)) then
+      exit(pthread_join(Thread,Value));
+    if Result<>0 then
+      exit(ESysEINVAL);
+    if TimeoutMs=0 then
+      exit(ESysEBUSY);
+    NowNs:=clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    if NowNs>=Deadline then
+      exit(ESysETIMEDOUT);
+    Pause.tv_sec:=0;
+    if Deadline-NowNs>1000000 then
+      Pause.tv_nsec:=1000000
+    else
+      Pause.tv_nsec:=Deadline-NowNs;
+    if (fpNanoSleep(@Pause,nil)<>0) and (fpGetErrno<>ESysEINTR) then
+      exit(fpGetErrno);
+  until false;
+end;
+{$endif}
+
+{$if (defined(LINUX) and not defined(ANDROID)) or defined(DARWIN_ARM64)}
   function CWaitForThreadTerminateEx(ThreadHandle: TThreadID; TimeoutMs: Cardinal;
     out ExitCode: DWord; out NativeError: LongInt): TThreadWaitResult;
     var
       Value: Pointer;
+{$ifndef DARWIN_ARM64}
       Deadline, Current, Pause: TTimeSpec;
       Remaining: Int64;
+{$endif}
     begin
       ExitCode:=0;
       NativeError:=0;
       Result:=twrError;
-      if ThreadHandle=0 then
+      if ThreadHandle=TThreadID(0) then
         NativeError:=ESysESRCH
+{$ifdef DARWIN_ARM64}
+      else if pthread_t(ThreadHandle)=pthread_self() then
+{$else}
       else if pthread_equal(pthread_t(ThreadHandle),pthread_self())<>0 then
+{$endif}
         NativeError:=ESysEDEADLK
       else if TimeoutMs=High(Cardinal) then
         NativeError:=pthread_join(pthread_t(ThreadHandle),@Value)
+{$ifdef DARWIN_ARM64}
+      else
+        NativeError:=DarwinTimedJoin(ThreadHandle,TimeoutMs,@Value);
+{$else}
       else if not Assigned(pthread_tryjoin_np) then
         NativeError:=ESysENOSYS
       else if TimeoutMs=0 then
@@ -868,6 +1017,7 @@ end;
                 end;
             until false;
         end;
+{$endif}
       if NativeError=0 then
         begin
           ExitCode:=DWord(PtrUInt(Value));
@@ -881,7 +1031,7 @@ end;
   function CWaitForThreadTerminate(ThreadHandle: TThreadID; TimeoutMs: LongInt): DWord; {0=no timeout}
     var
       NativeError: LongInt;
-{$if defined(LINUX) and not defined(ANDROID)}
+{$if (defined(LINUX) and not defined(ANDROID)) or defined(DARWIN_ARM64)}
       Timeout: Cardinal;
     begin
       if TimeoutMs<=0 then
@@ -946,6 +1096,20 @@ end;
   end;
 {$endif}
 
+{$ifdef DARWIN_ARM64}
+  type
+    TThreadSchedParam = record
+      Priority, Reserved: cint;
+    end;
+  const
+    { Darwin's timeshare priority range is 15..47, centered at 31. }
+    NormalThreadPriority = 31;
+  function pthread_getschedparam(Thread: pthread_t; out Policy: cint; out Param: TThreadSchedParam): cint;
+    cdecl; external 'c';
+  function pthread_setschedparam(Thread: pthread_t; Policy: cint; constref Param: TThreadSchedParam): cint;
+    cdecl; external 'c';
+{$endif}
+
     function CThreadSetPriority(threadHandle: TThreadID; Prio: longint): boolean;
 {$if defined(LINUX) and not defined(ANDROID)}
     var
@@ -967,6 +1131,25 @@ end;
       if P<>nil then Result:=fpSetPriority(PRIO_PROCESS,P^.Tid,-Prio)=0;
       pthread_mutex_unlock(@PriorityState^.Lock);
       pthread_setcancelstate(OldCancelState,nil);
+{$elseif defined(DARWIN_ARM64)}
+    var
+      Policy, Error: cint;
+      Param: TThreadSchedParam;
+    begin
+      if (Prio < -16) or (Prio > 16) then
+        begin
+          fpSetErrno(ESysEINVAL);
+          exit(False);
+        end;
+      Error:=pthread_getschedparam(ThreadHandle,Policy,Param);
+      if Error=0 then
+        begin
+          Param.Priority:=NormalThreadPriority+Prio;
+          Error:=pthread_setschedparam(ThreadHandle,Policy,Param);
+        end;
+      Result:=Error=0;
+      if not Result then
+        fpSetErrno(Error);
 {$else}
     begin
       {$Warning ThreadSetPriority needs to be implemented}
@@ -1002,6 +1185,18 @@ end;
       end;
       pthread_mutex_unlock(@PriorityState^.Lock);
       pthread_setcancelstate(OldCancelState,nil);
+{$elseif defined(DARWIN_ARM64)}
+    var
+      Policy, Error: cint;
+      Param: TThreadSchedParam;
+    begin
+      Error:=pthread_getschedparam(ThreadHandle,Policy,Param);
+      if Error<>0 then
+        begin
+          fpSetErrno(Error);
+          exit(High(Integer));
+        end;
+      Result:=Param.Priority-NormalThreadPriority;
 {$else}
     begin
       {$Warning ThreadGetPriority needs to be implemented}
@@ -1278,10 +1473,14 @@ end;
 
 function IntbasiceventWaitFor(Timeout : Cardinal;state:peventstate;FUseComWait : Boolean=False) : longint;
 var
-  timespec: ttimespec;
   errres: cint;
   isset: boolean;
+{$ifdef DARWIN_ARM64}
+  Deadline: QWord;
+{$else}
+  timespec: ttimespec;
   tnow : timeval;
+{$endif}
 {$if defined(linux) and not defined(android)}
   Duration: QWord;
 {$endif}
@@ -1311,6 +1510,9 @@ begin
     errres := ESysETIMEDOUT
   else if not plocaleventstate(state)^.FIsSet then
     begin
+{$ifdef DARWIN_ARM64}
+      Deadline:=clock_gettime_nsec_np(CLOCK_MONOTONIC)+QWord(Timeout)*1000000;
+{$else}
       //Wait with timeout using pthread_cond_timedwait
 {$if defined(Linux) and not defined(Android)}
       if EventClock(plocaleventstate(state)^.FClockID, @timespec) <> 0 then
@@ -1336,12 +1538,17 @@ begin
           inc(timespec.tv_sec);
           dec(timespec.tv_nsec, 1000000000);
         end;
+{$endif}
       while (not plocaleventstate(state)^.FDestroying) and
             (not plocaleventstate(state)^.FIsSet) and
             (errres=0) do
+{$ifdef DARWIN_ARM64}
+        errres:=DarwinWaitUntil(@plocaleventstate(state)^.Fcondvar,@plocaleventstate(state)^.feventsection,Deadline);
+{$else}
         errres := pthread_cond_timedwait(@plocaleventstate(state)^.Fcondvar,
                                          @plocaleventstate(state)^.feventsection,
                                          @timespec);
+{$endif}
     end;
 
   isset := plocaleventstate(state)^.FIsSet;
@@ -1445,8 +1652,12 @@ procedure intRTLEventWaitForTimeout(AEvent: PRTLEvent; Timeout: LongInt);
 var
   P: PINTRTLEvent;
   ErrRes: cint;
+{$ifdef DARWIN_ARM64}
+  Deadline: QWord;
+{$else}
   Deadline: TTimeSpec;
   NowTime: TimeVal;
+{$endif}
   HasLock: Boolean;
 {$if defined(linux) and not defined(android)}
   Duration: QWord;
@@ -1466,6 +1677,9 @@ begin
           end;
       { The deadline precedes a contended lock, so contention consumes the
         original timeout budget. Ready and zero waits do not read a clock. }
+{$ifdef DARWIN_ARM64}
+      Deadline:=clock_gettime_nsec_np(CLOCK_MONOTONIC)+QWord(Timeout)*1000000;
+{$else}
 {$if defined(linux) and defined(cpu64) and not defined(android)}
       if EventClock(CLOCK_REALTIME,@Deadline)<>0 then
         begin
@@ -1490,11 +1704,16 @@ begin
           Inc(Deadline.tv_sec);
           Dec(Deadline.tv_nsec,1000000000);
         end;
+{$endif}
     end;
   if not HasLock then pthread_mutex_lock(@P^.Mutex);
   ErrRes:=0;
   while (Timeout>0) and not P^.IsSet and (ErrRes=0) do
+{$ifdef DARWIN_ARM64}
+    ErrRes:=DarwinWaitUntil(@P^.CondVar,@P^.Mutex,Deadline);
+{$else}
     ErrRes:=pthread_cond_timedwait(@P^.CondVar,@P^.Mutex,@Deadline);
+{$endif}
   P^.IsSet:=False;
   pthread_mutex_unlock(@P^.Mutex);
 end;
@@ -1526,6 +1745,15 @@ end;
 Function CDoneThreads : Boolean;
 
 begin
+{$ifdef DARWIN_ARM64}
+  if IsLibraryFinalizing then
+    begin
+      CReleaseThreadVars;
+      pthread_key_delete(ReleaseKey);
+      pthread_key_delete(CleanupKey);
+      pthread_key_delete(TLSKey);
+    end;
+{$endif}
 {$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)}
   if IsLibraryFinalizing then
     begin
@@ -1564,7 +1792,7 @@ begin
     ThreadSwitch           :=@CThreadSwitch;
     CloseThread	           :=@CCloseThread;
     WaitForThreadTerminate :=@CWaitForThreadTerminate;
-{$if defined(LINUX) and not defined(ANDROID)}
+{$if (defined(LINUX) and not defined(ANDROID)) or defined(DARWIN_ARM64)}
     WaitForThreadTerminateEx:=@CWaitForThreadTerminateEx;
 {$endif}
     ThreadSetPriority      :=@CThreadSetPriority;

@@ -4386,7 +4386,11 @@ end;
 
 function TRecordData.GetMethodTable: PRecordMethodTable;
 begin
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+    Result:=PRecordMethodTable(AlignToPtr(GetExtendedFields^.Tail));
+{$else}
     Result:=PRecordMethodTable(GetExtendedFields^.Tail);
+{$endif}
 end;
 
 { TVmtExtendedFieldTable }

@@ -80,6 +80,12 @@
       asm
         // { round to signed integer towards zero }
         fcvtzs x0,d0
+{$if defined(darwin) and not defined(ios) and not defined(iphonesim)}
+        mov x1,#0x8000000000000000
+        fcmp d0,d0
+        ccmn x0,#1,#1,vc
+        csel x0,x0,x1,vc
+{$endif}
       end;
     {$endif FPC_SYSTEM_HAS_TRUNC}
 
@@ -93,5 +99,11 @@
         // { convert to signed integer rounding towards zero (there's no "round to
         //   integer using current rounding mode") }
         fcvtzs x0,d0
+{$if defined(darwin) and not defined(ios) and not defined(iphonesim)}
+        mov x1,#0x8000000000000000
+        fcmp d0,d0
+        ccmn x0,#1,#1,vc
+        csel x0,x0,x1,vc
+{$endif}
       end;
     {$endif FPC_SYSTEM_HAS_ROUND}
