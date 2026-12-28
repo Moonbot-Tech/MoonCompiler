@@ -899,6 +899,7 @@ function thread_info(Port: Cardinal; Flavor: cint; Data: Pointer; var Count: Car
 function DarwinTimedJoin(Thread: TThreadID; TimeoutMs: Cardinal; Value: PPointer): cint;
 const
   THREAD_IDENTIFIER_INFO = 4;
+  KERN_INVALID_ARGUMENT = 4;
   KERN_TERMINATED = 37;
   MACH_SEND_INVALID_DEST = $10000003;
 var
@@ -921,7 +922,10 @@ begin
     if (Result=KERN_TERMINATED) or (Result=MACH_SEND_INVALID_DEST) or
        ((Result=0) and (Info.ThreadId<>Id)) then
       exit(pthread_join(Thread,Value));
-    if Result<>0 then
+    { A dying port can still exist after its thread has been detached
+      from it. Retry under the original deadline until termination is
+      observable. Never infer permission to block from this error. }
+    if (Result<>0) and (Result<>KERN_INVALID_ARGUMENT) then
       exit(ESysEINVAL);
     if TimeoutMs=0 then
       exit(ESysEBUSY);
