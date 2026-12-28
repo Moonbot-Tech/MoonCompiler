@@ -51,7 +51,9 @@ uses SysUtils;
 {$linklib pthread}
 {$endif}
 
-function NativeMalloc(Size: SizeUInt): Pointer; cdecl; public name 'moon_pcre_malloc';
+const NativePrefix = {$if defined(DARWIN) and defined(CPUAARCH64)}'_' + {$endif}'moon_pcre_';
+
+function NativeMalloc(Size: SizeUInt): Pointer; cdecl; public name NativePrefix + 'malloc';
 begin
   try
     Result := GetMem(Size);
@@ -61,31 +63,31 @@ begin
   end;
 end;
 
-procedure NativeFree(Block: Pointer); cdecl; public name 'moon_pcre_free';
+procedure NativeFree(Block: Pointer); cdecl; public name NativePrefix + 'free';
 begin
   FreeMem(Block);
 end;
 
-function NativeCopy(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name 'moon_pcre_memcpy';
+function NativeCopy(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memcpy';
 begin
   if Count <> 0 then
     Move(Source^, Destination^, Count);
   Result := Destination;
 end;
 
-function NativeMove(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name 'moon_pcre_memmove';
+function NativeMove(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memmove';
 begin
   Result := NativeCopy(Destination, Source, Count);
 end;
 
-function NativeFill(Destination: Pointer; Value: Integer; Count: SizeUInt): Pointer; cdecl; public name 'moon_pcre_memset';
+function NativeFill(Destination: Pointer; Value: Integer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memset';
 begin
   if Count <> 0 then
     FillChar(Destination^, Count, Byte(Value));
   Result := Destination;
 end;
 
-function NativeCompare(Left, Right: PByte; Count: SizeUInt): Integer; cdecl; public name 'moon_pcre_memcmp';
+function NativeCompare(Left, Right: PByte; Count: SizeUInt): Integer; cdecl; public name NativePrefix + 'memcmp';
 begin
   while Count <> 0 do begin
     if Left^ <> Right^ then
@@ -97,7 +99,7 @@ begin
   Result := 0;
 end;
 
-function NativeLength(Text: PAnsiChar): SizeUInt; cdecl; public name 'moon_pcre_strlen';
+function NativeLength(Text: PAnsiChar): SizeUInt; cdecl; public name NativePrefix + 'strlen';
 var
   Cursor: PAnsiChar;
 begin
@@ -107,7 +109,7 @@ begin
   Result := Cursor - Text;
 end;
 
-function NativeFind(Text: PAnsiChar; Value: Integer): PAnsiChar; cdecl; public name 'moon_pcre_strchr';
+function NativeFind(Text: PAnsiChar; Value: Integer): PAnsiChar; cdecl; public name NativePrefix + 'strchr';
 begin
   repeat
     if Byte(Text^) = Byte(Value) then

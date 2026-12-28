@@ -1898,7 +1898,7 @@ begin
 end;
 
 procedure TFPHTTPConnection.SetupSocket;
-{$if defined(FreeBSD) or defined(Linux) or defined(Windows)}
+{$if defined(FreeBSD) or defined(Linux) or defined(Windows) or (defined(Darwin) and defined(CPUAARCH64) and not defined(iOS) and not defined(iPhoneSim))}
 var
   NoDelay: LongInt;
 {$endif}
@@ -1907,7 +1907,7 @@ begin
   FSocket.ReadFlags:=MSG_NOSIGNAL;
   FSocket.WriteFlags:=MSG_NOSIGNAL;
 {$endif}
-{$if defined(FreeBSD) or defined(Linux) or defined(Windows)}
+{$if defined(FreeBSD) or defined(Linux) or defined(Windows) or (defined(Darwin) and defined(CPUAARCH64) and not defined(iOS) and not defined(iPhoneSim))}
   if KeepConnections then
     begin
     NoDelay:=1;

@@ -610,7 +610,7 @@ uses
   {$ELSE}
   Variants,
   {$ENDIF}
-  {$if defined(LINUX) and defined(CPUX86_64)}
+  {$if (defined(LINUX) and defined(CPUX86_64)) or (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
     {$IFDEF FPC_DOTTEDUNITS}
     Api.Ffi.manager,
     {$ELSE}

@@ -37,8 +37,30 @@ begin
     P.Dependencies.Add('fcl-hash');
     P.Dependencies.Add('hash');
     P.Dependencies.Add('libffi',[Linux]);
+    if Defaults.CPU=aarch64 then P.Dependencies.Add('libffi',[darwin]);
     P.Dependencies.Add('libpcre',[Win64,Linux,darwin]);
     P.Dependencies.Add('wasm-utils',[wasip1,wasip1threads]);
+    if (Defaults.OS=darwin) and (Defaults.CPU=aarch64) then
+      begin
+        P.SourcePath.Add('src/darwin');
+        T:=P.Targets.AddUnit('posix.systypes.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.time.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.systime.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.errno.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.unistd.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.stdio.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.fcntl.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.sysstat.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.sysmman.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.dlfcn.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.syssocket.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.netinetin.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.arpainet.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.netdb.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.poll.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.pthread.pp',[darwin]);
+        T:=P.Targets.AddUnit('posix.signal.pp',[darwin]);
+      end;
     P.SourcePath.Add('src');
     P.IncludePath.Add('src');
     { System.ZLib shares the RTL reader's native zlib objects. }
@@ -46,6 +68,20 @@ begin
     P.ObjectPath.Add('../../rtl/inc/zlib/x86_64-linux',[Linux]);
     P.ObjectPath.Add('native/brotli/x86_64-win64',[Win64]);
     P.ObjectPath.Add('native/brotli/x86_64-linux',[Linux]);
+    P.ObjectPath.Add('../../rtl/inc/zlib/aarch64-darwin',[aarch64],[darwin]);
+    P.ObjectPath.Add('native/brotli/aarch64-darwin',[aarch64],[darwin]);
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_constants.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_context.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_dictionary.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_platform.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_shared_dictionary.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_common_transform.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_bit_reader.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_decode.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_huffman.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_prefix.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_state.o',[aarch64],[darwin],'$(unitinstalldir)');
+    P.InstallFiles.Add('native/brotli/aarch64-darwin/moonbrotli_dec_static_init.o',[aarch64],[darwin],'$(unitinstalldir)');
     P.InstallFiles.Add('native/brotli/x86_64-win64/moonbrotli_common_constants.o',[Win64],'$(unitinstalldir)');
     P.InstallFiles.Add('native/brotli/x86_64-win64/moonbrotli_common_context.o',[Win64],'$(unitinstalldir)');
     P.InstallFiles.Add('native/brotli/x86_64-win64/moonbrotli_common_dictionary.o',[Win64],'$(unitinstalldir)');
@@ -101,7 +137,9 @@ begin
     T:=P.Targets.AddUnit('system.masks.pp');
     T.ResourceStrings := True;
     T:=P.Targets.AddUnit('system.zlib.pp',[Win64,Linux]);
+    if Defaults.CPU=aarch64 then T.OSes:=T.OSes+[darwin];
     T:=P.Targets.AddUnit('moon.brotli.pp',[Win64,Linux]);
+    if Defaults.CPU=aarch64 then T.OSes:=T.OSes+[darwin];
     T:=P.Targets.AddUnit('system.net.urlclient.pp');
     T.Dependencies.AddUnit('system.netencoding');
     T:=P.Targets.AddUnit('system.imagelist.pp');

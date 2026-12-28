@@ -34,7 +34,9 @@ function DecoderRun(State: Pointer; var AvailableIn: SizeUInt; var NextIn: PByte
   external name 'moon_brotli_BrotliDecoderDecompressStream';
 function DecoderError(State: Pointer): Integer; cdecl; external name 'moon_brotli_BrotliDecoderGetErrorCode';
 
-function BrotliMalloc(Size: SizeUInt): Pointer; cdecl; public name 'moon_brotli_malloc';
+const NativePrefix = {$if defined(DARWIN) and defined(CPUAARCH64)}'_' + {$endif}'moon_brotli_';
+
+function BrotliMalloc(Size: SizeUInt): Pointer; cdecl; public name NativePrefix + 'malloc';
 begin
   try
     Result := GetMem(Size);
@@ -44,24 +46,24 @@ begin
   end;
 end;
 
-procedure BrotliFree(Block: Pointer); cdecl; public name 'moon_brotli_free';
+procedure BrotliFree(Block: Pointer); cdecl; public name NativePrefix + 'free';
 begin
   FreeMem(Block);
 end;
 
-function BrotliCopy(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name 'moon_brotli_memcpy';
+function BrotliCopy(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memcpy';
 begin
   If Count <> 0 then
     Move(Source^, Destination^, Count);
   Result := Destination;
 end;
 
-function BrotliMove(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name 'moon_brotli_memmove';
+function BrotliMove(Destination, Source: Pointer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memmove';
 begin
   Result := BrotliCopy(Destination, Source, Count);
 end;
 
-function BrotliFill(Destination: Pointer; Value: Integer; Count: SizeUInt): Pointer; cdecl; public name 'moon_brotli_memset';
+function BrotliFill(Destination: Pointer; Value: Integer; Count: SizeUInt): Pointer; cdecl; public name NativePrefix + 'memset';
 begin
   If Count <> 0 then
     FillChar(Destination^, Count, Byte(Value));

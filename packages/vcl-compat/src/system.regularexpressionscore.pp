@@ -35,10 +35,10 @@ interface
 {$ENDIF}
 
 // Determine which pcre2 library to use.
-// On Darwin (macOS), only libpcre2-8 is available, even when using wide strings.
+// The native macOS ARM64 SDK includes the same private PCRE2-16 as Win64 and Linux.
 // USE_PCRE2_8 can also be forced externally via -dUSE_PCRE2_8.
 {$IFNDEF USE_PCRE2_8}
-  {$IFDEF DARWIN}
+  {$IF defined(DARWIN) and (not defined(CPUAARCH64) or defined(IOS) or defined(IPHONESIM))}
     {$DEFINE USE_PCRE2_8}
   {$ELSE}
     {$IFDEF USEWIDESTRING}

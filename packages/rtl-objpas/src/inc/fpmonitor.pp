@@ -408,7 +408,11 @@ end;
 
 procedure ThrowNotOwnedBy(aThread : TThreadID);
 begin
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+  Raise EMonitor.CreateFmt('Lock not owned by this thread %d <> %d',[PtrUInt(aThread),PtrUInt(GetCurrentThreadId)]);
+{$else}
   Raise EMonitor.CreateFmt('Lock not owned by this thread %d <> %d',[aThread,GetCurrentThreadId]);
+{$endif}
 end;
 
 
