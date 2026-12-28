@@ -85,6 +85,9 @@ def main():
         print('PASS', exe.parent.name, *arguments, flush=True)
 
     if args.group in ('compact', 'all'):
+        queue = build('medium-queue', 'MediumQueue.dpr', source,
+                      ['-dFPCMM_MEDIUMLASTFREE_TEST', '-dFPCX64MM_DIAGNOSTIC'])
+        run(queue, [], 'MEDIUM_QUEUE_PASS')
         compact = build('compact', 'compact_contract.dpr', source,
                         ['-dFPCMM_SMALLLASTFREE_TEST', '-dFPCMM_MEDIUMLASTFREE_TEST'])
         run(compact, ['off'], 'COMPACT_INACTIVE_PASS')

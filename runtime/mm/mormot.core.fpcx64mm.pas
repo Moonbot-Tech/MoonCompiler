@@ -2315,7 +2315,7 @@ begin
   end;
 end;
 
-function DiagPendingSmallPool(P: pointer; Info: PMediumBlockInfo): boolean;
+function DiagPendingBlock(P: pointer; Info: PMediumBlockInfo; SmallPool: boolean): boolean;
 var
   pool: PMediumBlockPoolHeader;
   block, limit: PByte;
@@ -2339,8 +2339,8 @@ begin
         if pool^.Reserved1 <> PtrUInt(Info) then
           exit;
         {$endif FPCMM_MS_MEDIUM}
-        // A queued empty small pool is internal, without a user registry entry.
-        // Validate its real physical block boundary before interpreting it.
+        // Internal small pools have no registry entry. A freed medium
+        // record can be reused by another allocation before queue drain.
         if (Info^.SequentialFeedBytesLeft <> 0) and
            (PtrUInt(Info^.LastSequentiallyFed) >= PtrUInt(pool)) and
            (PtrUInt(Info^.LastSequentiallyFed) <= PtrUInt(limit)) then
@@ -2356,10 +2356,14 @@ begin
              (size > PtrUInt(limit - block)) then
             exit;
           if block = P then
+          begin
+            if not SmallPool then
+              exit(header and ExtractSmallFlagsMask = IsMediumBlockFlag);
             exit((header and ExtractSmallFlagsMask =
                     IsMediumBlockFlag or IsSmallBlockPoolInUseFlag) and
                  (size >= SmallBlockPoolHeaderSize) and
                  (PSmallBlockPoolHeader(P)^.BlocksInUse = 0));
+          end;
           inc(block, size);
         end;
         exit;
@@ -2411,7 +2415,7 @@ begin
     {$endif FPCMM_SMALLNOTWITHMEDIUM}
     if smallpool then
     begin
-      if not DiagPendingSmallPool(node, Info) then
+      if not DiagPendingBlock(node, Info, true) then
       begin
         DiagLatchPointer('medium-last-free-small-pool', node);
         DiagRaiseIfFailed;
@@ -2435,11 +2439,12 @@ begin
       if found then
         recordinfo := DiagRegistry[slot];
       DiagLockRelease(DiagSegLocks[seg].Locked);
-      if not found or (recordinfo.State <> DiagFreed) or
+      if (not found and not DiagPendingBlock(node, Info, false)) or
+         (found and ((recordinfo.State <> DiagFreed) or
          (recordinfo.Kind <> DiagMedium)
        {$ifdef FPCMM_MS_MEDIUM} or
          (recordinfo.Owner <> PtrUInt(Info))
-       {$endif FPCMM_MS_MEDIUM} then
+       {$endif FPCMM_MS_MEDIUM})) then
       begin
         DiagLatch('medium-last-free-registry', node, recordinfo, found);
         DiagRaiseIfFailed;

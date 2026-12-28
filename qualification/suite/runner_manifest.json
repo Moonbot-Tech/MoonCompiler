@@ -5092,7 +5092,7 @@
     },
     "sources": {
       "current": {
-        "commit": "5bf9d12c372a76b3752080af2a43aa498d278ee9",
+        "commit": "d0024480f2324bc5a59864afaba646efa4856e92",
         "compiler_allow": [
           "moonbot-compiler-beta"
         ],
@@ -5123,7 +5123,8 @@
         "test_patch": "patches/mormot-current-numeric-contract.diff",
         "test_path": "fixtures/mormot-2.3.8832/test",
         "url": "https://github.com/Moonbot-Tech/MoonORMot.git",
-        "version_reference": "moonormot.version.inc"
+        "version_reference": "moonormot.version.inc",
+        "requires_arm64_mm": true
       },
       "compiler-corpus-2026": {
         "commit": "bc189414f1b9ea163d24029cc8e814405e8e0cb5",
