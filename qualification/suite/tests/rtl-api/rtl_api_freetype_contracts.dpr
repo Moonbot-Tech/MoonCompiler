@@ -147,9 +147,10 @@ begin
   Check(SizeOf(FT_F26Dot6)=SizeOf(FT_Long),'C long metric width');
   Check((SizeOf(FT_Bitmap)=40) and (NativeUInt(@Bitmap.pixel_mode)-NativeUInt(@Bitmap)=26),'bitmap C layout');
   Check(FT_ENCODING_UNICODE=$756E6963,'encoding tag byte order');
-{$IFDEF LINUX}
+{$IF DEFINED(LINUX) OR (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
   Check(SizeOf(FT_Bitmap_Size)=32,'LP64 bitmap strike size');
   Check((SizeOf(Slot)=304) and (NativeUInt(@Slot.other)-NativeUInt(@Slot)=288),'LP64 glyph slot layout');
+  {$IFDEF LINUX}
   Check(InitializeFreetype('libfreetype.so.6')=1,'system FreeType');
   try
     CheckAddresses(True);
@@ -179,6 +180,7 @@ begin
     ReleaseFreetype;
   end;
   CheckAddresses(False);
+  {$ENDIF}
 {$ELSE}
   Check(SizeOf(FT_Bitmap_Size)=16,'LLP64 bitmap strike size');
 {$ENDIF}

@@ -85,6 +85,10 @@ python3 scripts/run_dwarf_format_interop_gate.py \
 scripts/run_extra_corpus.sh "$FPC" "$CFG"
 ```
 
+The forms gates also run [Mega effects](tests/mega/effects/README.md) on
+Win64, Linux x86-64 and macOS ARM64. Use `--findings` on that runner for a shorter replay of
+indexing, JSON and record lifetime checks. Both runs require the same results.
+
 ## Win64
 
 From the repository root:

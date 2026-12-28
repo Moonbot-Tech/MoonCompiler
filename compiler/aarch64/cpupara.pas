@@ -172,6 +172,10 @@ unit cpupara;
             result:=true;
             exit;
           end;
+        { Delphi Assign records and their static arrays have a caller-owned
+          copy with a hidden ownership flag. Even a small copy needs an address. }
+        if (def.typ in [recorddef,arraydef]) and is_delphi_assign_record(def) then
+          exit(true);
         case def.typ of
           objectdef:
             result:=is_object(def);
@@ -274,6 +278,25 @@ unit cpupara;
                     register:=NR_XR;
                   end
               end
+            else if (p.proccalloption in cstylearrayofconst) and
+                    is_array_of_const(hp.vardef) and
+                    not assigned(get_high_value_sym(hp)) then
+              begin
+                { Only the C vararg placeholder has no actual location.
+                  A Delphi cdecl declaration with High passes both arguments. }
+                hp.paraloc[side].init;
+                hp.paraloc[side].size:=OS_NO;
+                hp.paraloc[side].def:=hp.vardef;
+                hp.paraloc[side].alignment:=std_param_align;
+                hp.paraloc[side].intsize:=0;
+                with hp.paraloc[side].add_location^ do
+                  begin
+                    loc:=LOC_REGISTER;
+                    register:=NR_X0;
+                    size:=OS_ADDR;
+                    def:=hp.vardef;
+                  end;
+              end
             else
               alloc_para(hp.paraloc[side],p,hp.varspez,side,hp.vardef,isvariadic,
                 (vo_is_parentfp in hp.varoptions) and
@@ -354,24 +377,6 @@ unit cpupara;
         firstparaloc: boolean;
       begin
         result.init;
-
-        { currently only support C-style array of const,
-          there should be no location assigned to the vararg array itself }
-        if (p.proccalloption in cstylearrayofconst) and
-           is_array_of_const(paradef) then
-          begin
-            result.size:=OS_NO;
-            result.def:=paradef;
-            result.alignment:=std_param_align;
-            result.intsize:=0;
-            paraloc:=result.add_location;
-            { hack: the paraloc must be valid, but is not actually used }
-            paraloc^.loc:=LOC_REGISTER;
-            paraloc^.register:=NR_X0;
-            paraloc^.size:=OS_ADDR;
-            paraloc^.def:=paradef;
-            exit;
-          end;
 
         if push_addr_param(varspez,paradef,p.proccalloption) then
           begin

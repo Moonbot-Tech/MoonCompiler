@@ -133,14 +133,18 @@ end;
 
 procedure TPulseWorker.Execute;
 begin
+  {$ifndef PULSE_DARWIN_ARM64}
   PinWorkerThread(FIndex);
   PulseInitializeThreadCoreCounter;
   try
+  {$endif}
     StartEvent.WaitFor(INFINITE);
     RunWork;
+  {$ifndef PULSE_DARWIN_ARM64}
   finally
     PulseShutdownThreadCoreCounter;
   end;
+  {$endif}
 end;
 
 function TPulseWorkerBase.InitialDigest: UInt64;
@@ -335,9 +339,11 @@ procedure TPersistentWorker.Execute;
 begin
   If FDiscard then
     Exit;
+  {$ifndef PULSE_DARWIN_ARM64}
   PinWorkerThread(FIndex);
   PulseInitializeThreadCoreCounter;
   try
+  {$endif}
     while True do
     begin
       PersistentStartEvents[FIndex].WaitFor(INFINITE);
@@ -354,9 +360,11 @@ begin
       end;
       PersistentDoneEvents[FIndex].SetEvent;
     end;
+  {$ifndef PULSE_DARWIN_ARM64}
   finally
     PulseShutdownThreadCoreCounter;
   end;
+  {$endif}
 end;
 
 constructor TQueueWorker.Create(Role: TQueueRole; Count: Integer);
@@ -369,14 +377,18 @@ end;
 
 procedure TQueueWorker.Execute;
 begin
+  {$ifndef PULSE_DARWIN_ARM64}
   PinWorkerThread(Ord(FRole));
   PulseInitializeThreadCoreCounter;
   try
+  {$endif}
     StartEvent.WaitFor(INFINITE);
     RunWork;
+  {$ifndef PULSE_DARWIN_ARM64}
   finally
     PulseShutdownThreadCoreCounter;
   end;
+  {$endif}
 end;
 
 procedure TQueueWorker.RunWork;
@@ -677,8 +689,10 @@ begin
   { An eight-core stand shares the last worker logical CPU with the mostly
     waiting coordinator.  This keeps every worker's SMT sibling free.  With
     nine physical CPUs the affinity reservation gives the coordinator its own. }
+  {$ifndef PULSE_DARWIN_ARM64}
   If not CanPinWorkerThreads(Length(PersistentWorkers)) then
     raise EAbort.Create('thread workload requires eight available logical CPUs');
+  {$endif}
   PersistentStop := False;
   for I := 0 to High(PersistentWorkers) do
   begin
@@ -787,9 +801,11 @@ begin
   AllocatorCase := (Pos('parallel-alloc-free-', SelectedCase) > 0) or
     (Pos('cross-thread-free-4', SelectedCase) > 0);
   If RuntimeInitialized then
+    {$ifdef PULSE_DARWIN_ARM64}InitializeData(False, False);{$else}
     InitializeData(AllocatorCase and
       (GetEnvironmentVariable('PULSE_FIXED_ALLOCATOR_ROWS') <> ''),
       AllocatorCase);
+    {$endif}
   UnitName := ManagerName;
   Found := False;
   try

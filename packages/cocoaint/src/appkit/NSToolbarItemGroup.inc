@@ -17,7 +17,7 @@ type
         0: (_anonBitField__giFlags0: cuint);
         1: (
           dirtiedLayout: 0..1;
-          reserved: 0..((1 shl 31)-1);
+          reserved: 0..$7fffffff;
         );
       end;
     _giReserved: id;

@@ -77,6 +77,9 @@ OSPROCINC=$(RTL)/darwin/$(CPU_TARGET)
 UNIXINC=$(RTL)/unix
 UNITPREFIX=rtl
 INITCDIR=$(UNIXINC)
+ifeq ($(CPU_OS_TARGET),aarch64-darwin)
+override TARGET_IMPLICITUNITS+=zlibraw
+endif
 
 SYSUTILS_DEPS_OS=$(SYSCTLUNIT)$(PPUEXT) $(BASEUNIXUNIT)$(PPUEXT) $(UNIXUNIT)$(PPUEXT) $(ERRORSUNIT)$(PPUEXT) $(UNIXTYPEUNIT)$(PPUEXT)
 BASEUNIX_DEPS_OS=$(SYSCTLUNIT)$(PPUEXT)
@@ -95,6 +98,16 @@ override FPCOPT+=-dFPC_USE_LIBC
 OBJPASDIR=$(RTL)/objpas
 
 [rules]
+ifeq ($(CPU_OS_TARGET),aarch64-darwin)
+fpc_units: zlibraw$(PPUEXT)
+zlibraw$(PPUEXT): $(INC)/zlibraw.pp $(SYSTEMUNIT)$(PPUEXT)
+	$(COMPILER) -Fo$(INC)/zlib/$(CPU_OS_TARGET) $<
+fpc_install: fpc_zlib_install
+fpc_zlib_install:
+	$(MKDIR) $(INSTALL_UNITDIR)
+	$(INSTALL) $(INC)/zlib/$(CPU_OS_TARGET)/moonzlib_*.o $(INSTALL_UNITDIR)
+endif
+
 # Get the system independent include file names.
 # This will set the following variables :
 # SYSINCNAMES

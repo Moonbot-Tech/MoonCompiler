@@ -1,8 +1,12 @@
 unit Moon.Diagnostics;
 
 {$mode delphiunicode}{$H+}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$define MAC_ARM64}
+{$else}
 {$if not defined(CPUX86_64)}{$fatal Moon.Diagnostics requires x86-64}{$endif}
 {$if not (defined(LINUX) or defined(WIN64))}{$fatal Unsupported report target}{$endif}
+{$endif}
 
 interface
 
@@ -73,11 +77,19 @@ implementation
 
 uses
   lnfodwrf, Moon.Diagnostics.Http, Moon.Diagnostics.Zip,
-  {$ifdef LINUX}BaseUnix, UnixType, Dynlibs{$else}Windows{$endif};
+  {$if defined(LINUX) or defined(MAC_ARM64)}BaseUnix, UnixType, Dynlibs{$else}Windows{$endif};
 
 const
   MaxFrames = 128;
   StackBytes = 4096;
+  {$ifdef MAC_ARM64}
+  RegisterNames: array[0..37] of string = (
+    'X0', 'X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'X8', 'X9',
+    'X10', 'X11', 'X12', 'X13', 'X14', 'X15', 'X16', 'X17', 'X18', 'X19',
+    'X20', 'X21', 'X22', 'X23', 'X24', 'X25', 'X26', 'X27', 'X28',
+    'FP', 'LR', 'SP', 'PC', 'CPSR', 'FAR', 'ESR', 'FPSR', 'FPCR');
+type
+  {$else}
   CodeBeforeBytes = 128;
   CodeAfterBytes = 128;
   OperandBytes = 64;
@@ -102,14 +114,16 @@ type
     {$ifdef WIN64}Protection: LongWord;{$endif}
   end;
 
+  {$endif}
   TRawSnapshot = record
     ThreadId, MonotonicNS: QWord;
     MemoryStart: PtrUInt;
-    Registers: array[0..17] of QWord;
+    Registers: array[0..High(RegisterNames)] of QWord;
     Count, UnwindStatus, MemoryCount: LongInt;
     Hardware: Boolean;
     Frames: array[0..MaxFrames - 1] of PtrUInt;
     Memory: array[0..StackBytes - 1] of Byte;
+    {$ifndef MAC_ARM64}
     { Hardware-fault evidence only. No extra work for manual thread samples. }
     FloatValid: Boolean;
     FloatState: array[0..511] of Byte; { OS FXSAVE layout; no live FXSAVE instruction }
@@ -121,6 +135,7 @@ type
     Operands: array[0..1] of TDecodedMemory;
     OperandMemory, BaseMemory: array[0..1] of TMemoryWindow;
     Regions: array[0..3] of TMemoryRegion; { RIP, operand0, operand1, Linux page-fault address }
+    {$endif}
   end;
 
   TExceptionSnapshot = class
@@ -151,6 +166,9 @@ threadvar
   PendingHardware, PendingBacktrace: Boolean;
   HardwareSnapshot: TRawSnapshot;
 
+{$ifdef MAC_ARM64}
+{$i moon_diagnostics_darwin.inc}
+{$else}
 {$ifdef LINUX}{$i moon_diagnostics_linux.inc}{$else}{$i moon_diagnostics_win64.inc}{$endif}
 
 {$ifdef LINUX}{$linklib native/moon_decode_linux.a}{$else}{$linklib native/moon_decode_win64.a}{$endif}
@@ -195,6 +213,7 @@ begin
   NativeMemoryRegions(Raw.Regions);
 end;
 
+{$endif}
 procedure TDiagnosticOptions.AddExpectedException(ExceptionClass: ExceptClass; IncludeDescendants: Boolean);
 var
   Index: SizeInt;
@@ -295,7 +314,7 @@ begin
     If (Context <> nil) and not Capturing then begin
       Capturing := True;
       CaptureNative(Context, HardwareSnapshot, True);
-      CaptureFaultDetails(Context, HardwareSnapshot);
+      {$ifndef MAC_ARM64}CaptureFaultDetails(Context, HardwareSnapshot);{$endif}
       PendingHardware := True;
       Capturing := False;
     end;
@@ -312,12 +331,20 @@ begin
         Snapshot := TExceptionSnapshot.Create;
         try
           Snapshot.Address := PtrUInt(Addr);
+          {$ifdef MAC_ARM64}
+          If PendingHardware and (HardwareSnapshot.Registers[32] = PtrUInt(Addr)) then
+            Snapshot.Raw := HardwareSnapshot
+          else
+            CaptureNative(nil, Snapshot.Raw, False);
+          begin
+          {$else}
           If PendingBacktrace or (PendingHardware and (HardwareSnapshot.Registers[16] = PtrUInt(Addr))) then
             Snapshot.Raw := HardwareSnapshot
           else begin
             CaptureNative(Context, Snapshot.Raw, False, False, PtrUInt(Frame));
             Snapshot.Raw.Hardware := Hardware;
             If Hardware and (Context <> nil) then CaptureFaultDetails(Context, Snapshot.Raw);
+          {$endif}
             { Reuse the RTL trace; do not unwind a second time on each raise. }
             Snapshot.Raw.Frames[0] := PtrUInt(Addr);
             Snapshot.Raw.Count := FrameCount;
@@ -354,7 +381,7 @@ begin
     else
     {$endif}
       Written := FileWrite(FHandle, FBuffer[Offset], FUsed - Offset);
-    {$ifdef LINUX}
+    {$if defined(LINUX) or defined(MAC_ARM64)}
     If (Written < 0) and (FpGetErrno = ESysEINTR) then Continue;
     {$endif}
     If Written <= 0 then begin
@@ -442,6 +469,7 @@ begin
     Report.Line('  $' + IntToHex(Address, 16) + ' [symbol unavailable]');
 end;
 
+{$ifndef MAC_ARM64}
 function HexBytes(Data: PByte; Count: Integer; Reverse: Boolean = False): string;
 var
   I, Index: Integer;
@@ -563,6 +591,7 @@ begin
   else Report.Line('at_rip=unreadable at capture');
 end;
 
+{$endif}
 procedure WriteSnapshot(Report: TDiagnosticReport; const Raw: TRawSnapshot; Registers: Boolean);
 var
   I, J: Integer;
@@ -574,6 +603,7 @@ begin
   { Write raw addresses first: they remain useful if symbolization itself fails. }
   for I := 0 to Raw.Count - 1 do Report.Line('pc[$' + IntToHex(Raw.Frames[I], 16) + ']');
   If Registers then begin
+    {$ifdef MAC_ARM64}If Raw.Hardware then{$endif}
     for I := 0 to High(RegisterNames) do
       Report.Add(RegisterNames[I], '$' + IntToHex(Raw.Registers[I], 16));
     Report.Add('context', 'capture-time; hardware=' + BoolToStr(Raw.Hardware, True));
@@ -590,10 +620,14 @@ begin
       end;
       Report.Line(Text);
     end;
+    {$ifdef MAC_ARM64}
+    If Raw.Hardware then Report.Add('fault_address', '$' + IntToHex(Raw.Registers[34], 16));
+    {$else}
     WriteFaultEvidence(Report, Raw);
+    {$endif}
   end;
   Report.Flush; { Persist raw context before entering the DWARF reader. }
-  If Registers then WriteDisassembly(Report, Raw);
+  {$ifndef MAC_ARM64}If Registers then WriteDisassembly(Report, Raw);{$endif}
   for I := 0 to Raw.Count - 1 do WriteAddress(Report, Raw.Frames[I], I <> 0);
 end;
 
@@ -703,7 +737,7 @@ begin
     try
       WriteDiagnosticZip(FileName, Handle);
     finally
-      {$ifdef LINUX}Closed := FpClose(Handle) = 0;{$else}Closed := CloseHandle(Handle);{$endif}
+      {$if defined(LINUX) or defined(MAC_ARM64)}Closed := FpClose(Handle) = 0;{$else}Closed := CloseHandle(Handle);{$endif}
     end;
     If not Closed then RaiseLastOSError;
   except
@@ -802,6 +836,10 @@ var
   Report: TDiagnosticReport;
   Raw: TRawSnapshot;
   Threads: TList;
+  {$ifdef MAC_ARM64}
+  Ports: PCardinal;
+  PortCount: Cardinal;
+  {$endif}
   I: Integer;
   Complete: Boolean;
 begin
@@ -812,10 +850,20 @@ begin
   try
     EnterCriticalSection(ReportLock);
     Threads := nil;
+    {$ifdef MAC_ARM64}
+    Ports := nil;
+    PortCount := 0;
+    {$endif}
     try
       Inc(ReportSequence); { Explicit manual requests do not consume the automatic quota. }
       Threads := TList.Create;
+      {$ifdef MAC_ARM64}
+      Ports := TaskThreads(PortCount);
+      If Ports = nil then raise Exception.Create('Cannot enumerate process threads');
+      for I := 0 to LongInt(PortCount) - 1 do Threads.Add(Pointer(PtrUInt(Ports[I])));
+      {$else}
       EnumerateThreads(Threads);
+      {$endif}
       Result := BeginReport('manual', Title, Report);
       Complete := True;
       try
@@ -835,6 +883,7 @@ begin
         CloseReport(Report);
       end;
     finally
+      {$ifdef MAC_ARM64}ReleaseThreads(Ports, PortCount);{$endif}
       Threads.Free;
       LeaveCriticalSection(ReportLock);
     end;
@@ -895,7 +944,7 @@ begin
   ApplicationBuild := ApplicationVersion;
   OSDescription := TOSVersion.ToString;
   StartedTick := GetTickCount64;
-  InitializeNative;
+  {$ifndef MAC_ARM64}InitializeNative;{$endif}
   OnData := DataProc;
   InitCriticalSection(ReportLock);
   PreviousFrameLimit := RaiseMaxFrameCount;

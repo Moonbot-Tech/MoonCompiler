@@ -72,7 +72,10 @@ implementation
 
 {$i rtldefs.inc}
 
-{$if defined(linux) and defined(cpux86_64)}
+{$if defined(darwin) and defined(cpuaarch64) and not defined(ios) and not defined(iphonesim)}
+  {$define darwin_arm64}
+{$endif}
+{$if (defined(linux) and defined(cpux86_64)) or defined(darwin_arm64)}
   {$define direct_utf8_manager}
   {$goto on}
 {$endif}
@@ -271,7 +274,7 @@ threadvar
 procedure InitThread;
 var
   transliterate: cint;
-{$if not(defined(darwin) and (defined(cpuarm) or defined(cpuaarch64))) and not defined(iphonesim)}
+{$if defined(darwin_arm64) or (not(defined(darwin) and (defined(cpuarm) or defined(cpuaarch64))) and not defined(iphonesim))}
   iconvindex: longint;
 {$endif}
   iconvname, toencoding: shortstring;
@@ -482,6 +485,7 @@ begin
   SetCodePage(Dest,CP_UTF8,false);
 end;
 
+{$ifndef darwin_arm64}
 { Preserve glibc iconv's EINVAL policy: one replacement for a truncated
   sequence, including obsolete 5/6-byte prefixes; EILSEQ consumes one byte.
   These prefixes are never accepted as valid Unicode. }
@@ -506,6 +510,7 @@ begin
   Result:=true;
 end;
 
+{$endif}
 { Dest has at least Remaining UTF-16 slots. No count pass or short-buffer
   fallback is needed; every load is bounded by the remaining source length. }
 function DecodeUTF8Buffer(Dest: PUnicodeChar; Source: PAnsiChar; Remaining: SizeUInt): SizeUInt;
@@ -592,20 +597,39 @@ begin
         end;
       Continue;
     InvalidInput:
+{$ifdef darwin_arm64}
+      { Apple's iconv consumes a different number of bytes on malformed
+        sequences. Use its original policy only on that cold path. }
+      Exit(High(SizeUInt));
+{$else}
       Dest^:='?';
       Inc(Dest);
       if IncompleteUTF8Tail(Source,Remaining) then Break;
       Inc(Source);
       Dec(Remaining);
+{$endif}
     end;
   Result:=Dest-Start;
 end;
 
+{$ifdef darwin_arm64}
+function TryUTF8ToUTF16(Source: PAnsiChar; var Dest: WideString; Len: SizeInt): Boolean;
+var
+  Actual: SizeUInt;
+begin
+  SetLength(Dest,Len);
+  if Len=0 then Exit(True);
+  Actual:=DecodeUTF8Buffer(PWideChar(Dest),Source,Len);
+  Result:=Actual<>High(SizeUInt);
+  if Result then SetLength(Dest,Actual);
+end;
+{$else}
 procedure UTF8ToUTF16(Source: PAnsiChar; var Dest: WideString; Len: SizeInt);
 begin
   SetLength(Dest,Len);
   if Len<>0 then SetLength(Dest,DecodeUTF8Buffer(PWideChar(Dest),Source,Len));
 end;
+{$endif}
 
 {$endif direct_utf8_manager}
 
@@ -768,9 +792,17 @@ procedure Ansi2WideMove(source:PAnsiChar; cp:TSystemCodePage; var dest:widestrin
             FiniThread;
             current_DefaultSystemCodePage:=CP_UTF8;
           end;
+{$ifdef darwin_arm64}
+        if TryUTF8ToUTF16(source,dest,len) then Exit;
+        use_iconv:=open_iconv_for_cps(cp,unicode_encoding2,true);
+        free_iconv:=true;
+      end
+    else
+{$else}
         UTF8ToUTF16(source,dest,len);
         Exit;
       end;
+{$endif}
 {$endif direct_utf8_manager}
     if (cp=DefaultSystemCodePage) then
       begin

@@ -50,6 +50,7 @@ unit optloop;
     uses
       cclasses,cutils,compinnr,cdynset,
       globtype,globals,constexp,
+      systems,
 {$ifdef i386}
       cpuinfo,
 {$endif i386}
@@ -4528,12 +4529,20 @@ unit optloop;
       end;
 
 
-    function mark_outlined_finally_in_loop(var n : tnode;arg : pointer) : foreachnoderesult;
+    function mark_guarded_fields_in_loop(var n : tnode;arg : pointer) : foreachnoderesult;
       var
         body : tnode;
         known : boolean;
       begin
         result:=fen_false;
+{$ifdef aarch64}
+        { A loop may re-enter the guarded statement after a caught exception.
+          Darwin longjmp restores the saved registers, including any promoted
+          fields. Keep the guarded accesses in the frame in that case. }
+        if (target_info.system=system_aarch64_darwin) and
+           (n.nodetype in [tryexceptn,tryfinallyn]) then
+          mark_fields_observed_in(tbinarynode(n).left,tlinkedlist(arg),nil,false);
+{$endif}
         if n.nodetype<>tryfinallyn then
           exit;
         body:=outlined_finally_body(n,known);
@@ -4593,7 +4602,11 @@ unit optloop;
           Otherwise only the tails of the statement lists containing this
           try can observe a field after its handler. }
         if not foreachnodestatic(root,@may_revisit_before_try,@continuation) then
-          foreachnodestatic(root,@mark_try_continuation,@continuation);
+          foreachnodestatic(root,@mark_try_continuation,@continuation)
+        else if target_info.system in [system_x86_64_win64,system_x86_64_linux,system_aarch64_darwin] then
+          { An exception skips the normal store at the end of the inner
+            loop. A new entry can observe it even inside the same try. }
+          guarded:=nil;
         if not continuation.found then
           mark_fields_observed_in(root,fields,guarded,true);
       end;
@@ -4718,7 +4731,7 @@ unit optloop;
           mark_all_fields_observed(fields)
         else
           begin
-            foreachnodestatic(loop,@mark_outlined_finally_in_loop,fields);
+            foreachnodestatic(loop,@mark_guarded_fields_in_loop,fields);
             enclosing.fields:=fields;
             enclosing.loop:=loop;
             enclosing.root:=root;

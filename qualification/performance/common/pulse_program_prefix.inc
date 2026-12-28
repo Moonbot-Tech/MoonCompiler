@@ -1,6 +1,6 @@
 { Unit fillers move later units, not the program's own procedures. Keep this
   procedure first. Odd fillers also change the 32-byte phase of later code. }
-{$ifdef FPC}
+{$if defined(FPC) and not defined(PULSE_DARWIN_ARM64)}
 {$define PULSE_PROGRAM_PREFIX}
 {$push}
 {$asmmode att}

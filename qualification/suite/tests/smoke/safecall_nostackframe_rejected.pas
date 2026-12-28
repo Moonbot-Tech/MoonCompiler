@@ -1,5 +1,10 @@
 program safecall_nostackframe_rejected;
-{$IFDEF FPC}{$mode delphi}{$asmmode intel}{$ENDIF}
+{$IFDEF FPC}
+  {$mode delphi}
+  {$if not (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
+    {$asmmode intel}
+  {$endif}
+{$ENDIF}
 
 { A safecall wrapper needs a frame for its HRESULT.  An explicit
   nostackframe directive cannot describe that routine. }

@@ -24,7 +24,7 @@ type
         0: (_anonBitField__movieFlags0: cuint);
         1: (
           dispose_: 0..1;
-          reserved: 0..((1 shl 31)-1);
+          reserved: 0..$7fffffff;
         );
       end;
     _reserved1: clong;

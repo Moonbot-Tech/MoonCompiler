@@ -35,7 +35,7 @@ type
     TimedOut, Joined: Boolean;
     procedure Execute; override;
   end;
-{$ifdef LINUX}
+{$ifdef UNIX}
 type
   TNativeAction = procedure; cdecl;
   TNativeState = function: LongInt; cdecl;
@@ -84,7 +84,7 @@ begin
       except
         on E: EThread do SelfRejected:=true;
       end;
-{$ifdef LINUX}
+{$ifdef UNIX}
     aNativeTLS: TLSArm;
 {$endif}
   end;
@@ -251,7 +251,7 @@ begin
   Check(Failed,'native error is not timeout');
   Check(not W.WaitFor(0),'error must not mark thread reaped');
   RTLEventSetEvent(W.Gate);
-{$ifdef LINUX}
+{$ifdef UNIX}
   { A provider's error-zero or timeout-zero is not an absent provider. }
   for I:=0 to 1 do begin
     FaultError:=0;
@@ -290,10 +290,10 @@ var H: TThreadID; Code: DWord; Err: LongInt; TM, Saved: TThreadManager;
 begin
   RawGate:=RTLEventCreate;
   H:=BeginThread(@RawWorker,Pointer(PtrUInt(High(DWord))));
-  Check(H<>0,'BeginThread');
+  Check(H<>TThreadID(0),'BeginThread');
   Check(WaitForThreadTerminateEx(H,0,Code,Err)=twrTimeout,'raw poll');
   Check(WaitForThreadTerminateEx(H,20,Code,Err)=twrTimeout,'raw deadline');
-{$ifdef LINUX}
+{$ifdef UNIX}
   Check(WaitForThreadTerminate(H,20)=High(DWord),'legacy timeout value');
   Check(fpGetErrno=ESysETIMEDOUT,'legacy timeout errno');
 {$endif}
@@ -301,7 +301,7 @@ begin
   Check(WaitForThreadTerminateEx(H,1000,Code,Err)=twrSignaled,'raw completion');
   Check((Code=High(DWord)) and (Err=0),'all-ones exit code is a success');
   CloseThread(H);
-  Check(WaitForThreadTerminateEx(0,0,Code,Err)=twrError,'null handle error');
+  Check(WaitForThreadTerminateEx(TThreadID(0),0,Code,Err)=twrError,'null handle error');
   Check(Err<>0,'native error is available');
 {$ifdef MSWINDOWS}
   H:=Windows.CreateEvent(nil,true,true,nil);
@@ -315,7 +315,7 @@ begin
   TM.WaitForThreadTerminateEx:=nil;
   SetThreadManager(TM);
   try
-    Check(WaitForThreadTerminateEx(0,0,Code,Err)=twrError,'custom manager without provider');
+    Check(WaitForThreadTerminateEx(TThreadID(0),0,Code,Err)=twrError,'custom manager without provider');
     Check((Err=0) and (Code=0),'unsupported provider outputs initialized');
   finally
     SetThreadManager(Saved);
@@ -323,7 +323,7 @@ begin
   for Code:=0 to 1 do begin
     H:=BeginThread(@RawWorker,Pointer(57));
     RTLEventSetEvent(RawGate);
-{$ifdef LINUX}
+{$ifdef UNIX}
     If Code=0 then
       Check(WaitForThreadTerminate(H,0)=57,'legacy zero means infinite')
     else
@@ -337,7 +337,7 @@ begin
   RTLEventDestroy(RawGate);
 end;
 
-{$ifdef LINUX}
+{$ifdef UNIX}
 procedure TLSContracts;
 var W: TWorker; Start: QWord;
 begin
@@ -373,7 +373,7 @@ begin
     ObjectContracts;
     NativeContracts;
     ManagerContracts;
-{$ifdef LINUX}
+{$ifdef UNIX}
     TLSContracts;
 {$endif}
     WriteLn('THREAD_WAIT_CONTRACTS_OK');

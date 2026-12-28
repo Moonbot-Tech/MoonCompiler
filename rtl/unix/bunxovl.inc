@@ -210,6 +210,10 @@ begin
  {restart behaviour needs libc}
       sa.sa_flags :=sa.sa_flags or SA_RESTART;
 }
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+     { SIG_DFL is nil. Do not confuse a successful install with stale errno. }
+     fpSetErrNo(0);
+{$endif}
      FPSigaction(signum,@sa,@osa);
      if fpgetErrNo<>0 then
        fpsignal:=NIL

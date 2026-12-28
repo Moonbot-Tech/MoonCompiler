@@ -2,9 +2,9 @@
 """Run the exact regressions and adjacent forms for compiler repairs.
 
 The inventory is `win64-repairs` of runner_manifest.json. The gate runs it
-with the compiler it is given, x86_64-win64 or x86_64-linux, and the product
-configuration: a case runs on the targets it names (on both when it names
-none). The assembly bindings read Win64 listings and run on Win64.
+against x86_64-win64, x86_64-linux or aarch64-darwin using the product
+configuration. A case with no explicit targets applies to all three.
+The assembly bindings read Win64 listings and run on Win64.
 """
 
 from __future__ import annotations
@@ -1023,8 +1023,9 @@ def main() -> int:
     if not compiler.is_file() or not config.is_file() or not compiler_root.is_dir():
         parser.error("compiler, config and compiler_root must exist")
     target = compiler_info(compiler, "-iTO")
-    if compiler_info(compiler, "-iTP") != "x86_64" or target not in TARGETS:
-        parser.error("this gate requires an x86_64-win64 or x86_64-linux compiler")
+    cpu = "aarch64" if target == "darwin" else "x86_64"
+    if target not in TARGETS or compiler_info(compiler, "-iTP") != cpu:
+        parser.error("this gate requires x86_64-win64, x86_64-linux or aarch64-darwin")
     result_root = root / "results" / "runs" / args.run_id / f"{target}-repairs"
     if result_root.exists():
         parser.error(f"run already exists: {result_root}")

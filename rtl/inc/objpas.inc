@@ -1445,7 +1445,7 @@ end;
     function TInterfacedObject._Release : longint;{$IFNDEF WINDOWS}cdecl{$ELSE}stdcall{$ENDIF};
 
       begin
-         _Release:=frefcount;
+         _Release:={$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(frefcount);
          if _Release<>1 then
            begin
              if _Release<=0 then { -1 means recursive call from destructor... 0 is impossible. }
@@ -1477,7 +1477,7 @@ end;
       begin
          { we need to fix the refcount we forced in newinstance }
          { further, it must be done in a thread safe way        }
-         if frefcount=1 then
+         if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(frefcount)=1 then
            frefcount:=0 { Work non-atomically in the common case of refcount = 1 (usual state before AfterConstruction). }
          else
            declocked(frefcount);

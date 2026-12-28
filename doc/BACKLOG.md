@@ -5,6 +5,22 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
+## Separately compiled inline handlers
+
+- Restore the handler type and its exception variable scope together when
+  importing an inline body from a PPU. Check the build with a source-less
+  provider, an unused import, a named exception and nested handlers. The
+  [reproducer](../qualification/suite/tests/known/typed-handler-ppu/CrossUnit.pas)
+  needs no managed records. Keep the existing PPU format or explicitly
+  account for producer and consumer versioning.
+
+## Value parameters without Assign
+
+- Account for user Initialize and Finalize independently of Assign when
+  selecting the ordinary calling convention. Check register and indirect
+  arguments, callers and callees compiled separately, cleanup on failure,
+  and equivalence with inline calls. See the [reproducer](../qualification/suite/tests/known/plain_parameter.dpr).
+
 ## Additional application compatibility checks
 
 - Keep the [integer regression tests](INTEGER_EXPRESSIONS.md) for Boolean

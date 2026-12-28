@@ -203,6 +203,12 @@ begin
   { if PushExceptObject causes another exception, the following won't be executed,
     causing halt upon entering this routine recursively. }
   ExceptTryLevel:=0;
+{$if defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim)}
+  { The snapshot must already exist if no Pascal handler catches the raise. }
+  if assigned(ExceptionContextProc) then
+    with ExceptObjectStack^ do
+      ExceptionContextProc(FObject,Addr,AFrame,FrameCount,Frames,nil,false);
+{$endif}
   _ExceptAddrstack:=ExceptAddrStack;
   If _ExceptAddrStack=Nil then
     DoUnhandledException;

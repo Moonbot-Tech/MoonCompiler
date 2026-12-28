@@ -152,13 +152,7 @@ procedure fpc_dynarray_clear(var p : pointer;ti : pointer); [Public,Alias:'FPC_D
     if not assigned(pv) then
       exit;
     p:=nil;
-    if (pv[-1].refcount=1) or (pv[-1].refcount>0) and
-{$ifdef VER3_2}
-      declocked(pv[-1].refcount)
-{$else}
-      (AtomicDecrement(pv[-1].refcount)=0)
-{$endif}
-      then
+    if {$i dynarrlast.inc} then
       begin
         ti:=pdynarraytypedata(aligntoqword(ti+2+PByte(ti)[1]))^.elType;
         if assigned(ti) then
@@ -200,7 +194,7 @@ procedure fpc_dynarray_assign(var dest: Pointer; src: Pointer; ti: pointer);[pub
     pv:=dest;
     dest:=src;
     if assigned(pv) then
-      if (pv[-1].refcount=1) or (pv[-1].refcount>0) and
+      if ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(pv[-1].refcount)=1) or (pv[-1].refcount>0) and
 {$ifdef VER3_2}
         declocked(pv[-1].refcount)
 {$else}
@@ -436,7 +430,7 @@ procedure fpc_dynarray_setlength(var p : pointer;pti : pointer;
      if assigned(p) then
        begin
           oldlen:=pdynarray(p-sizeof(tdynarray))^.high+1;
-          if pdynarray(p-sizeof(tdynarray))^.refcount<>1 then
+          if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(pdynarray(p-sizeof(tdynarray))^.refcount)<>1 then
             begin
                if dynarray_copy_may_raise(eletypemngd) then
                  begin
@@ -653,7 +647,7 @@ function fpc_array_to_dynarray_copy_unmanaged(psrc : pointer;
      if olddata<>nil then
        begin
          oldheader:=pdynarray(olddata)-1;
-         if (oldheader^.refcount=1) or
+         if ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(oldheader^.refcount)=1) or
             (oldheader^.refcount>0) and
 {$ifdef VER3_2}
             declocked(oldheader^.refcount)
@@ -709,7 +703,7 @@ procedure fpc_dynarray_delete(var p : pointer;source,count : SizeInt;pti : point
      oldlen:=newlen;
      newlen:=newlen-count;
 
-     if oldp[-1].refcount<>1 then
+     if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(oldp[-1].refcount)<>1 then
        begin
           { A custom Assign defines value identity.  Detach the complete
             shared array first, exactly as a semantic COW operation, then let
@@ -815,7 +809,7 @@ begin
       exit;
     end;
   Data:=PDynArrayTypeData(aligntoqword(Info+2+PByte(Info)[1]));
-  if Header^.RefCount=1 then
+  if {$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(Header^.RefCount)=1 then
     p:=DeleteWeakArrayRange(Header,First,Count,Data^.elSize,PPointer(Data^.elType)^)+1
   else
     begin
@@ -941,7 +935,7 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
     if dynarray_copy_may_raise(eletypemngd) then
       begin
 {$ifdef FPC_HAS_FEATURE_CLASSES}
-        if (PTypeKind(eletypemngd)^=tkInterface) and assigned(oldp) and (oldp^.refcount=1) then
+        if (PTypeKind(eletypemngd)^=tkInterface) and assigned(oldp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(oldp^.refcount)=1) then
           begin
             newp:=dynarray_insert_interfaces(oldp,source,data,count,newlen);
             newp^.high:=newlen-1;
@@ -957,7 +951,7 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
         newp^.refcount:=1;
         newp^.high:=newlen-1;
 
-        if assigned(oldp) and (oldp^.refcount=1) then
+        if assigned(oldp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(oldp^.refcount)=1) then
           begin
             { Existing elements keep their ownership; only the inserted
               values are copies.  Copy them before moving the old carrier so
@@ -1011,7 +1005,7 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
         exit;
       end;
 
-    if not assigned(oldp) or (oldp^.refcount<>1) then
+    if not assigned(oldp) or ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(oldp^.refcount)<>1) then
       begin
         newp:=getmem(elesize*newlen+sizeof(tdynarray));
 
@@ -1136,7 +1130,7 @@ procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr
     if dynarray_copy_may_raise(eletypemngd) then
       begin
         olddestp:=dest;
-        if assigned(olddestp) and (olddestp[-1].refcount=1) and
+        if assigned(olddestp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(olddestp[-1].refcount)=1) and
            (olddestp=sarr[firstnonempty]) then
           begin
             { The leftmost operand already owns the prefix.  Keep that
@@ -1211,7 +1205,7 @@ procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr
 
     olddestp:=dest;
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-    if assigned(olddestp) and (olddestp[-1].refcount=1) then
+    if assigned(olddestp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(olddestp[-1].refcount)=1) then
       begin
         if assigned(eletypemngd) then
           begin
@@ -1307,7 +1301,7 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
     if dynarray_copy_may_raise(eletypemngd) then
       begin
         olddestp:=dest;
-        if assigned(olddestp) and (olddestp[-1].refcount=1) and
+        if assigned(olddestp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(olddestp[-1].refcount)=1) and
            (olddestp=src1) then
           begin
             oldlen:=olddestp[-1].high+1;
@@ -1354,7 +1348,7 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
 
     olddestp:=dest;
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-    if assigned(olddestp) and (olddestp[-1].refcount=1) then
+    if assigned(olddestp) and ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(olddestp[-1].refcount)=1) then
       begin
         { Finalize old dest contents, if they aren't going to be reused. }
         if assigned(eletypemngd) and (olddestp<>src1) and (olddestp<>src2) then

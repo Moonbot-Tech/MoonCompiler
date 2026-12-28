@@ -4,10 +4,22 @@ uses SysUtils, DateUtils, Math;
 
 function Reference(const AValue: TDateTime; AInputIsUTC: Boolean): Int64;
 var T: TDateTime;
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    Offset: Int64;
+    DST: Boolean;
+    Zone: string;
+{$endif}
 begin
   T := AValue;
-  If not AInputIsUTC then
+  If not AInputIsUTC then begin
     T := IncMinute(T, GetLocalTimeOffset(AValue, AInputIsUTC));
+    {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    { Historical local mean time can include seconds. The public minute
+      offset alone cannot represent the entire UTC correction. }
+    If GetLocalTimeZoneInfo(T, Offset, DST, Zone) then
+      T := IncSecond(T, -(Offset mod 60));
+    {$endif}
+  end;
   T := RecodeMillisecond(T, 0);
   If T < 0 then
     T := Trunc(T) - Frac(T);

@@ -39,12 +39,21 @@ var
 begin
   Check((SizeOf(time_t) = 8) and (SizeOf(off_t) = 8) and (SizeOf(socklen_t) = 4), 'POSIX scalar ABI');
   Check((SizeOf(timeval) = 16) and (SizeOf(timespec) = 16) and (SizeOf(tm) = 56), 'time ABI');
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  Check((SizeOf(_stat) = 144) and (SizeOf(sigset_t) = 4) and (SizeOf(sigaction_t) = 16), 'libSystem structure ABI');
+  Check((SizeOf(pthread_mutex_t) = 64) and (SizeOf(pthread_cond_t) = 48) and
+    (SizeOf(pthread_attr_t) = 64) and (SizeOf(addrinfo) = 48), 'pthread and DNS ABI');
+  Check((NativeUInt(@Calendar.tm_gmtoff) - NativeUInt(@Calendar) = 40) and
+    (NativeUInt(@Info.st_size) - NativeUInt(@Info) = 96) and
+    (NativeUInt(@Action.sa_flags) - NativeUInt(@Action) = 12), 'libSystem field offsets');
+  {$else}
   Check((SizeOf(_stat) = 144) and (SizeOf(sigset_t) = 128) and (SizeOf(sigaction_t) = 152), 'libc structure ABI');
   Check((SizeOf(pthread_mutex_t) = 40) and (SizeOf(pthread_cond_t) = 48) and
     (SizeOf(pthread_attr_t) = 56) and (SizeOf(addrinfo) = 48), 'pthread and DNS ABI');
   Check((NativeUInt(@Calendar.tm_gmtoff) - NativeUInt(@Calendar) = 40) and
     (NativeUInt(@Info.st_size) - NativeUInt(@Info) = 48) and
     (NativeUInt(@Action.sa_flags) - NativeUInt(@Action) = 136), 'libc field offsets');
+  {$endif}
   Check(gettimeofday(@TV, nil) = 0, 'wall time');
   Check(clock_gettime(CLOCK_REALTIME, @TS) = 0, 'clock time');
   Check(Abs(TV.tv_sec - TS.tv_sec) <= 1, 'same wall clock');
@@ -97,10 +106,18 @@ begin
   Check(getaddrinfo('127.0.0.1', '80', @Hints, @AI) = 0, 'numeric address resolver');
   try
     Check((AI <> nil) and (AI^.ai_family = AF_INET) and (AI^.ai_addrlen = 16), 'resolver ABI');
+    {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    Check((AI^.ai_addr <> nil) and (AI^.ai_addr^.sa_family = AF_INET) and
+      (ntohs(Psockaddr_in(AI^.ai_addr)^.sin_port) = 80), 'resolver address');
+    {$endif}
   finally
     freeaddrinfo(AI);
   end;
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  Lib := dlopen('/usr/lib/libSystem.B.dylib', RTLD_NOW or RTLD_LOCAL);
+  {$else}
   Lib := dlopen('libc.so.6', RTLD_NOW or RTLD_LOCAL);
+  {$endif}
   Check(Lib <> nil, 'load system library');
   Check(dlsym(Lib, 'getpid') <> nil, 'resolve OS symbol');
   Check(dlclose(Lib) = 0, 'close library');

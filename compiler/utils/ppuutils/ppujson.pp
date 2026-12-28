@@ -42,7 +42,7 @@ type
     procedure WriteArrayStart(const AName: string); override;
     procedure WriteArrayEnd(const AName: string); override;
     procedure WriteStr(const AName, AValue: string); override;
-    procedure WriteInt(const AName: string; AValue: Int64; Signed: boolean); override;
+    procedure WriteDecimal(const AName, AValue: string); override;
     procedure WriteFloat(const AName: string; AValue: extended); override;
     procedure WriteBool(const AName: string; AValue: boolean); override;
     procedure WriteNull(const AName: string); override;
@@ -159,12 +159,9 @@ begin
   WriteAttr(AName, JsonStr(AValue));
 end;
 
-procedure TPpuJsonOutput.WriteInt(const AName: string; AValue: Int64; Signed: boolean);
+procedure TPpuJsonOutput.WriteDecimal(const AName, AValue: string);
 begin
-  if Signed then
-    WriteAttr(AName, IntToStr(AValue))
-  else
-    WriteAttr(AName, IntToStr(QWord(AValue)));
+  WriteAttr(AName, AValue);
 end;
 
 procedure TPpuJsonOutput.WriteFloat(const AName: string; AValue: extended);
@@ -172,7 +169,12 @@ var
   s: string;
 begin
   Str(AValue, s);
-  WriteAttr(AName, s);
+  { A finite number ends in a digit. Preserve the RTL spelling of
+    non-finite constants as strings, since JSON has no NaN or infinity. }
+  if (s<>'') and (s[Length(s)] in ['0'..'9']) then
+    WriteAttr(AName, s)
+  else
+    WriteStr(AName, Trim(s));
 end;
 
 procedure TPpuJsonOutput.WriteBool(const AName: string; AValue: boolean);

@@ -27,7 +27,7 @@ type
         0: (_anonBitField__flags0: cuint);
         1: (
           isCountOnly: 0..1;
-          _RESERVED: 0..((1 shl 31)-1);
+          _RESERVED: 0..$7fffffff;
         );
       end;
   public

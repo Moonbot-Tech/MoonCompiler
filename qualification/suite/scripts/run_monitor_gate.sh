@@ -21,13 +21,13 @@ SOURCE="$ROOT/tests/smoke/monitor_finalize.pas"
 mkdir -p "$RUN"
 
 for option in O- O2 O3; do
-  out="$RUN/${option,,}"
+  out="$RUN/o${option#O}"
   mkdir -p "$out"
   "$FPC" -n "@$CFG" -Mdelphi -B "-$option" \
     -Fu"$ROOT/tests/smoke" -FU"$out" -FE"$out" "$SOURCE" \
-    >"$RUN/${option,,}.compile.log" 2>&1
-  timeout 30 "$out/monitor_finalize" >"$RUN/${option,,}.run.log" 2>&1
-  grep -qx MONITOR_FINALIZE_OK "$RUN/${option,,}.run.log"
+    >"$RUN/o${option#O}.compile.log" 2>&1
+  timeout 30 "$out/monitor_finalize" >"$RUN/o${option#O}.run.log" 2>&1
+  grep -qx MONITOR_FINALIZE_OK "$RUN/o${option#O}.run.log"
 done
 
 sha256sum "$FPC" "$CFG" "$SOURCE" \

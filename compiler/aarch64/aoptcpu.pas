@@ -258,11 +258,11 @@ Implementation
     optimize
       ldr/str regX,[reg1]
       ...
-      add/sub reg1,reg1,regY/const
+      add/sub reg1,reg1,const
 
       into
 
-      ldr/str regX,[reg1], regY/const
+      ldr/str regX,[reg1], +/-const
   }
   function TCpuAsmOptimizer.LookForPostindexedPattern(var p: tai) : boolean;
     var
@@ -276,18 +276,15 @@ Implementation
         GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[1]^.ref^.base) and
         { we cannot check NR_DEFAULTFLAGS for modification yet so don't allow a condition }
         MatchInstruction(hp1, [A_ADD, A_SUB], [PF_None]) and
+        { A fourth operand scales the immediate by 4096. A post-index
+          displacement takes the actual byte count, not the encoded imm12. }
+        MatchOpType(taicpu(hp1),top_reg,top_reg,top_const) and
         (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[1]^.ref^.base) and
         (taicpu(hp1).oper[1]^.reg=taicpu(p).oper[1]^.ref^.base) and
-        (
-         { valid offset? }
-         (taicpu(hp1).oper[2]^.typ=top_const) and
-         (taicpu(hp1).oper[2]^.val>=-256) and
-         (abs(taicpu(hp1).oper[2]^.val)<256)
-        ) and
+        (abs(taicpu(hp1).oper[2]^.val)<256) and
         { don't apply the optimization if the base register is loaded }
         (getsupreg(taicpu(p).oper[0]^.reg)<>getsupreg(taicpu(p).oper[1]^.ref^.base)) and
-        not(RegModifiedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) and
-        not(RegModifiedBetween(taicpu(hp1).oper[2]^.reg,p,hp1)) then
+        not(RegModifiedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) then
         begin
           if taicpu(p).opcode = A_LDR then
             DebugMsg(SPeepholeOptimization + 'LdrAdd/Sub2Ldr Postindex done', p)
@@ -650,7 +647,9 @@ Implementation
        (hp1.typ=ait_instruction) and
        (taicpu(hp1).ops=3) and
        MatchInstruction(hp1,[A_ADD,A_SUB],[taicpu(p).condition], [PF_None,PF_S]) and
+       (taicpu(hp1).oper[2]^.typ=top_reg) and
        (getsubreg(taicpu(hp1).oper[2]^.reg)=R_SUBQ) and
+       not SuperRegistersEqual(taicpu(p).oper[0]^.reg,taicpu(hp1).oper[1]^.reg) and
        (getsupreg(taicpu(p).oper[0]^.reg)=getsupreg(taicpu(hp1).oper[2]^.reg)) and
        RegEndOfLife(taicpu(hp1).oper[2]^.reg,taicpu(hp1)) then
        begin
@@ -1170,8 +1169,19 @@ Implementation
       ThisRegister: TRegister;
       OffsetVal, ValidOffset, MinOffset, MaxOffset: asizeint;
       TargetOpcode: TAsmOp;
+      function PlainAccess(ins: taicpu): boolean;
+        begin
+          result:=(ins.ops=2) and (ins.oppostfix=PF_NONE) and
+            (ins.oper[0]^.typ=top_reg) and (ins.oper[1]^.typ=top_ref) and
+            (ins.oper[1]^.ref^.addressmode=AM_OFFSET) and
+            (ins.oper[1]^.ref^.base<>NR_NO) and (ins.oper[1]^.ref^.index=NR_NO) and
+            not assigned(ins.oper[1]^.ref^.symbol) and (ins.oper[1]^.ref^.volatility=[]);
+        end;
+
     begin
       Result := False;
+      if not PlainAccess(taicpu(p)) then
+        exit;
       ThisRegister := taicpu(p).oper[0]^.reg;
 
       case taicpu(p).opcode of
@@ -1196,25 +1206,14 @@ Implementation
             while LDP/STP takes 3.
           }
 
-          if (getsubreg(ThisRegister) = R_SUBQ) then
-            begin
-              ValidOffset := 8;
-              MinOffset := -512;
-              MaxOffset := 504;
-            end
-          else
-            begin
-              ValidOffset := 4;
-              MinOffset := -256;
-              MaxOffset := 252;
-            end;
-
+          ValidOffset:=tcgsize2size[reg_cgsize(ThisRegister)];
+          if (taicpu(p).oper[1]^.ref^.offset mod ValidOffset)<>0 then
+            exit;
+          MinOffset:=-64*ValidOffset;
+          MaxOffset:=63*ValidOffset;
           hp1_last := p;
 
           { Look for nearby LDR/STR instructions }
-          if (taicpu(p).oppostfix = PF_NONE) and
-            (taicpu(p).oper[1]^.ref^.addressmode = AM_OFFSET) then
-            { If SkipGetNext is True, GextNextInstruction isn't called }
             while GetNextInstruction(hp1_last, hp1) do
               begin
                 if (hp1.typ <> ait_instruction) then
@@ -1222,24 +1221,21 @@ Implementation
 
                 if (taicpu(hp1).opcode = taicpu(p).opcode) then
                   begin
-                    if (taicpu(hp1).oppostfix = PF_NONE) and
-                      { Registers need to be the same size }
-                      (getsubreg(ThisRegister) = getsubreg(taicpu(hp1).oper[0]^.reg)) and
+                    { A crossed store of a different width or with a different
+                      base may alias the second member of the proposed pair. }
+                    if not PlainAccess(taicpu(hp1)) or
+                       (getregtype(ThisRegister)<>getregtype(taicpu(hp1).oper[0]^.reg)) or
+                       (getsubreg(ThisRegister)<>getsubreg(taicpu(hp1).oper[0]^.reg)) or
+                       (taicpu(p).oper[1]^.ref^.base<>taicpu(hp1).oper[1]^.ref^.base) or
+                       ((taicpu(hp1).oper[1]^.ref^.offset mod ValidOffset)<>0) then
+                      break;
+                    if
                       (
                         (TargetOpcode = A_STP) or
                         { LDP x0, x0, [sp, #imm] is undefined behaviour, even
                           though such an LDR pair should have been optimised
                           out by now. STP is okay }
                         (ThisRegister <> taicpu(hp1).oper[0]^.reg)
-                      ) and
-                      (taicpu(hp1).oper[1]^.ref^.addressmode = AM_OFFSET) and
-                      (taicpu(p).oper[1]^.ref^.base = taicpu(hp1).oper[1]^.ref^.base) and
-                      (taicpu(p).oper[1]^.ref^.index = taicpu(hp1).oper[1]^.ref^.index) and
-                      { Make sure the address registers haven't changed }
-                      not RegModifiedBetween(taicpu(hp1).oper[1]^.ref^.base, p, hp1) and
-                      (
-                        (taicpu(hp1).oper[1]^.ref^.index = NR_NO) or
-                        not RegModifiedBetween(taicpu(hp1).oper[1]^.ref^.index, p, hp1)
                       ) and
                       { Don't need to check "RegInRef" because the base registers are identical,
                         and the first one was checked already. [Kit] }
@@ -1308,6 +1304,10 @@ Implementation
                 else
                   Break;
 
+                { A store to either candidate slot must not be overtaken. }
+                if (TargetOpcode=A_STP) and
+                   (abs(taicpu(hp1).oper[1]^.ref^.offset-taicpu(p).oper[1]^.ref^.offset)=ValidOffset) then
+                  break;
                 { Don't continue looking for LDR/STR pairs if the address register
                   gets modified }
                 if RegModifiedByInstruction(taicpu(p).oper[1]^.ref^.base, hp1) then

@@ -394,40 +394,55 @@ begin
   end;
 end;
 
+{$I float_test_status.inc}
+
+procedure PrepareSubnormal(const Saved: TTestFPState; Flush: Boolean); inline;
+{$ifdef TEST_ARM_FP}
+const
+  FlushToZero = QWord(1) shl 24;
+  TrapEnables = FPExceptions shl 8;
+{$endif}
+begin
+  {$ifdef TEST_ARM_FP}
+  SetNativeFPUControlWord((Saved.Control and not (FlushToZero or TrapEnables)) or (QWord(Ord(Flush)) shl 24));
+  WriteFPSR(Saved.Status and not QWord(FPExceptions));
+  {$else}
+  SetMXCSR((Saved.MXCSR or $1f80) and not DWord($7f));
+  If Flush then
+    SetMXCSR(GetMXCSR or $40);
+  {$endif}
+end;
+
 procedure CheckInlineSqrtDenormal;
 var
-  SavedMXCSR,
+  Saved: TTestFPState;
   InlineStatus,
   RuntimeStatus: DWord;
   InlineValue,
   RuntimeValue,
   RuntimeInput: Double;
   InputBits: QWord;
-  Daz: Boolean;
+  Flush: Boolean;
 begin
-  SavedMXCSR := GetMXCSR;
+  Saved := SaveTestFP;
   try
-    for Daz := False to True do
+    for Flush := False to True do
       begin
-        SetMXCSR((SavedMXCSR or $1f80) and not DWord($7f));
-        If Daz then
-          SetMXCSR(GetMXCSR or $40);
+        PrepareSubnormal(Saved, Flush);
         InlineValue := InlineRoot(4.94065645841246544176568792868221372e-324);
-        InlineStatus := GetMXCSR and $3f;
+        InlineStatus := TestFPFlags;
 
         InputBits := 1;
         Move(InputBits, RuntimeInput, SizeOf(RuntimeInput));
-        SetMXCSR((SavedMXCSR or $1f80) and not DWord($7f));
-        If Daz then
-          SetMXCSR(GetMXCSR or $40);
+        PrepareSubnormal(Saved, Flush);
         RuntimeValue := InlineRoot(RuntimeInput);
-        RuntimeStatus := GetMXCSR and $3f;
+        RuntimeStatus := TestFPFlags;
         If (TDoubleRec(InlineValue).Data <> TDoubleRec(RuntimeValue).Data) or
            (InlineStatus <> RuntimeStatus) then
-          Halt(68 + Ord(Daz));
+          Halt(68 + Ord(Flush));
       end;
   finally
-    SetMXCSR(SavedMXCSR);
+    RestoreTestFP(Saved);
   end;
 end;
 
@@ -453,7 +468,7 @@ end;
 { An inexact conversion of an ordinary constant is folded in the product FP
   state (round to nearest): the value of the run-time conversion there.  A
   subnormal stays at run time: the value and the status flags of the inline
-  conversion are those of the run-time one, with and without DAZ. }
+  conversion are those of the run-time one, with and without DAZ or FZ. }
 procedure CheckInlineFPConversion;
 var
   SavedMode: TFPURoundingMode;
@@ -462,12 +477,12 @@ var
   InlineDoubleValue,
   RuntimeDoubleValue: Double;
   InlineStatus,
-  RuntimeStatus,
-  SavedMXCSR: DWord;
+  RuntimeStatus: DWord;
+  Saved: TTestFPState;
   RuntimeInput: Double;
   RuntimeSingleInput: Single;
   SingleBits: DWord;
-  Daz: Boolean;
+  Flush: Boolean;
   {$if SizeOf(Extended)>8}
   RuntimeExtendedInput: Extended;
   {$endif}
@@ -478,7 +493,7 @@ begin
     Halt(71);
   RuntimeInput := 1.000000059604644775390625;
   SavedMode := GetRoundMode;
-  SavedMXCSR := GetMXCSR;
+  Saved := SaveTestFP;
   try
     SetRoundMode(rmNearest);
     InlineValue := RoundingSensitiveSingle;
@@ -496,25 +511,21 @@ begin
 
     SingleBits := 1;
     Move(SingleBits,RuntimeSingleInput,SizeOf(RuntimeSingleInput));
-    for Daz := False to True do
+    for Flush := False to True do
       begin
-        SetMXCSR((SavedMXCSR or $1f80) and not DWord($7f));
-        If Daz then
-          SetMXCSR(GetMXCSR or $40);
+        PrepareSubnormal(Saved, Flush);
         InlineDoubleValue := SubnormalSingleToDouble;
-        InlineStatus := GetMXCSR and $3f;
-        SetMXCSR((SavedMXCSR or $1f80) and not DWord($7f));
-        If Daz then
-          SetMXCSR(GetMXCSR or $40);
+        InlineStatus := TestFPFlags;
+        PrepareSubnormal(Saved, Flush);
         RuntimeDoubleValue := RuntimeDouble(RuntimeSingleInput);
-        RuntimeStatus := GetMXCSR and $3f;
+        RuntimeStatus := TestFPFlags;
         If (TDoubleRec(InlineDoubleValue).Data <> TDoubleRec(RuntimeDoubleValue).Data) or
            (InlineStatus <> RuntimeStatus) then
-          Halt(80 + Ord(Daz));
+          Halt(80 + Ord(Flush));
       end;
   finally
     SetRoundMode(SavedMode);
-    SetMXCSR(SavedMXCSR);
+    RestoreTestFP(Saved);
   end;
 end;
 

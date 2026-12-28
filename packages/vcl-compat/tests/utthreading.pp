@@ -318,7 +318,9 @@ type
 
     function CalcIntegerEvent(Sender: TObject): Integer;
     procedure CheckTaskCanceled;
+    procedure HoldWorker(Sender:TObject);
   private
+    FStarted, FRelease:TEvent;
     FTask: ITask;
     FRaise : Boolean;
     FWorkExecuted : Boolean;
@@ -1748,18 +1750,52 @@ begin
   AssertTrue('Work executed',FWorkExecuted);
 end;
 
-procedure TTestTask.TestCancel;
+procedure TTestTask.HoldWorker(Sender:TObject);
 begin
-  Task.Start;
-  AssertTrue('Status',Task.Status>=TTaskStatus.WaitingToRun);
-  Task.Cancel;
-  AssertFalse('Work executed',FWorkExecuted);
+  FStarted.SetEvent;
+  FRelease.WaitFor(INFINITE);
+end;
+
+procedure TTestTask.TestCancel;
+var
+  Pool:TThreadPool;
+  Busy:ITask;
+begin
+  // A tiny callback can finish before Cancel. Hold the only worker so the
+  // tested task really is queued when cancellation is requested.
+  Pool:=TThreadPool.Create;
+  try
+    Pool.SetMinWorkerThreads(1);
+    Pool.SetMaxWorkerThreads(1);
+    Pool.UnlimitedWorkerThreadsWhenBlocked:=False;
+    FStarted:=TEvent.Create(nil,True,False,'');
+    FRelease:=TEvent.Create(nil,True,False,'');
+    Busy:=TTask.Run(Self,@HoldWorker,Pool);
+    try
+      AssertTrue('worker started',FStarted.WaitFor(5000)=wrSignaled);
+      FTask:=TTask.Create(Self,@OnTask,Pool);
+      Task.Start;
+      AssertTrue('queued',Task.Status=TTaskStatus.WaitingToRun);
+      Task.Cancel;
+    finally
+      FRelease.SetEvent;
+      Busy.Wait;
+      Busy:=nil;
+    end;
+    AssertTrue('canceled',Task.Status=TTaskStatus.Canceled);
+    AssertFalse('work executed',FWorkExecuted);
+    AssertException('Cancel raises',EOperationCancelled,@CheckTaskCanceled);
+  finally
+    FTask:=nil;
+    Pool.Free;
+    FRelease.Free;
+    FStarted.Free;
+  end;
 end;
 
 procedure TTestTask.TestCheckCanceled;
 begin
-  Task.Start;
-  AssertTrue('Status',Task.Status>=TTaskStatus.WaitingToRun);
+  // Cancellation before Start must be observable too.
   Task.Cancel;
   AssertException('Cancel raises',EOperationCancelled,@CheckTaskCanceled);
 end;

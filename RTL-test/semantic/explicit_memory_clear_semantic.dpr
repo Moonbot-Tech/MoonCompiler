@@ -1,5 +1,12 @@
 program explicit_memory_clear_semantic;
-{$IFDEF FPC}{$mode delphi}{$asmmode intel}{$ENDIF}
+{$IFDEF FPC}
+  {$mode delphi}
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    {$define MACOS_ARM64}
+  {$else}
+    {$asmmode intel}
+  {$endif}
+{$ENDIF}
 {$INLINE OFF}
 uses explicit_memory_clear_unit;
 var
@@ -15,6 +22,18 @@ end;
 
 function IsClear(P: Pointer): Boolean; assembler; {$IFDEF FPC}nostackframe;{$ENDIF}
 asm
+{$ifdef MACOS_ARM64}
+  mov x1,#64
+.Lclear_scan:
+  ldrb w2,[x0],#1
+  cbnz w2,.Lclear_bad
+  subs x1,x1,#1
+  b.ne .Lclear_scan
+  mov w0,#1
+  ret
+.Lclear_bad:
+  mov w0,wzr
+{$else}
   {$IFDEF MSWINDOWS}mov rdx, rcx{$ELSE}mov rdx, rdi{$ENDIF}
   xor ecx, ecx
 @@scan:
@@ -27,10 +46,28 @@ asm
   ret
 @@bad:
   xor eax, eax
+{$endif}
 end;
 
 function HasPattern(P: Pointer; Count: Integer): Boolean; assembler; {$IFDEF FPC}nostackframe;{$ENDIF}
 asm
+{$ifdef MACOS_ARM64}
+  mov w2,wzr
+  mov w3,#165
+.Lpattern_scan:
+  cmp w2,w1
+  csel w4,wzr,w3,lo
+  ldrb w5,[x0],#1
+  cmp w5,w4
+  b.ne .Lpattern_bad
+  add w2,w2,#1
+  cmp w2,#65
+  b.ne .Lpattern_scan
+  mov w0,#1
+  ret
+.Lpattern_bad:
+  mov w0,wzr
+{$else}
   {$IFDEF MSWINDOWS}mov r8d, edx
   mov rdx, rcx{$ELSE}mov r8d, esi
   mov rdx, rdi{$ENDIF}
@@ -50,6 +87,7 @@ asm
   ret
 @@bad:
   xor eax, eax
+{$endif}
 end;
 
 procedure ClearBoundary(Count: Integer);

@@ -1161,7 +1161,7 @@ def transforms(t):
     """Walsh-Hadamard transform. Compare every output against its signed dot product."""
     for kind, real in number_types(t):
         for n in (8, 16, 32):
-            signs = [[-1 if (i & j).bit_count() % 2 else 1 for i in range(n)] for j in range(n)]
+            signs = [[-1 if bin(i & j).count('1') % 2 else 1 for i in range(n)] for j in range(n)]
             results = []
             for a, b, k in samples(t):
                 data = [I16.cast(a + b * i + k * i * i) for i in range(n)]

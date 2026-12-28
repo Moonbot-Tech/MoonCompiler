@@ -15,8 +15,8 @@ SUITE = Path(__file__).resolve().parent.parent
 REPOSITORY = SUITE.parents[1]
 MANIFEST_PATH = SUITE / "runner_manifest.json"
 LOCKS_PATH = SUITE / "contract_locks.json"
-# The targets a focused case runs on; a case that names none runs on both.
-TARGETS = ("win64", "linux")
+# A focused case without explicit targets applies on every supported host.
+TARGETS = ("win64", "linux", "darwin")
 
 
 class ContractError(RuntimeError):

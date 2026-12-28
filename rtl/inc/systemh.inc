@@ -835,7 +835,11 @@ const
   { assume that this program will not spawn other threads, when the
     first thread is started the following constants need to be filled }
   IsMultiThread : longbool = FALSE;
-{$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  {$define FPC_DARWIN_LIBRARY_EXIT}
+{$endif}
+{$if (defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)) or defined(FPC_DARWIN_LIBRARY_EXIT)}
+  {$define FPC_LIBRARY_TLS_CLEANUP}
   { Suppress new DSO lifetime references while a library is being finalized. }
   IsLibraryFinalizing : boolean = false;
 {$endif}

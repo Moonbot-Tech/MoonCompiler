@@ -583,9 +583,17 @@ interface
                         current_settings.alignment.localalignmax then
                       CGMessage1(cg_e_managed_carrier_alignment_unsupported,
                         tostr(tempinfo^.storagealignment));
-                    tg.gettemp(current_asmdata.CurrAsmList,size,
-                      tempinfo^.storagealignment,tempinfo^.temptype,
-                      tempinfo^.location.reference);
+                    { The exception variable may otherwise reuse the raw
+                      slot before the handler runs. Keep it type-separated.
+                      The carrier is a byte array, so no managed init/fini
+                      code is generated for the slot itself. }
+                    if ti_handler_copy in tempflags then
+                      tg.gettempmanaged(current_asmdata.CurrAsmList,tempinfo^.typedef,tempinfo^.temptype,
+                        tempinfo^.location.reference,tempinfo^.storagealignment)
+                    else
+                      tg.gettemp(current_asmdata.CurrAsmList,size,
+                        tempinfo^.storagealignment,tempinfo^.temptype,
+                        tempinfo^.location.reference);
                   end
                 else
                   tg.gethltemp(current_asmdata.CurrAsmList,tempinfo^.typedef,

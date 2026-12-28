@@ -1838,11 +1838,21 @@ end;
 
 { TFile }
 
+{$IF DEFINED(LINUX) OR (DEFINED(DARWIN) AND DEFINED(CPUAARCH64))}
+  {$DEFINE HAS_NANO_TIMES}
+{$ENDIF}
+{$IF DEFINED(DARWIN) AND DEFINED(CPUAARCH64)}
+const
+  UTIME_OMIT_VALUE = -2;
+  AT_FDCWD = -2;
+function utimensat(dirfd: cint; path: PAnsiChar; constref times: TTimeSpecArr; flags: cint): cint; cdecl; external 'c';
+{$ENDIF}
+
 class procedure TFile.GetFileTimestamps(const aFilename: TFileName; var aCreate, aWrite, aAccess: TDateTime; IsUTC: Boolean);
 
 var
   DateTime: TDateTimeInfoRec;
-{$IFDEF LINUX}
+{$IFDEF HAS_NANO_TIMES}
   Info: TStat;
 
   function UTCStamp(Seconds, Nanoseconds: Int64): TDateTime;
@@ -1851,15 +1861,21 @@ var
   end;
 {$ENDIF}
 begin
-{$IFDEF LINUX}
+{$IFDEF HAS_NANO_TIMES}
   if IsUTC then
     begin
     { Local timestamps cannot distinguish the two instants in a daylight-saving fold. }
     if fpStat(UTF8Encode(aFilename),Info)<>0 then
       raise EInOutError.CreateFmt(SErrFileNotFound,[aFilename]);
+{$IFDEF DARWIN}
+    aCreate:=UTCStamp(Info.st_birthtime,Info.st_birthtimensec);
+    aWrite:=UTCStamp(Info.st_mtime,Info.st_mtimensec);
+    aAccess:=UTCStamp(Info.st_atime,Info.st_atimensec);
+{$ELSE}
     aCreate:=UTCStamp(Info.st_ctime,Info.st_ctime_nsec);
     aWrite:=UTCStamp(Info.st_mtime,Info.st_mtime_nsec);
     aAccess:=UTCStamp(Info.st_atime,Info.st_atime_nsec);
+{$ENDIF}
     Exit;
     end;
 {$ENDIF}
@@ -2063,7 +2079,7 @@ var
 {$IFDEF MSWINDOWS}
   WriteTime: TFileTime;
 {$ENDIF}
-{$IFDEF LINUX}
+{$IFDEF HAS_NANO_TIMES}
   Info: TStat;
   Times: TTimeSpecArr;
 {$ENDIF}
@@ -2134,7 +2150,7 @@ begin
             Exit;
         end;
       until false;
-{$IF DEFINED(MSWINDOWS) OR DEFINED(LINUX)}
+{$IF DEFINED(MSWINDOWS) OR DEFINED(HAS_NANO_TIMES)}
       if TCopyFileFlag.cffPreserveTime in Flags then
         begin
 {$IFDEF MSWINDOWS}
@@ -2146,7 +2162,11 @@ begin
           Times[0].tv_sec:=0;
           Times[0].tv_nsec:=UTIME_OMIT_VALUE;
           Times[1].tv_sec:=Info.st_mtime;
+{$IFDEF DARWIN}
+          Times[1].tv_nsec:=Info.st_mtimensec;
+{$ELSE}
           Times[1].tv_nsec:=Info.st_mtime_nsec;
+{$ENDIF}
           fpFUtimens(DestHandle,Times);
           end;
 {$ENDIF}
@@ -2155,7 +2175,7 @@ begin
     finally
       FileClose(DestHandle);
     end;
-{$IF NOT DEFINED(MSWINDOWS) AND NOT DEFINED(LINUX)}
+{$IF NOT DEFINED(MSWINDOWS) AND NOT DEFINED(HAS_NANO_TIMES)}
     if TCopyFileFlag.cffPreserveTime in Flags then
       FileSetDate(DestFilename, FileGetDate(SrcHandle));
 {$ENDIF}
@@ -2263,7 +2283,7 @@ end;
 var
   Info: TStat;
   FileNameBytes: RawByteString;
-{$IFDEF LINUX}
+{$IFDEF HAS_NANO_TIMES}
   Times: TTimeSpecArr;
   procedure FillTime(Index: Integer; Value: PDateTime);
   begin
@@ -2283,7 +2303,7 @@ var
 {$ENDIF}
 begin
   FileNameBytes:=UTF8Encode(aFilename);
-{$IFDEF LINUX}
+{$IFDEF HAS_NANO_TIMES}
   if (aWrite<>nil) or (aAccess<>nil) then
     begin
     FillTime(0,aAccess);
@@ -2296,7 +2316,7 @@ begin
   if fpStat(PAnsiChar(FileNameBytes),Info)<>0 then
     RaiseLastOSError;
   { POSIX creation time cannot be set; the path must still exist. }
-{$IFNDEF LINUX}
+{$IFNDEF HAS_NANO_TIMES}
   if (aWrite=Nil) and (aAccess=Nil) then
     Exit;
   Times.actime:=Info.st_atime;

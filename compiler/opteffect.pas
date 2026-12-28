@@ -943,6 +943,9 @@ unit opteffect;
           in_min_quad,in_max_quad:
             ;
           { volatile view: every access executes, full barrier }
+{$ifdef aarch64}
+          in_a64_acquire_ref,
+{$endif}
           in_volatile_x:
             begin
               include(ctx.e^.ieffects,ie_sync);

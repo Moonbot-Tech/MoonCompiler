@@ -3885,7 +3885,12 @@ begin
              readcommonsym('Constant symbol ',constdef);
              b:=getbyte;
              writeln([space,'      Explicit : ',getbyte<>0]);
-             writeln([space,'    Delphi plus : ',getbyte<>0]);
+             { Keep the prefix in sync with tconstsym.ppuwrite and
+               tcompilerppufile.putliteralbytes. }
+             writeln([space,' Ordinal origin : ',getbyte]);
+             writeln([space,'       Currency : ',getboolean]);
+             if getbyte<>0 then
+               getansistring; { consumes both length and payload in this entry }
              case tconsttyp(b) of
                constord :
                  begin
@@ -3893,8 +3898,9 @@ begin
                    readderef('',constdef.TypeRef);
                    iexp:=getexprint;
                    constdef.ConstType:=ctInt;
-                   constdef.VInt:=iexp.svalue;
-                   writeln([space,'        Value : ',constexp.tostr(iexp)]);
+                   { An ordinal can exceed both Int64 and QWord. }
+                   constdef.VStr:=constexp.tostr(iexp);
+                   writeln([space,'        Value : ',constdef.VStr]);
                  end;
                constpointer :
                  begin
@@ -3975,7 +3981,7 @@ begin
                          if ppufile.change_endian then
                            b:=reverse_byte(b);
                          write(hexstr(b,2));
-                         constdef.VSet[i*j-1]:=b;
+                         constdef.VSet[(i-1)*8+j-1]:=b;
                        end;
                       writeln;
                     end;
@@ -3987,8 +3993,11 @@ begin
                    constdef.ConstType:=ctPtr;
                    constdef.VInt:=0;
                  end;
+               constwresourcestring,
                constwstring :
                  begin
+                   if tconsttyp(b)=constwresourcestring then
+                     readderef('',constdef.TypeRef);
                    initwidestring(pw);
                    setlengthwidestring(pw,getlongint);
                    if widecharsize=2 then
@@ -4490,11 +4499,11 @@ begin
                  WriteWarning('Invalid base type: ' + IntToStr(b));
              end;
              iexpr:=getexprint;
-             orddef.RangeLow:=iexpr.svalue;
-             write([space,'            Range : ',constexp.tostr(iexpr)]);
+             orddef.RangeLow:=constexp.tostr(iexpr);
+             write([space,'            Range : ',orddef.RangeLow]);
              iexpr:=getexprint;
-             orddef.RangeHigh:=iexpr.svalue;
-             writeln([' to ',constexp.tostr(iexpr)]);
+             orddef.RangeHigh:=constexp.tostr(iexpr);
+             writeln([' to ',orddef.RangeHigh]);
            end;
 
          ibfloatdef :

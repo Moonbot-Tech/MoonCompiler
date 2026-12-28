@@ -1222,12 +1222,27 @@ end;
 
 procedure internal_initializeunits; external name 'FPC_INITIALIZEUNITS';
 
+{$ifdef FPC_DARWIN_LIBRARY_EXIT}
+{ dyld unloads the image on dlclose. Register a per-image terminator as
+  emitted by clang rather than relying on the legacy __mod_term_func. }
+function DarwinAtExit(Callback,Arg,Image:Pointer):LongInt; cdecl; external 'c' name '__cxa_atexit';
+procedure DarwinLibraryExit; external name 'FPC_LIB_EXIT';
+procedure DarwinTerminate(Arg:Pointer); cdecl;
+begin
+  DarwinLibraryExit;
+end;
+{$endif}
+
 procedure fpc_LibInitializeUnits;[public,alias:'FPC_LIBINITIALIZEUNITS'];compilerproc;
 begin
 {$ifdef FPC_HAS_FEATURE_DYNLIBS}
   IsLibrary:=true;
   { must also be set to true for packages when implemented }
   ModuleIsLib:=true;
+{$ifdef FPC_DARWIN_LIBRARY_EXIT}
+  if DarwinAtExit(@DarwinTerminate,nil,@DarwinTerminate)<>0 then
+    RunError(203);
+{$endif}
   internal_initializeunits;
 {$endif FPC_HAS_FEATURE_DYNLIBS}
 end;
@@ -1352,7 +1367,7 @@ end;
 Procedure InternalExit;
 var
   current_exit : Procedure;
-{$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID) and defined(FPC_HAS_FEATURE_THREADING)}
+{$if defined(FPC_LIBRARY_TLS_CLEANUP) and defined(FPC_HAS_FEATURE_THREADING)}
   exit_thread_manager: TThreadManager;
 {$endif}
 {$ifdef FPC_HAS_FEATURE_CONSOLEIO}
@@ -1450,7 +1465,7 @@ Begin
 {$if defined(FPC_HAS_FEATURE_HEAP) and not defined(HAS_MEMORYMANAGER)}
   FinalizeHeap;
 {$endif FPC_HAS_FEATURE_HEAP and not HAS_MEMORYMANAGER}
-{$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID) and defined(FPC_HAS_FEATURE_THREADING)}
+{$if defined(FPC_LIBRARY_TLS_CLEANUP) and defined(FPC_HAS_FEATURE_THREADING)}
   { Unit finalizers, stdio and the memory manager still use threadvars.
     Only now may a shared library release its terminal TLS and pthread keys. }
   if IsLibraryFinalizing then
@@ -1474,7 +1489,7 @@ procedure internal_do_exit; external name 'FPC_DO_EXIT';
 
 Procedure fpc_lib_exit;[Public,Alias:'FPC_LIB_EXIT'];
 begin
-{$if defined(LINUX) and defined(CPUX86_64) and not defined(ANDROID)}
+{$ifdef FPC_LIBRARY_TLS_CLEANUP}
   IsLibraryFinalizing:=true;
 {$endif}
   InternalExit;

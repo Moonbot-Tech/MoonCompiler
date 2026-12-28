@@ -1001,9 +1001,6 @@ begin
      case s[1] of
       'F': if FPCHelpLines then
             Show := true;
-{$ifdef UNITALIASES}
-      'a',
-{$endif}
 {$ifdef EXTDEBUG}
       'e',
 {$endif EXTDEBUG}
@@ -5445,6 +5442,14 @@ begin
   if target_info.system in [system_x86_64_win64,system_x86_64_linux] then
     def_system_macro('MOONCOMPILER_SYSTEM_ZLIB');
 {$endif x86_64}
+{$if defined(aarch64) and defined(MOONCOMPILER_PRODUCT_RUNTIME)}
+  if target_info.system=system_aarch64_darwin then
+    begin
+      def_system_macro('NOPATCHRTL');
+      def_system_macro('MOONCOMPILER_SYSTEM_ZLIB');
+      def_system_macro('FPC_REF_ACQUIRE');
+    end;
+{$endif}
   def_system_macro('VER'+version_nr);
   def_system_macro('VER'+version_nr+'_'+release_nr);
   def_system_macro('VER'+version_nr+'_'+release_nr+'_'+patch_nr);

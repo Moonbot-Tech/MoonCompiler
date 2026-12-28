@@ -371,7 +371,7 @@ begin
   Check(VirtualProtect(Region + Page * 2, Page, PAGE_NOACCESS, OldProtection), 'Right guard page');
   {$else}
   Page := getpagesize;
-  Region := mmap(nil, Page * 3, 3, $22, -1, 0);
+  Region := mmap(nil, Page * 3, 3, {$ifdef DARWIN}$1002{$else}$22{$endif}, -1, 0);
   Check(PtrUInt(Region) <> High(PtrUInt), 'Bounded allocation');
   Check(mprotect(Region, Page, 0) = 0, 'Left guard page');
   Check(mprotect(Region + Page * 2, Page, 0) = 0, 'Right guard page');

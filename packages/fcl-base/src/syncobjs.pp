@@ -17,6 +17,10 @@
 {$modeswitch anonymousfunctions}
 {$h+}
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$define DARWIN_ARM64}
+{$endif}
+
 {$IF DEFINED(WINCE) or DEFINED(AIX)}
 {$DEFINE NO_SEMAPHORE_SUPPORT}
 {$ENDIF}
@@ -277,7 +281,9 @@ type
 
 {$IFNDEF NO_SEMAPHORE_SUPPORT}
   TSemaphore = class(THandleObject)
-  {$IFDEF UNIX}
+  {$IFDEF DARWIN_ARM64}
+     FSem: TLightweightSemaphore;
+  {$ELSEIF DEFINED(UNIX)}
      Fsem: TPosixSemaphore;
   {$ENDIF}
   {$IFDEF CPUWASM32}
@@ -399,7 +405,7 @@ Type
     not recursive); Exclusive may not (self-deadlock), and there is no
     upgrade.  The Try* forms without timeout never block and answer False
     when the lock is held, by anyone including the caller.  The timed forms
-    exist on Linux only, as in Delphi: 0 tries once, INFINITE waits,
+    exist on Unix: 0 tries once, INFINITE waits,
     anything else waits that many milliseconds of real time and answers
     False afterwards.  An OS error other than "busy"/"timed out" raises
     EOSError. }
@@ -437,9 +443,9 @@ uses Windows;
 
 {$ifdef UNIX}
 {$IFDEF FPC_DOTTEDUNITS}
-uses UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads, System.InitC, System.SysConst;
+uses UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads, System.InitC, {$ifdef DARWIN_ARM64}System.MonitorSupport, {$endif}System.SysConst;
 {$ELSE}
-uses unix, baseunix, pthreads, initc, sysconst;
+uses unix, baseunix, pthreads, initc, {$ifdef DARWIN_ARM64}fpmonitor, {$endif}sysconst;
 {$ENDIF}
 {$endif}
 
@@ -943,8 +949,13 @@ begin
 {$IFDEF UNIX}
   if (aName<>'') then
     raise ESyncObjectException.Create(SErrNamesNotSupported);
+  {$IFDEF DARWIN_ARM64}
+  { Darwin does not implement unnamed POSIX semaphores. }
+  FSem:=TLightweightSemaphore.Create(aInitial,aMaximum);
+  {$ELSE}
   if sem_init(@FSem,0,aInitial)<>0 then
     RaiseLastOSError;
+  {$ENDIF}
 {$ELSE UNIX}
 {$IFDEF CPUWASM32}
   semaphore_init(FSEM,aInitial,aMaximum);
@@ -982,7 +993,9 @@ end;
 destructor TSemaphore.Destroy;
 
 begin
-{$IFDEF UNIX}
+{$IFDEF DARWIN_ARM64}
+  FSem.Free;
+{$ELSEIF DEFINED(UNIX)}
   sem_destroy(@FSem);
 {$ENDIF}
 {$IFDEF CPUWASM32}
@@ -1001,7 +1014,7 @@ var
   Res : Boolean;
 {$ENDIF}
 
-{$IFDEF UNIX}
+{$IF DEFINED(UNIX) AND NOT DEFINED(DARWIN_ARM64)}
 var
   ErrorCode : integer;
   {$IFDEF USE_SEM_TRYWAIT}
@@ -1011,7 +1024,9 @@ var
   Tmp: ttimespec;
 {$ENDIF}
 begin
-{$IFDEF UNIX}
+{$IFDEF DARWIN_ARM64}
+  Result:=FSem.WaitFor(aTimeout);
+{$ELSEIF DEFINED(UNIX)}
   Result:=wrError;
   if (aTimeout=0) then
     begin
@@ -1109,7 +1124,10 @@ begin
   if not ReleaseSemaphore(PtrUint(FHandle),aCount,@Result) then
     RaiseLastOSError;
 {$ENDIF}
-{$IFDEF UNIX}
+{$IFDEF DARWIN_ARM64}
+  FSem.Release(aCount);
+  Result:=aCount;
+{$ELSEIF DEFINED(UNIX)}
   Result:=0;
   While aCount>0 do
     begin
@@ -1698,6 +1716,36 @@ begin
     RWLockCheck(ErrNo);
 end;
 
+{$ifdef DARWIN_ARM64}
+{ Default and Initialize both yield a zero-filled record. Publish Darwin's
+  PTHREAD_RWLOCK_INITIALIZER on first use and let pthread initialize the
+  lock in place. No allocation or address-dependent state in record copies. }
+procedure PrepareRWLock(var Lock: pthread_rwlock_t); inline;
+begin
+  if Lock.sig=0 then
+    InterlockedCompareExchange64(Lock.sig,$2DA8B3B4,0);
+end;
+
+{ Darwin has no pthread_rwlock_timed* calls. Never wait on the zero-time path. }
+function TryRWLockFor(var Lock: pthread_rwlock_t; Timeout: Cardinal; WriteAccess: Boolean): Boolean;
+var
+  Started: QWord;
+  Error: cint;
+begin
+  PrepareRWLock(Lock);
+  Started:=GetTickCount64;
+  repeat
+    if WriteAccess then
+      Error:=pthread_rwlock_trywrlock(@Lock)
+    else
+      Error:=pthread_rwlock_tryrdlock(@Lock);
+    Result:=RWLockTryResult(Error);
+    if Result or (Error<>ESysEBUSY) then
+      exit;
+    Sleep(1);
+  until GetTickCount64-Started>=Timeout;
+end;
+{$else}
 { absolute CLOCK_REALTIME deadline Timeout milliseconds from now, as the
   timed pthread_rwlock functions want it }
 procedure RWLockDeadline(Timeout: Cardinal; out Deadline: TTimespec);
@@ -1707,14 +1755,21 @@ begin
   fpgettimeofday(@Now,nil);
   MSecsFromNow(Now,Timeout,Deadline);
 end;
+{$endif}
 
 procedure TLightweightMREW.BeginRead;
 begin
+{$ifdef DARWIN_ARM64}
+  PrepareRWLock(FLock);
+{$endif}
   RWLockCheck(pthread_rwlock_rdlock(@FLock));
 end;
 
 function TLightweightMREW.TryBeginRead: Boolean;
 begin
+{$ifdef DARWIN_ARM64}
+  PrepareRWLock(FLock);
+{$endif}
   Result:=RWLockTryResult(pthread_rwlock_tryrdlock(@FLock));
 end;
 
@@ -1725,11 +1780,17 @@ end;
 
 procedure TLightweightMREW.BeginWrite;
 begin
+{$ifdef DARWIN_ARM64}
+  PrepareRWLock(FLock);
+{$endif}
   RWLockCheck(pthread_rwlock_wrlock(@FLock));
 end;
 
 function TLightweightMREW.TryBeginWrite: Boolean;
 begin
+{$ifdef DARWIN_ARM64}
+  PrepareRWLock(FLock);
+{$endif}
   Result:=RWLockTryResult(pthread_rwlock_trywrlock(@FLock));
 end;
 
@@ -1739,8 +1800,10 @@ begin
 end;
 
 function TLightweightMREW.TryBeginRead(Timeout: Cardinal): Boolean;
+{$ifndef DARWIN_ARM64}
 var
   Deadline: TTimespec;
+{$endif}
 begin
   if Timeout=0 then
     Result:=TryBeginRead()
@@ -1751,14 +1814,20 @@ begin
     end
   else
     begin
+{$ifdef DARWIN_ARM64}
+    Result:=TryRWLockFor(FLock,Timeout,False);
+{$else}
     RWLockDeadline(Timeout,Deadline);
     Result:=RWLockTryResult(pthread_rwlock_timedrdlock(@FLock,@Deadline));
+{$endif}
     end;
 end;
 
 function TLightweightMREW.TryBeginWrite(Timeout: Cardinal): Boolean;
+{$ifndef DARWIN_ARM64}
 var
   Deadline: TTimespec;
+{$endif}
 begin
   if Timeout=0 then
     Result:=TryBeginWrite()
@@ -1769,8 +1838,12 @@ begin
     end
   else
     begin
+{$ifdef DARWIN_ARM64}
+    Result:=TryRWLockFor(FLock,Timeout,True);
+{$else}
     RWLockDeadline(Timeout,Deadline);
     Result:=RWLockTryResult(pthread_rwlock_timedwrlock(@FLock,@Deadline));
+{$endif}
     end;
 end;
 {$ENDIF UNIX}

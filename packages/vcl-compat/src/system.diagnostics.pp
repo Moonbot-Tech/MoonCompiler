@@ -65,6 +65,10 @@ type
 
 implementation
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$define DARWIN_ARM64}
+{$endif}
+
 uses
 {$IFDEF FPC_DOTTEDUNITS}
   {$IFDEF WINDOWS}
@@ -73,6 +77,8 @@ uses
   {$IFDEF LINUX}
   UnixApi.Types,
   LinuxApi,
+  {$elseif defined(DARWIN_ARM64)}
+  UnixApi.Base,
   {$ENDIF LINUX}
   {$ENDIF WINDOWS}
   System.SysUtils;
@@ -85,6 +91,8 @@ uses
   {$IFDEF LINUX}
   UnixType,
   Linux,
+  {$elseif defined(DARWIN_ARM64)}
+  BaseUnix,
   {$ENDIF LINUX}
   {$ENDIF WINDOWS}
   SysUtils;
@@ -175,8 +183,13 @@ begin
 end;
 
 
-{$IFDEF LINUX}
+{$if defined(LINUX) or defined(DARWIN_ARM64)}
 class function TStopwatch.GetTimeStamp: Int64;
+{$ifdef DARWIN_ARM64}
+begin
+  Result:=clock_gettime_nsec_np(CLOCK_MONOTONIC) div 100;
+end;
+{$else}
 
 var
   res: timespec;
@@ -188,6 +201,7 @@ begin
     clock_gettime(CLOCK_MONOTONIC,@res);
   Result:=((Int64(100*StopWatchResolution)*res.tv_sec)+res.tv_nsec) div 100;
 end;
+{$endif}
 
 
 class procedure TStopwatch._Init;

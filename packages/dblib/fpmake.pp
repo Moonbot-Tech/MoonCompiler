@@ -26,6 +26,7 @@ begin
       P.IncludePath.Add('src');
 
       P.OSes := [linux,freebsd,netbsd,openbsd,solaris,win32,win64,haiku,android,dragonfly,beos];
+      if Defaults.CPU=aarch64 then P.OSes:=P.OSes+[darwin];
       if Defaults.CPU=jvm then
         P.OSes := P.OSes - [android];
 

@@ -9,7 +9,12 @@ type
   TNativeSocket = Integer;
 {$ENDIF}
   TNativeIPv6 = record
+    {$IFDEF DARWIN}
+    AddrLen, Family: Byte;
+    Port: Word;
+    {$ELSE}
     Family, Port: Word;
+    {$ENDIF}
     FlowInfo: Cardinal;
     Address: array[0..15] of Byte;
     ScopeId: Cardinal;
@@ -31,10 +36,17 @@ function NativeConnect(Socket: TNativeSocket; Address: Pointer; Size: Integer): 
 function NativeSocketOption(Socket: TNativeSocket; Level, Option: Integer; Value: Pointer; var Size: Integer): Integer; cdecl;
   external 'c' name 'getsockopt';
 const
+  {$IFDEF DARWIN}
+  NativeIPv6Family = 30;
+  NativeUnsupportedFamily = 47;
+  NativeSocketLevel = $FFFF;
+  NativeSocketError = $1007;
+  {$ELSE}
   NativeIPv6Family = 10;
   NativeUnsupportedFamily = 97;
   NativeSocketLevel = 1;
   NativeSocketError = 4;
+  {$ENDIF}
 {$ENDIF}
 
 procedure Check(Value: Boolean; const Text: string);
@@ -53,6 +65,9 @@ const
 begin
   Check(IPv4.SetIP4Port(cLocalhost32, 1) = nrOK, 'IPv4 address');
   RawAddress := Default(TNativeIPv6);
+  {$IFDEF DARWIN}
+  RawAddress.AddrLen := SizeOf(RawAddress);
+  {$ENDIF}
   RawAddress.Family := NativeIPv6Family;
   RawAddress.Port := $0100;
   RawAddress.Address[0] := $20;

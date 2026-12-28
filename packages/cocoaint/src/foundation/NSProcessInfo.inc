@@ -69,7 +69,7 @@ type
   NSActivityOptionsPtr = ^NSActivityOptions;
 
 const
-  NSActivityIdleDisplaySleepDisabled = 1 shl 40;
+  NSActivityIdleDisplaySleepDisabled = QWord(1) shl 40;
   NSActivityIdleSystemSleepDisabled = 1 shl 20;
   NSActivitySuddenTerminationDisabled = 1 shl 14;
   NSActivityAutomaticTerminationDisabled = 1 shl 15;

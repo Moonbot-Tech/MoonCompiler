@@ -17,7 +17,7 @@ var
 implementation
 
 uses Classes, mormot.core.zip, MoonORMot.Need
-  {$ifdef LINUX}, BaseUnix{$endif};
+  {$if defined(LINUX) or (defined(DARWIN) and defined(CPUAARCH64))}, BaseUnix{$endif};
 
 type
   TDiagnosticZipStream = class(TStream)
@@ -52,7 +52,7 @@ begin
     else
     {$endif}
       Written := FileWrite(FHandle, PByte(@Buffer)[Offset], Count - Offset);
-    {$ifdef LINUX}
+    {$if defined(LINUX) or (defined(DARWIN) and defined(CPUAARCH64))}
     If (Written < 0) and (FpGetErrno = ESysEINTR) then Continue;
     {$endif}
     If (Written <= 0) or (Written > Count - Offset) then

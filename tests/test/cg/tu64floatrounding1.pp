@@ -156,45 +156,56 @@ begin
     Fail(61);
 end;
 
+{$I float_test_status.inc}
+
+procedure ClearTestFPFlags; inline;
+begin
+  {$ifdef TEST_ARM_FP}
+  WriteFPSR(ReadFPSR and not QWord(FPExceptions));
+  {$else}
+  SetMXCSR(GetMXCSR and not DWord(FPExceptions));
+  {$endif}
+end;
+
 procedure CheckPrecisionFlags;
 var
-  SavedMXCSR: DWord;
+  Saved: TTestFPState;
   DoubleValue: Double;
   SingleValue: Single;
 begin
-  SavedMXCSR := GetMXCSR;
+  Saved := SaveTestFP;
   try
     SetRoundMode(rmNearest);
 
-    SetMXCSR(GetMXCSR and not DWord($3f));
+    ClearTestFPFlags;
     DoubleValue := FromValueDouble(UInt64($8000000000000000));
-    if (GetMXCSR and $20) <> 0 then
+    if (TestFPFlags and FPInexact) <> 0 then
       Fail(70);
     if DoubleBits(DoubleValue) <> UInt64($43e0000000000000) then
       Fail(71);
 
-    SetMXCSR(GetMXCSR and not DWord($3f));
+    ClearTestFPFlags;
     DoubleValue := FromValueDouble(UInt64($8000000000000001));
-    if (GetMXCSR and $20) = 0 then
+    if (TestFPFlags and FPInexact) = 0 then
       Fail(72);
     if DoubleBits(DoubleValue) <> UInt64($43e0000000000000) then
       Fail(73);
 
-    SetMXCSR(GetMXCSR and not DWord($3f));
+    ClearTestFPFlags;
     SingleValue := FromValueSingle(UInt64($8000000000000000));
-    if (GetMXCSR and $20) <> 0 then
+    if (TestFPFlags and FPInexact) <> 0 then
       Fail(74);
     if SingleBits(SingleValue) <> Cardinal($5f000000) then
       Fail(75);
 
-    SetMXCSR(GetMXCSR and not DWord($3f));
+    ClearTestFPFlags;
     SingleValue := FromValueSingle(UInt64($8000000000000001));
-    if (GetMXCSR and $20) = 0 then
+    if (TestFPFlags and FPInexact) = 0 then
       Fail(76);
     if SingleBits(SingleValue) <> Cardinal($5f000000) then
       Fail(77);
   finally
-    SetMXCSR(SavedMXCSR);
+    RestoreTestFP(Saved);
   end;
 end;
 

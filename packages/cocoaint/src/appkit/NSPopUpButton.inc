@@ -16,7 +16,7 @@ type
         0: (_anonBitField__pbFlags0: cuint);
         1: (
           needsPullsDownFromTemplate: 0..1;
-          RESERVED: 0..((1 shl 31)-1);
+          RESERVED: 0..$7fffffff;
         );
       end;
     {$if defined(__LP64__)}

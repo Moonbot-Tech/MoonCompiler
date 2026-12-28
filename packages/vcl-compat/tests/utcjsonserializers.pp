@@ -291,6 +291,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestCanWriteDispatch;
     procedure TestSerializeSetAsInteger;
     procedure TestSerializeEmptySet;
     procedure TestSerializeSingleElementSet;
@@ -344,6 +345,8 @@ type
   end;
 
 implementation
+
+uses System.JSON;
 
 { TTestJsonContractResolver }
 
@@ -1138,12 +1141,38 @@ begin
 end;
 
 procedure TTestJsonSerializerIntegration.TestDeserializeUnknownProperty;
+const
+  Doc='{"X":1,"Z":[{}],"Y":2}';
 var
   P: TTestPoint;
+  Root: TJSONValue;
+
+  procedure CheckReader(R:TJsonReader);
+  begin
+    try
+      P:=FSerializer.Deserialize<TTestPoint>(R);
+      AssertEquals('before unknown array',1,P.X);
+      AssertEquals('after unknown array',2,P.Y);
+      R.Rewind;
+      P.Y:=0;
+      FSerializer.Populate<TTestPoint>(R,P);
+      AssertEquals('after rewind',2,P.Y);
+    finally
+      R.Free;
+    end;
+  end;
+
 begin
   P := FSerializer.Deserialize<TTestPoint>('{"X":1,"Z":999,"Y":2}');
   AssertEquals('X should be 1', 1, P.X);
   AssertEquals('Y should be 2', 2, P.Y);
+  CheckReader(TJsonTextReader.Create(TStringReader.Create(Doc)));
+  Root:=TJSONObject.ParseJSONValue(Doc);
+  try
+    CheckReader(TJsonObjectReader.Create(Root));
+  finally
+    Root.Free;
+  end;
 end;
 
 { TTestJsonSerializerLifecycle }
@@ -1531,6 +1560,35 @@ end;
 procedure TTestJsonSerializerSets.TearDown;
 begin
   FSerializer.Free;
+end;
+
+type
+  TDispatchConverter = class(TJsonSetNamesConverter)
+  public
+    Calls: Integer;
+    function CanWrite: Boolean; override;
+  end;
+
+function TDispatchConverter.CanWrite: Boolean;
+begin
+  Inc(Calls);
+  Result:=Calls=1;
+end;
+
+procedure TTestJsonSerializerSets.TestCanWriteDispatch;
+var
+  C: TJsonConverter;
+  Value: TValue;
+begin
+  C:=TDispatchConverter.Create;
+  try
+    Value:=TValue.From<Integer>(7);
+    AssertTrue(C.CanWrite(Value));
+    AssertFalse(C.CanWrite(Value));
+    AssertEquals(2,TDispatchConverter(C).Calls);
+  finally
+    C.Free;
+  end;
 end;
 
 procedure TTestJsonSerializerSets.TestSerializeSetAsInteger;

@@ -13,5 +13,6 @@
  **********************************************************************}
 
   in_a64_fcadd  = in_cpu_first,
-  in_a64_yield = in_cpu_first+1
+  in_a64_yield = in_cpu_first+1,
+  in_a64_acquire_ref = in_cpu_first+2
 

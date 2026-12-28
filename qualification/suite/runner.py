@@ -26,6 +26,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST_PATH = ROOT / "runner_manifest.json"
+MACOS_ARM64 = sys.platform == "darwin" and platform.machine() == "arm64"
 COMPILER_PROVENANCE: dict[str, str] = {}
 REMOTE_BRANCH_TIPS: dict[tuple[str, str], str] = {}
 MM_LEAK_PATTERN = re.compile(
@@ -36,7 +37,13 @@ MM_REPORT_DONE = "FPCMM_REPORTMEMORYLEAKS_DONE"
 
 def load_manifest() -> dict[str, Any]:
     with MANIFEST_PATH.open(encoding="utf-8") as stream:
-        return json.load(stream)
+        manifest = json.load(stream)
+    if MACOS_ARM64 and (stand := os.environ.get("MOONBOT_TOOLCHAIN")):
+        sdk = Path(stand).resolve()
+        manifest["compilers"]["moonbot-compiler-beta"].update(
+            driver_darwin=str(sdk / "bin/fpc"), config_darwin=str(sdk / "etc/moon-base.cfg"),
+        )
+    return manifest
 
 
 def sha256(path: Path) -> str:
@@ -57,26 +64,33 @@ def mormot_source_tree(source_root: Path, source: dict[str, Any]) -> Path:
     return source_root / source.get("source_dir", "src")
 
 
+def memory_manager_pairs(root: Path, source_root: Path, source: dict[str, Any]):
+    """Older pins predate the Darwin port. Once present, check both copies."""
+    reference = source.get("memory_manager_reference")
+    if reference is None:
+        return
+    if not source.get("memory_manager"):
+        raise RuntimeError("mORMot MM reference has no embedded memory manager")
+    embedded = (root / source["memory_manager"]).resolve()
+    yield embedded, reference
+    arm = Path(reference).parent / "aarch64-darwin" / Path(reference).name
+    if source.get("requires_arm64_mm") or (source_root / arm).is_file():
+        yield embedded.parent / "aarch64-darwin" / embedded.name, arm.as_posix()
+
+
 def verify_embedded_mormot_memory_manager(
     source_root: Path, source: dict[str, Any],
 ) -> None:
-    """Prove the bundled MM from pinned MoonORMot plus its declared delta."""
-    reference_name = source.get("memory_manager_reference")
-    embedded_name = source.get("memory_manager")
-    if reference_name is None:
-        return
-    if embedded_name is None:
-        raise RuntimeError("mORMot MM reference has no embedded memory manager")
-    reference = source_root / reference_name
-    embedded = ROOT / embedded_name
-    for role, path in (("MoonORMot", reference), ("embedded", embedded)):
-        if not path.is_file():
-            raise RuntimeError(f"{role} memory manager is missing: {path}")
-    if normalized_source_bytes(reference) != normalized_source_bytes(embedded):
-        raise RuntimeError(
-            "embedded memory manager differs from pinned MoonORMot: "
-            f"{embedded} != {reference}"
-        )
+    for embedded, name in memory_manager_pairs(ROOT, source_root, source):
+        reference = source_root / name
+        for role, path in (("MoonORMot", reference), ("embedded", embedded)):
+            if not path.is_file():
+                raise RuntimeError(f"{role} memory manager is missing: {path}")
+        if normalized_source_bytes(reference) != normalized_source_bytes(embedded):
+            raise RuntimeError(
+                "embedded memory manager differs from pinned MoonORMot: "
+                f"{embedded} != {reference}"
+            )
 
 
 def read_mormot_version(path: Path, role: str) -> int:
@@ -425,7 +439,7 @@ def mormot_test_inputs(
 
 
 def compiler_platform_name() -> str:
-    return "win64" if os.name == "nt" else "linux"
+    return "win64" if os.name == "nt" else "darwin" if MACOS_ARM64 else "linux"
 
 
 def compiler_path(compiler: dict[str, Any], name: str) -> Path | None:
@@ -673,6 +687,9 @@ def fixture_observation(row: dict[str, Any], run_dir: Path) -> dict[str, Any]:
     run_log = ROOT / row["run_log"] if row.get("run_log") else None
     diagnostic = row.get("first_compile_diagnostic")
     if diagnostic:
+        if MACOS_ARM64:
+            # The exception printer may interrupt an address with the compiler diagnostic.
+            diagnostic = re.sub(r"^\$[0-9A-F]+(?=Error: Compilation raised exception internally$)", "", diagnostic)
         diagnostic = normalize_fixture_text(diagnostic, run_dir)
     return {
         "observed_result": row["observed_result"],
@@ -818,7 +835,19 @@ def apply_fixture_exact_expectation(
     # The exception log contains the resolved ppcx64 path.  Its hash remains
     # evidence, but relocating an editable worktree must not change the gate.
     compared = set(observed) - {"compile_failure_detail_sha256"}
-    exact_met = all(observed[key] == expected.get(key) for key in compared)
+    if MACOS_ARM64 and row["test_id"] == "fpc-41614":
+        # The specialization CRC depends on the target. Keep the complete error,
+        # location, signature and equality of the two generated type names.
+        def signature(text: str | None) -> str:
+            return re.sub(
+                r"(TGENERICARRAY\$1\$crc)([0-9A-F]{8})(_crc[0-9A-F]{8}\):TGENERICARRAY\$1\$crc)\2",
+                r"\1<TARGET>\3<TARGET>", text or "",
+            )
+        compared.remove("first_compile_diagnostic")
+        exact_met = signature(observed["first_compile_diagnostic"]) == signature(expected["first_compile_diagnostic"])
+    else:
+        exact_met = True
+    exact_met = exact_met and all(observed[key] == expected.get(key) for key in compared)
     row["fixture_observation"] = observed
     row["expected_fixture_observation"] = expected
     row["fixture_exact_expectation_met"] = exact_met
@@ -1047,7 +1076,7 @@ def run_process(
     start = time.monotonic()
     is_windows = os.name == "nt"
     full_command = (
-        command if is_windows
+        command if is_windows or MACOS_ARM64
         else ["nice", "-n", "15", "ionice", "-c2", "-n7", *command]
     )
     with log_path.open("w", encoding="utf-8") as log, (
@@ -1458,6 +1487,21 @@ def run_fixtures(
                         option_id,
                     )
                 ]
+                if MACOS_ARM64 and compiler_id == "moonbot-compiler-beta":
+                    if test["id"] == "fpc-41630":
+                        print("X86_ONLY", test["id"], option_id, "MOVSS Intel memory operand")
+                        continue
+                    if test["id"] in ("fpc-41810", "min-fpc-41810"):
+                        # Keep the Bsf checks and the exact runtime oracle without Zen scheduling.
+                        zen = {"-CpZEN", "-OpZEN"}
+                        test = dict(test, extra_options=[x for x in test["extra_options"] if x not in zen])
+                        native_options = [x for x in fixture_expected["options"] if x not in zen]
+                        fixture_expected = dict(fixture_expected, options=native_options)
+                    if test["id"] == "fpc-41679":
+                        # The reviewed Win64 row requires success, as does the independent oracle.
+                        fixture_expected = expected_outcomes[
+                            fixture_case_key(test["id"], "moonbot-compiler-beta-win64", option_id)
+                        ]
                 if test.get("kind") == "ppu_consumer":
                     compile_ppu_and_consumer(
                         writer, compiler_id, compiler, option_id, options,

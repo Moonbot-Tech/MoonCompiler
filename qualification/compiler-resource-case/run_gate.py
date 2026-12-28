@@ -146,18 +146,24 @@ def main():
                 except AssertionError as e:
                     rows.append(dict(case=tag, passed=False, error=str(e)))
 
-            tag = f'{profile}-{"uncached" if no_cache else "cached"}-ppu-only'
+            case = 'ppu-alias' if no_cache else 'ppu-only'
+            tag = f'{profile}-{"uncached" if no_cache else "cached"}-{case}'
             work = root / tag
             src, out, consumer = work / 'source', work / 'out', work / 'consumer'
             for d in (src, out, consumer): d.mkdir(parents=True)
             unit = src / 'FormUnit.pas'
             unit.write_text('unit FormUnit;\ninterface\n'+DECL+"implementation\n{$RESOURCE 'Assets/MIXED.FMX'}\nend.\n")
             (src / 'Assets').mkdir()
-            (src / 'Assets' / 'Mixed.fmx').write_bytes(resource(42))
+            asset = src / 'Assets' / 'Mixed.fmx'
+            asset.write_bytes(resource(42))
+            if no_cache:
+                # An existing output may name the very same file.
+                os.link(asset, out / asset.name)
             app = consumer / 'Consumer.dpr'
             app.write_text('program Consumer;\nuses FormUnit, System.Classes;\n'+BODY)
             try:
                 execute(compiler + opts + ['-FU'+str(out), str(unit)], consumer, work / 'unit.log')
+                assert asset.read_bytes() == resource(42), 'compiler changed source resource'
                 # Hide the complete source tree, move the PPU/resource package,
                 # then link twice using only the moved output directory.
                 src.rename(work / 'hidden-source')
@@ -176,12 +182,13 @@ def main():
     failures = [r for r in rows if not r['passed']]
     for row in failures[:5]: print(row['case'], row['error'][-700:])
     # Exercise resources created after the compiler has cached a directory.
-    command = [sys.executable, str(Path(__file__).with_name('stale_cache.py')),
-               '--compiler', str(args.compiler.resolve()), '--config', str(args.config.resolve()),
-               '--output', str(root / 'stale-cache')]
+    flags = ['--compiler', str(args.compiler.resolve()), '--config', str(args.config.resolve())]
     if args.bindir:
-        command += ['--bindir', str(args.bindir.resolve())]
-    stale = subprocess.run(command, check=False, timeout=150)
+        flags += ['--bindir', str(args.bindir.resolve())]
+    stale = subprocess.run([sys.executable, str(Path(__file__).with_name('stale_cache.py')), *flags,
+                            '--output', str(root / 'stale-cache')], check=False, timeout=150)
+    subprocess.run([sys.executable, str(Path(__file__).with_name('resource_alias.py')), *flags],
+                   env=env, check=True, timeout=150)
     failed = bool(failures) or stale.returncode != 0
     print(f'RESOURCE_CASE_GATE {"FAIL" if failed else "PASS"}: {len(rows)-len(failures)}/{len(rows)} cases; stale-cache exit {stale.returncode}')
     raise SystemExit(failed)

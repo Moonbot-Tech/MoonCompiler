@@ -16,7 +16,7 @@ type
       case byte of
         0: (_anonBitField__storyboardFlags0: cuint);
         1: (
-          reserved: 0..((1 shl 32)-1);
+          reserved: 0..$ffffffff;
         );
       end;
   public

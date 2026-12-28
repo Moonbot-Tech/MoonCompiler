@@ -255,7 +255,8 @@ interface
 
         if right.location.loc=LOC_CONSTANT then
           begin
-            if right.location.value>=0 then
+            if (right.location.value>=0) or (right.location.value=low(int64)) or
+               ((left.location.size=OS_S32) and (right.location.value=low(longint))) then
               Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
             else
               { avoid overflow if value=low(int64) }
@@ -288,7 +289,8 @@ interface
               is a positive/negative value -> sign extend }
             if not(right.location.size in [OS_64,OS_S64]) then
               right.location.value:=longint(right.location.value);
-            if right.location.value>=0 then
+            if (right.location.value>=0) or (right.location.value=low(int64)) or
+               ((left.location.size=OS_S32) and (right.location.value=low(longint))) then
               op:=A_CMP
             else
               op:=A_CMN;
@@ -341,7 +343,6 @@ interface
 
       function try_arrangement(compvaln: TOrdConstNode; andn: TAddNode): Boolean;
         var
-          ResFlags: TResFlags;
           andconstn: TOrdConstNode;
           inputn: TNode;
         begin
@@ -359,19 +360,11 @@ interface
           else
             Exit;
 
-          { An earlier node optimisation turns (x and const) = x into (x and const) <> 0
-            if PopCnt(const) = 1, so don't bother checking anything other than 0 }
-          if (compvaln.value.svalue<>0) or (nodetype in [gten,ltn]) or
-            { If the condition is <= or >, the optimisation can still work as
-              long as the bit in question isn't the sign bit }
-            (
-              (nodetype in [gtn,lten]) and
-              (
-                ((inputn.location.size=OS_S64) and (andconstn.value.svalue=$8000000000000000)) or
-                (not (inputn.location.size in [OS_64,OS_S64,OS_32]) and (longword(andconstn.value.uvalue)=$80000000))
-              )
-            )
-            then
+          { TST has the same N/Z/V flags as CMP against zero. For unsigned
+            comparisons the carry flag differs. Use Z only for equality. }
+          if (compvaln.value.svalue<>0) or
+             (not (nodetype in [equaln,unequaln]) and
+              ((andn<>left) or not is_signed(left.resultdef) or not is_signed(right.resultdef))) then
             Exit;
 
           { Skip processing the constant and and nodes }
@@ -395,13 +388,7 @@ interface
             end;
 
           location_reset(location,LOC_FLAGS,OS_NO);
-          if (nodetype in [equaln,lten]) then
-            { Can't be less than zero because the sign bit isn't set }
-            ResFlags:=F_EQ
-          else
-            ResFlags:=F_NE;
-
-          location.resflags:=ResFlags;
+          location.resflags:=getresflags(false);
           Result:=True;
         end;
 
@@ -430,7 +417,8 @@ interface
 
         if right.location.loc = LOC_CONSTANT then
           begin
-            if right.location.value>=0 then
+            if (right.location.value>=0) or (right.location.value=low(int64)) or
+               ((left.location.size=OS_S32) and (right.location.value=low(longint))) then
               Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
             else
 {$push}{$r-}{$q-}

@@ -984,9 +984,26 @@ implementation
                        writer.AsmWrite('.globl ');
                        writer.AsmWriteln(tai_datablock(hp).sym.name);
                        writer.AsmWriteln('.data');
+{$ifdef aarch64}
+                       { ld does not coalesce weak definitions in __common.
+                         A zero-initialized shared generic must have exactly
+                         one address, just like initialized generic data. }
+                       if (target_info.system=system_aarch64_darwin) and
+                          (system.pos('$$MGS_',tai_datablock(hp).sym.name)>0) then
+                         begin
+                           writer.AsmWriteln('.p2align '+tostr(last_align));
+                           writer.AsmWriteln(tai_datablock(hp).sym.name+':');
+                           writer.AsmWriteln('.space '+tostr(tai_datablock(hp).size));
+                         end
+                       else
+                         begin
+{$endif}
                        writer.AsmWrite('.zerofill __DATA, __common, ');
                        writer.AsmWrite(tai_datablock(hp).sym.name);
                        writer.AsmWriteln(', '+tostr(tai_datablock(hp).size)+','+tostr(last_align));
+{$ifdef aarch64}
+                         end;
+{$endif}
                        if not(LastSecType in [sec_data,sec_none]) then
                          writesection(LastSecType,'',secorder_default,1 shl last_align);
                      end

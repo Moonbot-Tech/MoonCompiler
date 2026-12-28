@@ -81,7 +81,7 @@
     "tracker": ["qualification/suite"],
     "mm_profiles": ["qualification/memory-manager"],
     "rtl_test": ["RTL-test", "tests"],
-    "forms": ["qualification/suite"],
+    "forms": ["qualification/suite", "packages/vcl-compat/tests"],
     "service": ["qualification/suite"],
     "rtl_api": ["qualification/suite"],
     "rtti": ["qualification/suite"],

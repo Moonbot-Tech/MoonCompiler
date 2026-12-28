@@ -146,16 +146,20 @@ $Computation = Join-Path $Root 'tests\mega\computation'
 python -B (Join-Path $Computation 'run.py') $Compiler $Config (Join-Path $Run 'computation')
 If ($LASTEXITCODE -ne 0) { throw 'Mega computation checks failed' }
 
+$Effects = Join-Path $Root 'tests\mega\effects'
+python -B (Join-Path $Effects 'run.py') $Compiler $Config (Join-Path $Run 'effects')
+If ($LASTEXITCODE -ne 0) { throw 'Mega effects checks failed' }
+
 $Inputs = @($Compiler, $Config, $SummaryOracle, $Unwind,
   (Join-Path $PSScriptRoot 'check_atomic_forms.py'),
   (Join-Path $Root 'tests\known\rtti_public_method_code_address.pas'))
 $Inputs += Get-ChildItem -File -Recurse -Path `
   (Join-Path $Root 'tests\mega\omni'), `
-  (Join-Path $Root 'tests\mega\integrated-001'), $Computation `
-  -Include *.pas,*.pp,*.inc,*.dpr,*.py | ForEach-Object FullName
+  (Join-Path $Root 'tests\mega\integrated-001'), $Computation, $Effects, (Join-Path $Root '..\..\packages\vcl-compat\tests') `
+  -Include *.pas,*.pp,*.inc,*.dpr,*.lpr,*.py | ForEach-Object FullName
 $Inputs += Get-ChildItem -File -Recurse -LiteralPath $Run | ForEach-Object FullName
 $Inputs | Sort-Object -Unique | ForEach-Object {
   $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash.ToLowerInvariant()
   "$Hash *$([IO.Path]::GetFullPath($_))"
 } | Set-Content -LiteralPath (Join-Path $Run 'SHA256SUMS') -Encoding ascii
-Write-Output "FORMS_GATE_OK common=$($ExpectedCommon.Count) omni_extra=$($ExpectedOmni.Count) modes=2 seeds=$($Seeds.Count) programs=2 standalone=2 computation=1"
+Write-Output "FORMS_GATE_OK common=$($ExpectedCommon.Count) omni_extra=$($ExpectedOmni.Count) modes=2 seeds=$($Seeds.Count) programs=2 standalone=2 computation=1 effects=1"

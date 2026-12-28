@@ -19,7 +19,7 @@ end;
 procedure Start(StackSize: NativeUInt);
 begin
   H := BeginThread(nil, StackSize, @Worker, nil, 0, Id);
-  If (H = 0) or (Id = 0) then Halt(12);
+  If (H = TThreadID(0)) or (Id = TThreadID(0)) then Halt(12);
   If WaitForThreadTerminate(H, 5000) <> 57 then Halt(13);
   CloseThread(H);
 end;
@@ -29,6 +29,6 @@ begin
   Start(1 shl 20);
   If Calls <> 2 then Halt(14);
   H := BeginThread(nil, 1, @Worker, nil, 0, Id);
-  If (H <> 0) or (Id <> 0) or (Calls <> 2) then Halt(15);
+  If (H <> TThreadID(0)) or (Id <> TThreadID(0)) or (Calls <> 2) then Halt(15);
   WriteLn('BEGINTHREAD_DEFAULT_STACK_SEMANTIC_PASS');
 end.

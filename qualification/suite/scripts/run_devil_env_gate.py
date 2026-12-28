@@ -82,7 +82,7 @@ def code_artefacts(out: Path) -> dict[str, str]:
             elif suffix in (".o", ".exe"):
                 target = normalized / source.name
                 proc = tc.run_process(
-                    [str(strip), "--strip-debug", "-o", str(target), str(source)],
+                    [str(strip), "-S" if tc.MACOS_ARM64 else "--strip-debug", "-o", str(target), str(source)],
                     capture_output=True,
                     text=True,
                     timeout=60,

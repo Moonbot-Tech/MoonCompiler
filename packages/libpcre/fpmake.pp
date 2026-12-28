@@ -47,7 +47,10 @@ begin
     P.InstallFiles.Add('native/x86_64-win64/libmoonpcre2.a',[Win64],'$(unitinstalldir)');
     P.InstallFiles.Add('native/x86_64-win64/libmoonpcre_os.a',[Win64],'$(unitinstalldir)');
     P.InstallFiles.Add('native/x86_64-linux/libmoonpcre2.a',[Linux],'$(unitinstalldir)');
+    P.ObjectPath.Add('native/aarch64-darwin',[aarch64],[darwin]);
+    P.InstallFiles.Add('native/aarch64-darwin/libmoonpcre2.a',[aarch64],[darwin],'$(unitinstalldir)');
     T:=P.Targets.AddUnit('moon.internal.pcre2.pp',[Win64,Linux]);
+    if Defaults.CPU=aarch64 then T.OSes:=T.OSes+[darwin];
     T.Dependencies.AddInclude('pcreconsts.inc');
     P.ExamplePath.Add('examples');
     P.Targets.AddExampleProgram('tpcre.pp');

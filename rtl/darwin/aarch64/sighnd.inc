@@ -19,6 +19,11 @@ var
   fpuexceptionflags: cardinal;
   res : word;
 begin
+{$if not defined(ios) and not defined(iphonesim)}
+  if assigned(ExceptionContextProc) and
+     ((Sig=SIGSEGV) or (Sig=SIGBUS) or (Sig=SIGILL) or (Sig=SIGFPE)) then
+    ExceptionContextProc(nil,CodePointer(SigContext^.uc_mcontext^.__ss.__pc),nil,0,nil,SigContext,true);
+{$endif}
   res:=0;
   case sig of
     SIGFPE :

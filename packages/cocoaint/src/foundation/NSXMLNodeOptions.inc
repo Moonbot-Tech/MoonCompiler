@@ -29,6 +29,11 @@ const
   NSXMLNodePromoteSignificantWhitespace = 1 shl 28;
   NSXMLNodePreserveEmptyElements = NSXMLNodeExpandEmptyElement + NSXMLNodeCompactEmptyElement;
   NSXMLNodePreserveQuotes = NSXMLNodeUseSingleQuotes + NSXMLNodeUseDoubleQuotes;
+{$if defined(CPUAARCH64) and defined(DARWIN)}
+  { Apple combines overlapping preservation bits by union, not addition. }
+  NSXMLNodePreserveAll = NSXMLNodePreserveNamespaceOrder or NSXMLNodePreserveAttributeOrder or NSXMLNodePreserveEntities or NSXMLNodePreservePrefixes or NSXMLNodePreserveCDATA or NSXMLNodePreserveEmptyElements or NSXMLNodePreserveQuotes or NSXMLNodePreserveWhitespace or NSXMLNodePreserveDTD or NSXMLNodePreserveCharacterReferences or $FFF00000;
+{$else}
   NSXMLNodePreserveAll = NSXMLNodePreserveNamespaceOrder + NSXMLNodePreserveAttributeOrder + NSXMLNodePreserveEntities + NSXMLNodePreservePrefixes + NSXMLNodePreserveCDATA + NSXMLNodePreserveEmptyElements + NSXMLNodePreserveQuotes + NSXMLNodePreserveWhitespace + NSXMLNodePreserveDTD + NSXMLNodePreserveCharacterReferences + $FFF00000;
+{$endif}
 {$endif}
 

@@ -85,6 +85,7 @@ begin
           AddInclude('wstrings.inc');
           AddInclude('aliases.inc');
           AddInclude('dynarr.inc');
+          AddInclude('dynarrlast.inc');
           AddInclude('objpas.inc');
           AddInclude('variant.inc');
           AddInclude('rtti.inc');

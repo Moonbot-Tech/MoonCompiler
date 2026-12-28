@@ -52,16 +52,16 @@ cp "$source_dir"/*.pas "$source_dir"/*.dpr "$out/source/"
   cd "$out/source"
   "$fpc" -n "@$cfg" -Mdelphi -B -O3 -gl -gw3 \
     "-FU$out/units" rtti_catalog_bridge.pas >"$out/unit-compile.log" 2>&1
-  before=$(stat -c '%y' "$out/units/rtti_catalog_base.ppu" \
-    "$out/units/rtti_catalog_transitive.ppu" \
-    "$out/units/rtti_catalog_bridge.ppu")
+  ppu_times() {
+    python3 -c 'import os, sys; print([os.stat(f).st_mtime_ns for f in sys.argv[1:]])' \
+      "$out/units/rtti_catalog_base.ppu" "$out/units/rtti_catalog_transitive.ppu" "$out/units/rtti_catalog_bridge.ppu"
+  }
+  before=$(ppu_times)
   sleep 1
   "$fpc" -n "@$cfg" -Mdelphi -O3 -gl -gw3 \
     "-Fu$out/units" "-FU$out/units" "-FE$out" rtti_gettypes.dpr \
     >"$out/program-compile.log" 2>&1
-  [[ $(stat -c '%y' "$out/units/rtti_catalog_base.ppu" \
-    "$out/units/rtti_catalog_transitive.ppu" \
-    "$out/units/rtti_catalog_bridge.ppu") == "$before" ]]
+  [[ $(ppu_times) == "$before" ]]
 )
 timeout 30 "$out/rtti_gettypes" >"$out/run.log" 2>&1
 grep -qx RTTI_GETTYPES_PASS "$out/run.log"

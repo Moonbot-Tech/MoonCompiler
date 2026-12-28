@@ -55,7 +55,8 @@ type
     procedure WriteArrayStart(const AName: string); virtual;
     procedure WriteArrayEnd(const AName: string); virtual;
     procedure WriteStr(const AName, AValue: string); virtual;
-    procedure WriteInt(const AName: string; AValue: Int64; Signed: boolean = True); virtual;
+    procedure WriteInt(const AName: string; AValue: Int64; Signed: boolean = True);
+    procedure WriteDecimal(const AName, AValue: string); virtual;
     procedure WriteFloat(const AName: string; AValue: extended); virtual;
     procedure WriteBool(const AName: string; AValue: boolean); virtual;
     procedure WriteNull(const AName: string); virtual;
@@ -387,7 +388,7 @@ type
   public
     OrdType: TPpuOrdType;
     Size: byte;
-    RangeLow, RangeHigh: Int64;
+    RangeLow, RangeHigh: string;
     constructor Create(AParent: TPpuContainerDef); override;
   end;
 
@@ -598,16 +599,13 @@ end;
 { TPpuOrdDef }
 
 procedure TPpuOrdDef.WriteDef(Output: TPpuOutput);
-var
-  Signed: boolean;
 begin
   inherited WriteDef(Output);
   with Output do begin
     WriteStr('OrdType', OrdTypeNames[OrdType]);
     WriteInt('Size', Size);
-    Signed:=OrdType in [otSInt, otCurrency, otBool];
-    WriteInt('Low', RangeLow, Signed);
-    WriteInt('High', RangeHigh, Signed);
+    WriteDecimal('Low', RangeLow);
+    WriteDecimal('High', RangeHigh);
   end;
 end;
 
@@ -706,7 +704,10 @@ begin
     case ConstType of
       ctUnknown: ;
       ctInt:
-        WriteInt(s, VInt);
+        if VStr<>'' then
+          WriteDecimal(s, VStr)
+        else
+          WriteInt(s, VInt);
       ctFloat:
         WriteFloat(s, VFloat);
       ctStr:
@@ -1149,9 +1150,14 @@ end;
 procedure TPpuOutput.WriteInt(const AName: string; AValue: Int64; Signed: boolean);
 begin
   if Signed then
-    WriteStr(AName, IntToStr(AValue))
+    WriteDecimal(AName, IntToStr(AValue))
   else
-    WriteStr(AName, IntToStr(QWord(AValue)));
+    WriteDecimal(AName, IntToStr(QWord(AValue)));
+end;
+
+procedure TPpuOutput.WriteDecimal(const AName, AValue: string);
+begin
+  WriteStr(AName, AValue);
 end;
 
 procedure TPpuOutput.WriteFloat(const AName: string; AValue: extended);

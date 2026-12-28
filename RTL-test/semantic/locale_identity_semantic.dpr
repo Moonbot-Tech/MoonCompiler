@@ -54,7 +54,7 @@ begin
 {$endif}
   Check(Original.CompareUnicodeBufferToStringProc(Pointer(U),0,E,[])=0,'empty buffer');
   Check(Original.CompareUnicodeBufferToStringProc(Pointer(U),Length(U)-1,U,[])=
-    AnsiCompareStr(Copy(U,1,Length(U)-1),U),'same pointer different length');
+    Original.CompareUnicodeStringProc(Copy(U,1,Length(U)-1),U,[]),'same pointer different length');
   Custom:=Original;
   Custom.CompareUnicodeStringProc:=@CustomCompare;
   SetWideStringManager(Custom);

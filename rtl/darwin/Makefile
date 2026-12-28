@@ -936,6 +936,9 @@ OSPROCINC=$(RTL)/darwin/$(CPU_TARGET)
 UNIXINC=$(RTL)/unix
 UNITPREFIX=rtl
 INITCDIR=$(UNIXINC)
+ifeq ($(CPU_OS_TARGET),aarch64-darwin)
+override TARGET_IMPLICITUNITS+=zlibraw
+endif
 SYSUTILS_DEPS_OS=$(SYSCTLUNIT)$(PPUEXT) $(BASEUNIXUNIT)$(PPUEXT) $(UNIXUNIT)$(PPUEXT) $(ERRORSUNIT)$(PPUEXT) $(UNIXTYPEUNIT)$(PPUEXT)
 BASEUNIX_DEPS_OS=$(SYSCTLUNIT)$(PPUEXT)
 DYNLIBS_DEPS_OS=$(DLUNIT)$(PPUEXT)
@@ -3128,6 +3131,15 @@ newexe$(PPUEXT) : $(NEWEXE_DEPS)
 	$(COMPILER) $<
 OS2Api.newexe$(PPUEXT) : $(NSOS2DIR)/OS2Api.newexe.pas $(NEWEXE_DEPS)
 	$(COMPILER) -Fi$(OS2DIR) $<
+ifeq ($(CPU_OS_TARGET),aarch64-darwin)
+fpc_units: zlibraw$(PPUEXT)
+zlibraw$(PPUEXT): $(INC)/zlibraw.pp $(SYSTEMUNIT)$(PPUEXT)
+	$(COMPILER) -Fo$(INC)/zlib/$(CPU_OS_TARGET) $<
+fpc_install: fpc_zlib_install
+fpc_zlib_install:
+	$(MKDIR) $(INSTALL_UNITDIR)
+	$(INSTALL) $(INC)/zlib/$(CPU_OS_TARGET)/moonzlib_*.o $(INSTALL_UNITDIR)
+endif
 include $(INC)/makefile.inc
 SYSINCDEPS=$(addprefix $(INC)/,$(SYSINCNAMES))
 include $(PROCINC)/makefile.cpu

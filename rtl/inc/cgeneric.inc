@@ -100,9 +100,29 @@ function memcmp_comparechar(Const buf1,buf2;len:size_t):cint; cdecl; external cl
 function CompareByte(Const buf1,buf2;len:sizeint):sizeint;{$ifdef SYSTEMINLINE}inline;{$endif}
 var
   res: longint;
+{$if defined(DARWIN) and defined(CPUAARCH64)}
+  a,b: pbyte;
+{$endif}
 begin
   if len <= 0 then
-    exit(0);
+    begin
+{$if defined(DARWIN) and defined(CPUAARCH64)}
+      if (len<0) and (@buf1<>@buf2) then
+        begin
+          { Stop at the first difference. Passing a negative length to
+            memcmp as an unsigned count could read beyond that byte. }
+          a:=@buf1;
+          b:=@buf2;
+          while a^=b^ do
+            begin
+              inc(a);
+              inc(b);
+            end;
+          exit(2*ord(a^>b^)-1);
+        end;
+{$endif}
+      exit(0);
+    end;
   res := memcmp_comparechar(buf1,buf2,len);
   if res < 0 then
     CompareByte := -1

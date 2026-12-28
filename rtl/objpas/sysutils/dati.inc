@@ -1666,7 +1666,7 @@ begin
     raise EConvertError.Create('Cannot resolve the local time zone for this date');
 end;
 
-{$if not defined(windows) and not (defined(linux) and defined(cpu64))}
+{$if not defined(windows) and not defined(HAS_ZONE_CALENDAR)}
 function GetLocalTimeZoneInfo(const UTC: TDateTime; out OffsetSeconds: Int64;
   out IsDST: Boolean; out ZoneName: string): Boolean;
 var

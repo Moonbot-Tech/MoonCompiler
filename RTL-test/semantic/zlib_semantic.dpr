@@ -778,6 +778,11 @@ procedure KeepingFree(opaque, block: Pointer); cdecl;
 begin
 end;
 
+{$ifdef DARWIN}
+function GuardPageSize: LongInt; cdecl; external 'c' name 'getpagesize';
+{$else}
+const GuardPageSize = 4096;
+{$endif}
 var
   GuardedInput: PByte;  { a readable page with an inaccessible one behind it }
 
@@ -810,10 +815,10 @@ begin
       else
         { the first half of a stream at the end of the readable page, and a length that
           claims the page behind it: inflate reads on into the page that is not there }
-        Move(Deflated[0], (GuardedInput + 4096 - Length(Deflated) div 2)^, Length(Deflated) div 2);
+        Move(Deflated[0], (GuardedInput + GuardPageSize - Length(Deflated) div 2)^, Length(Deflated) div 2);
         Check(inflateInit2(S, 15) = Z_OK, 'inflateInit2 for the input that runs out');
         try
-          S.next_in := GuardedInput + 4096 - Length(Deflated) div 2;
+          S.next_in := GuardedInput + GuardPageSize - Length(Deflated) div 2;
           S.avail_in := Length(Deflated);
           repeat
             S.next_out := @Output[0];
@@ -847,12 +852,12 @@ var
 {$endif}
 begin
 {$ifdef MSWINDOWS}
-  GuardedInput := VirtualAlloc(nil, 2 * 4096, MEM_RESERVE or MEM_COMMIT, PAGE_READWRITE);
-  Check((GuardedInput <> nil) and VirtualProtect(GuardedInput + 4096, 4096, PAGE_NOACCESS, @Old),
+  GuardedInput := VirtualAlloc(nil, 2 * GuardPageSize, MEM_RESERVE or MEM_COMMIT, PAGE_READWRITE);
+  Check((GuardedInput <> nil) and VirtualProtect(GuardedInput + GuardPageSize, GuardPageSize, PAGE_NOACCESS, @Old),
     'guard page for the input');
 {$else}
-  GuardedInput := Fpmmap(nil, 2 * 4096, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
-  Check((GuardedInput <> PByte(-1)) and (Fpmprotect(GuardedInput + 4096, 4096, PROT_NONE) = 0),
+  GuardedInput := Fpmmap(nil, 2 * GuardPageSize, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
+  Check((GuardedInput <> PByte(-1)) and (Fpmprotect(GuardedInput + GuardPageSize, GuardPageSize, PROT_NONE) = 0),
     'guard page for the input');
 {$endif}
   { a stream that inflates to more than one output buffer, a few hundred bytes packed }

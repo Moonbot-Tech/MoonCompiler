@@ -54,19 +54,24 @@ begin
     end;
   end;
 end;
+{$ifdef DARWIN}
+function GuardPageSize: LongInt; cdecl; external 'c' name 'getpagesize';
+{$else}
+const GuardPageSize = 4096;
+{$endif}
 function GuardMap: PByte;
 {$ifdef MSWINDOWS}
 var OldProtect: DWORD;
 {$endif}
 begin
   {$ifdef MSWINDOWS}
-  Result := VirtualAlloc(nil,3*4096,MEM_RESERVE or MEM_COMMIT,PAGE_NOACCESS);
+  Result := VirtualAlloc(nil,3*GuardPageSize,MEM_RESERVE or MEM_COMMIT,PAGE_NOACCESS);
   Require(Result<>nil,'text guard allocation');
-  Require(VirtualProtect(Result+4096,4096,PAGE_READWRITE,OldProtect),'text guard middle page');
+  Require(VirtualProtect(Result+GuardPageSize,GuardPageSize,PAGE_READWRITE,OldProtect),'text guard middle page');
   {$else}
-  Result := fpMMap(nil,3*4096,PROT_NONE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
+  Result := fpMMap(nil,3*GuardPageSize,PROT_NONE,MAP_PRIVATE or MAP_ANONYMOUS,-1,0);
   Require(Result<>Pointer(-1),'text guard allocation');
-  Require(fpMProtect(Result+4096,4096,PROT_READ or PROT_WRITE)=0,'text guard middle page');
+  Require(fpMProtect(Result+GuardPageSize,GuardPageSize,PROT_READ or PROT_WRITE)=0,'text guard middle page');
   {$endif}
 end;
 procedure ReleaseGuardMap(P: PByte);
@@ -74,7 +79,7 @@ begin
   {$ifdef MSWINDOWS}
   Require(VirtualFree(P,0,MEM_RELEASE),'text guard release');
   {$else}
-  Require(fpMUnmap(P,3*4096)=0,'text guard release');
+  Require(fpMUnmap(P,3*GuardPageSize)=0,'text guard release');
   {$endif}
 end;
 
@@ -123,7 +128,7 @@ begin
   try
     for SL:=0 to 160 do
       for NL:=0 to SL+1 do begin
-        PS:=MS+8192-SL*2; PN:=MN+8192-NL*2;
+        PS:=MS+2*GuardPageSize-SL*2; PN:=MN+2*GuardPageSize-NL*2;
         FillChar((PS-24)^,24,0); FillChar((PN-24)^,24,0);
         PSizeInt(PS-16)^:=-1; PSizeInt(PN-16)^:=-1;
         PSizeInt(PS-8)^:=SL; PSizeInt(PN-8)^:=NL;
@@ -159,7 +164,7 @@ begin
   try
     for SL:=1 to 96 do
       for NL:=1 to SL+1 do begin
-        PS:=MS+8192-SL*2; PN:=MN+8192-NL*2;
+        PS:=MS+2*GuardPageSize-SL*2; PN:=MN+2*GuardPageSize-NL*2;
         PLongWord(PS-4)^:=SL*2; PLongWord(PN-4)^:=NL*2;
         for I:=0 to SL-1 do PWord(PS+I*2)^:=Ord('a');
         for I:=0 to NL-1 do PWord(PN+I*2)^:=Ord('a');

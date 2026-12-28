@@ -22,7 +22,7 @@ program record_fields;
 {$IFDEF FPC}
   {$MODE DELPHI}{$H+}
   {$GOTO ON}
-  {$ASMMODE INTEL}
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}{$define DARWIN_OPT_TEST}{$else}{$ASMMODE INTEL}{$endif}
 {$ELSE}
   {$APPTYPE CONSOLE}
 {$ENDIF}
@@ -665,8 +665,13 @@ begin
   begin
     R.A := R.A + P^[I];
     asm
+      {$ifdef DARWIN_OPT_TEST}
+      ldr x0,R.A
+      str x0,Last
+      {$else}
       mov rax, R.A
       mov Last, rax
+      {$endif}
     end;
     R.B := R.B + Last;
   end;
@@ -685,9 +690,15 @@ begin
   begin
     R.A := R.A + P^[I];
     asm
+      {$ifdef DARWIN_OPT_TEST}
+      ldr x0,R.B
+      add x0,x0,#5
+      str x0,R.B
+      {$else}
       mov rax, R.B
       add rax, 5
       mov R.B, rax
+      {$endif}
     end;
   end;
   Result := R.A * 1000 + R.B;
@@ -825,6 +836,30 @@ begin
   begin
     Result := Result * 100 + R.A;
     try
+      for I := 0 to N - 1 do
+      begin
+        R.A := R.A + Get(P, I, Bad);
+        R.B := R.B + 1;
+      end;
+    except
+      ;
+    end;
+  end;
+end;
+
+function InsideGuardReentered(P: PIntArr; N, Bad: Integer): Int64; {$IFDEF FPC} noinline; {$ENDIF}
+var
+  R: TWide;
+  I, J: Integer;
+begin
+  R.A := 0;
+  R.B := 0;
+  R.C := 0;
+  Result := 0;
+  for J := 1 to 2 do
+  begin
+    try
+      Result := Result * 100 + R.A;
       for I := 0 to N - 1 do
       begin
         R.A := R.A + Get(P, I, Bad);
@@ -1009,6 +1044,8 @@ begin
   Check('shape/before-guard-read/at5 seen', Seen, 0);
   Check('before-guard-reentered/none', BeforeGuardReentered(@Ints, 8, -1), 92);
   Check('before-guard-reentered/at5', BeforeGuardReentered(@Ints, 8, 5), 35);
+  Check('inside-guard-reentered/none', InsideGuardReentered(@Ints, 8, -1), 92);
+  Check('inside-guard-reentered/at5', InsideGuardReentered(@Ints, 8, 5), 35);
   Seen := 0;
   Check('shape/cleanup-unread/none', Wrapped(@Ints, 8, -1), 92288);
   Check('shape/cleanup-unread/none seen', Seen, 8);

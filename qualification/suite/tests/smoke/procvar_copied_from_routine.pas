@@ -85,10 +85,18 @@ end;
 
 { the body in Intel syntax under its own directive: the product profile
   (-Rintel) and the gate profile (no -R) read it the same }
-{$asmmode intel}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  {$define MACOS_ARM64}
+{$else}
+  {$asmmode intel}
+{$endif}
 procedure SafeAsm; safecall; assembler;
 asm
+{$if defined(MACOS_ARM64)}
+  mov w0,wzr
+{$else}
   xor eax, eax
+{$endif}
 end;
 
 procedure SafeFails; safecall;

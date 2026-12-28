@@ -152,6 +152,9 @@ var
   OldHandler: SignalHandler;
   Waiter: TSemaphoreWaiter;
 begin
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  fpSetErrno(ESysEINVAL);
+  {$endif}
   OldHandler:=fpSignal(SIGUSR1,@EmptySignalHandler);
   Check(Assigned(OldHandler) or (fpGetErrNo=0),'install signal handler');
   EmptySemaphore:=SyncObjs.TSemaphore.Create(nil,0,1,'');

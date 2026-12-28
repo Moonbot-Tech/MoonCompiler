@@ -73,19 +73,24 @@ begin
   Check(Raised, 'strict malformed conversion');
 end;
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+function GuardPageSize: LongInt; cdecl; external 'c' name 'getpagesize';
+{$else}
+const GuardPageSize = 4096;
+{$endif}
 function GuardMap: PByte;
 {$ifdef MSWINDOWS}
 var OldProtect: DWORD;
 {$endif}
 begin
   {$ifdef MSWINDOWS}
-  Result := VirtualAlloc(nil, 8192, MEM_RESERVE or MEM_COMMIT, PAGE_READWRITE);
+  Result := VirtualAlloc(nil, 2*GuardPageSize, MEM_RESERVE or MEM_COMMIT, PAGE_READWRITE);
   Check(Result <> nil, 'guard allocation');
-  Check(VirtualProtect(Result + 4096, 4096, PAGE_NOACCESS, OldProtect), 'guard protection');
+  Check(VirtualProtect(Result + GuardPageSize, GuardPageSize, PAGE_NOACCESS, OldProtect), 'guard protection');
   {$else}
-  Result := fpMMap(nil, 8192, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
+  Result := fpMMap(nil, 2*GuardPageSize, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS, -1, 0);
   Check(Result <> Pointer(-1), 'guard allocation');
-  Check(fpMProtect(Result + 4096, 4096, PROT_NONE) = 0, 'guard protection');
+  Check(fpMProtect(Result + GuardPageSize, GuardPageSize, PROT_NONE) = 0, 'guard protection');
   {$endif}
 end;
 
@@ -94,7 +99,7 @@ begin
   {$ifdef MSWINDOWS}
   Check(VirtualFree(P, 0, MEM_RELEASE), 'guard release');
   {$else}
-  Check(fpMUnmap(P, 8192) = 0, 'guard release');
+  Check(fpMUnmap(P, 2*GuardPageSize) = 0, 'guard release');
   {$endif}
 end;
 
@@ -108,7 +113,7 @@ begin
   try
     for N := 0 to 9 do
     begin
-      Source := SourceMap + 4096 - N;
+      Source := SourceMap + GuardPageSize - N;
       for I := 0 to N - 1 do
         If I and 1 = 0 then
           Source[I] := $d0
@@ -118,8 +123,8 @@ begin
       Check(Utf8ToUnicode(nil, 0, PAnsiChar(Source), N, True) = SizeUInt(ExpectedCount + 1), 'count-only');
       for Capacity := 0 to 10 do
       begin
-        Dest := PWideChar(DestMap + 4096 - Capacity * 2);
-        FillChar(DestMap^, 4096, $55);
+        Dest := PWideChar(DestMap + GuardPageSize - Capacity * 2);
+        FillChar(DestMap^, GuardPageSize, $55);
         Written := ExpectedCount;
         If Written > Capacity then
           Written := Capacity;
@@ -134,7 +139,7 @@ begin
         Check(PWord(PByte(Dest) - 2)^ = $5555, 'no write before destination');
       end;
     end;
-    Check(Utf8ToUnicode(PWideChar(DestMap + 4096), 0, nil, 9, True) = 0, 'nil source');
+    Check(Utf8ToUnicode(PWideChar(DestMap + GuardPageSize), 0, nil, 9, True) = 0, 'nil source');
   finally
     ReleaseGuard(DestMap);
     ReleaseGuard(SourceMap);

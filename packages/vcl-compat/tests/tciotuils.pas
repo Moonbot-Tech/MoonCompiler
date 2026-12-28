@@ -1125,6 +1125,7 @@ Var
   FAG : TFileAttributes;
 
 begin
+  AssertTrue('Attribute test directory',ForceDirectories(BaseDir));
   FN:=BaseDir+'attrfile.txt';
   if FileExists(FN) then
     DeleteFile(FN);
@@ -1177,8 +1178,13 @@ begin
   TestIt(False,'abc.def');
   TestIt(False,'ad/abc.def');
   TestIt(False,'../abc.def');
+{$IFDEF UNIX}
+  TestIt(True,'/abc.def');
+  TestIt(True,'/a/abc.def');
+{$ELSE}
   TestIt(False,'/abc.def');
   TestIt(False,'/a/abc.def');
+{$ENDIF}
 {$IFDEF WINDOWS}
   TestIt(True,'a:/abc.def');
   TestIt(True,'//share/o/abc.def');

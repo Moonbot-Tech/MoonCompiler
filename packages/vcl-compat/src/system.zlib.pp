@@ -31,8 +31,8 @@ unit System.ZLib;
 {$mode objfpc}
 {$H+}
 {$PACKRECORDS C}
-{$if not (defined(WIN64) or defined(LINUX))}
-  {$fatal System.ZLib supports Win64 and Linux x86-64}
+{$if not (defined(WIN64) or defined(LINUX) or (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)))}
+  {$fatal System.ZLib supports Win64 and Linux x86-64 and macOS ARM64}
 {$endif}
 
 interface

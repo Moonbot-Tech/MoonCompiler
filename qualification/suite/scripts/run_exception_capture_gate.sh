@@ -27,16 +27,16 @@ run_case() {
   local -a assembler_option
 
   for option in O- O2 O3; do
-    output_dir="$TEST_RUN/$source_name-${option,,}"
-    compile_log="$TEST_RUN/$source_name-${option,,}.compile.log"
-    run_log="$TEST_RUN/$source_name-${option,,}.run.log"
+    output_dir="$TEST_RUN/$source_name-o${option#O}"
+    compile_log="$TEST_RUN/$source_name-o${option#O}.compile.log"
+    run_log="$TEST_RUN/$source_name-o${option#O}.run.log"
     mkdir -p "$output_dir"
     assembler_option=()
     if [[ "$source_name" == anonymous_exception_capture_matrix && "$option" == O3 ]]; then
       assembler_option=(-al)
     fi
     "$TEST_FPC" -n "@$TEST_CFG" -Mdelphi "-$option" \
-      "${assembler_option[@]}" \
+      ${assembler_option[@]+"${assembler_option[@]}"} \
       -Fu"$TEST_ROOT/tests/smoke" \
       -FU"$output_dir" -FE"$output_dir" \
       "$TEST_ROOT/tests/$source_dir/$source_name.pas" >"$compile_log" 2>&1
@@ -63,7 +63,7 @@ matrix_asm="$TEST_RUN/anonymous_exception_capture_matrix-o3/anonymous_exception_
   echo "O3 assembly proof is missing" >&2
   exit 1
 }
-if grep -Eiq 'call[^#]*(INVOKECAST|INVOKE|HASPROC|COPYPROC)' "$matrix_asm"; then
+if grep -Eiq '(^[[:space:]]*bl[[:space:]]|call)[^#]*(INVOKECAST|INVOKE|HASPROC|COPYPROC)' "$matrix_asm"; then
   echo "O3 still contains a direct call to an inline wrapper" >&2
   exit 1
 fi

@@ -86,7 +86,11 @@ begin
     NoDelayLength := SizeOf(NoDelay);
     Check(fpGetSockOpt(Connection.Socket.Handle, IPPROTO_TCP, TCP_NODELAY,
       @NoDelay, @NoDelayLength) = 0, 'getsockopt');
+    {$ifdef DARWIN}
+    Check(NoDelay <> 0, 'tcp-nodelay'); // Darwin returns a flag mask.
+    {$else}
     Check(NoDelay = 1, 'tcp-nodelay');
+    {$endif}
   finally
     Connection.Free;
     Stream.Free;

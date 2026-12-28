@@ -83,7 +83,7 @@ Var
 {$endif ndef HAS_MEMORYMANAGER}
 {$ifdef FPC_HAS_FEATURE_CONSOLEIO}
         SysFlushStdio;
-{$if defined(CPUX86_64) and (defined(WIN64) or (defined(LINUX) and not defined(ANDROID)))}
+{$if (defined(CPUX86_64) and defined(WIN64)) or defined(FPC_LIBRARY_TLS_CLEANUP)}
         { The thread that loaded a shared library may exit before it is unloaded. }
         if IsLibrary and (MainThreadStdIO[0]=@Output) then
           FillChar(MainThreadStdIO,SizeOf(MainThreadStdIO),0);

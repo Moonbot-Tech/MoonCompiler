@@ -7,7 +7,7 @@ uses
 
 var
   DestroyCalls, Finalized, Executed, Callbacks, Queued: LongInt;
-  DestroyThread: NativeUInt;
+  DestroyThread: TThreadID;
 
 procedure Check(Value: Boolean; const Text: string);
 begin
@@ -88,7 +88,7 @@ begin
   Finalized := 0;
   Executed := 0;
   Callbacks := 0;
-  DestroyThread := 0;
+  DestroyThread := Default(TThreadID);
 end;
 
 procedure CheckQueue;

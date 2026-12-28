@@ -133,7 +133,7 @@ const
   NSAlignMaxYNearest = 1 shl 19;
   NSAlignWidthNearest = 1 shl 20;
   NSAlignHeightNearest = 1 shl 21;
-  NSAlignRectFlipped = 1 shl 63;
+  NSAlignRectFlipped = QWord(1) shl 63;
   NSAlignAllEdgesInward = NSAlignMinXInward + NSAlignMaxXInward + NSAlignMinYInward + NSAlignMaxYInward;
   NSAlignAllEdgesOutward = NSAlignMinXOutward + NSAlignMaxXOutward + NSAlignMinYOutward + NSAlignMaxYOutward;
   NSAlignAllEdgesNearest = NSAlignMinXNearest + NSAlignMaxXNearest + NSAlignMinYNearest + NSAlignMaxYNearest;

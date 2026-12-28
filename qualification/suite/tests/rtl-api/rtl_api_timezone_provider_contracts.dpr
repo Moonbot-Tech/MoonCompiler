@@ -129,7 +129,7 @@ begin
 end;
 {$endif}
 
-{$ifdef linux}
+{$if defined(linux) or (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}
 function SetEnv(Name, Value: PAnsiChar; Overwrite: Integer): Integer; cdecl; external 'c' name 'setenv';
 procedure TZSet; cdecl; external 'c' name 'tzset';
 function UnsetEnv(Name: PAnsiChar): Integer; cdecl; external 'c' name 'unsetenv';
@@ -141,7 +141,7 @@ begin
 end;
 
 type
-  TClockValue = record Seconds, Microseconds: Int64; end;
+  TClockValue = record Seconds: Int64; Microseconds: {$ifdef DARWIN}LongInt{$else}Int64{$endif}; end;
 function ClockValue(var Value: TClockValue; Zone: Pointer): Integer; cdecl; external 'c' name 'gettimeofday';
 
 procedure CheckLiveClocks(const ZoneName: AnsiString; SystemZone: Boolean = False);
@@ -182,7 +182,7 @@ begin
          (Trunc(LocalAfter) + LocalTime <= LocalAfter)), 'Time is local');
 end;
 
-procedure LinuxRules;
+procedure UnixRules;
 var
   Local, UTC, Other: TDateTime;
   Z: TTimeZone;
@@ -265,6 +265,6 @@ end;
 
 begin
   {$ifdef windows}WindowsRules;{$endif}
-  {$ifdef linux}LinuxRules; FreshSystemClock;{$endif}
+  {$if defined(linux) or (defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM))}UnixRules; FreshSystemClock;{$endif}
   WriteLn('RTL_API_TIMEZONE_PROVIDER_CONTRACTS_OK');
 end.

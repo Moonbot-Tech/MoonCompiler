@@ -60,6 +60,11 @@ Uses UnixType;
     end;
 {$endif}
 
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+  const CLOCK_MONOTONIC = 6;
+  function clock_gettime_nsec_np(ClockId: cint): QWord; cdecl; external 'c';
+{$endif}
+
 {$i bunxovlh.inc}
 
 {$i genfunch.inc}

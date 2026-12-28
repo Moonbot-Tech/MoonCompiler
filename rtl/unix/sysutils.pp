@@ -49,6 +49,12 @@ interface
 {$DEFINE HASCREATEGUID}
 {$DEFINE HAS_OSUSERDIR}
 {$DEFINE HAS_LOCALTIMEZONEOFFSET}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+{$define DARWIN_ARM64}
+{$endif}
+{$if (defined(linux) and defined(cpu64)) or defined(DARWIN_ARM64)}
+{$define HAS_ZONE_CALENDAR}
+{$endif}
 {$DEFINE HAS_GETTICKCOUNT64}
 {$DEFINE HAS_INVALIDHANDLE}
 
@@ -354,6 +360,11 @@ function UnixLibcGetTimeOfDay(Stamp: PTimeVal; Zone: Pointer): LongInt;
 {$endif}
 
 function GetTickCount64: QWord;
+{$ifdef DARWIN_ARM64}
+begin
+  Result:=clock_gettime_nsec_np(CLOCK_MONOTONIC) div 1000000;
+end;
+{$else}
 var
   tp: TTimeVal;
   {$IFDEF HAVECLOCKGETTIME}
@@ -375,6 +386,7 @@ begin
   fpgettimeofday(@tp, nil);
   Result := (Int64(tp.tv_sec) * 1000) + (tp.tv_usec div 1000);
 end;
+{$endif}
 
 
 
@@ -1462,7 +1474,7 @@ end;
 ****************************************************************************}
 
 
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
 {$i zonecalendar.inc}
 {$endif}
 
@@ -1495,7 +1507,7 @@ Procedure DoGetLocalDateTime(var year, month, day, hour, min,  sec, msec, usec :
 
 var
   tz:timeval;
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
   Calendar: TZoneCalendar;
 {$endif}
 begin
@@ -1503,7 +1515,7 @@ begin
   if UnixLibcGetTimeOfDay(@tz,nil)<>0 then
 {$endif}
     fpgettimeofday(@tz,nil);
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
   if not Assigned(ZoneLocalTime(tz.tv_sec, Calendar)) then
     RaiseLastOSError;
   year := Calendar.Year + 1900;
@@ -1959,13 +1971,13 @@ begin
 end;
 
 function GetLocalTimeOffset: Integer;
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
 var
   Epoch: Int64;
   Calendar: TZoneCalendar;
 {$endif}
 begin
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
   Epoch := GetEpochTime;
   if not Assigned(ZoneLocalTime(Epoch, Calendar)) then
     RaiseLastOSError;
@@ -1976,7 +1988,7 @@ begin
 end;
 
 
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
 function GetLocalTimeZoneInfo(const UTC: TDateTime; out OffsetSeconds: Int64;
   out IsDST: Boolean; out ZoneName: string): Boolean;
 var
@@ -2005,7 +2017,7 @@ function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean
 var
   Year, Month, Day, Hour, Minute, Second, MilliSecond: Word;
   UnixTime: Int64;
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
   Seconds: Int64;
   Name: string;
   Original, Calendar: TZoneCalendar;
@@ -2018,7 +2030,7 @@ begin
   IsDST:=False;
   DecodeDate(DateTime,Year,Month,Day);
   DecodeTime(DateTime,Hour,Minute,Second,MilliSecond);
-{$if defined(linux) and defined(cpu64)}
+{$ifdef HAS_ZONE_CALENDAR}
   if InputIsUTC then
     begin
     Result:=GetLocalTimeZoneInfo(DateTime,Seconds,IsDST,Name);
@@ -2038,6 +2050,18 @@ begin
     begin
     Calendar:=Original;
     Calendar.Daylight:=-Attempt;
+{$ifdef DARWIN_ARM64}
+    { Darwin mktime rejects negative tm_year. Probe the offsets on either
+      side of the date and validate the candidate with the same round trip. }
+    if Year<1900 then
+      begin
+        UnixTime:=UniversalToEpoch(Year,Month,Day,Hour,Minute,Second)+(2*Attempt-1)*86400;
+        if not Assigned(ZoneLocalTime(UnixTime,Calendar,True)) then
+          continue;
+        Dec(UnixTime,(2*Attempt-1)*86400+Calendar.Offset);
+      end
+    else
+{$endif}
     UnixTime:=ZoneMakeTime(Calendar);
     if Assigned(ZoneLocalTime(UnixTime,Calendar,True)) and
        (Calendar.Year=Original.Year) and (Calendar.Month=Original.Month) and

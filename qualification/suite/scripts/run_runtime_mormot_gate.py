@@ -54,7 +54,9 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     compiler = args.compiler.resolve()
     link_options = []
-    if os.name != 'nt':
+    platform = args.rtl.resolve().parent.name
+    mac = platform == 'aarch64-darwin'
+    if os.name != 'nt' and not mac:
         gcc_lib = subprocess.check_output(['gcc', '-print-file-name=libgcc_s.so'], text=True).strip()
         if Path(gcc_lib).is_file():
             link_options.append(f'-Fl{Path(gcc_lib).parent}')
@@ -76,6 +78,10 @@ def main():
         # the installed RTL and packages of the same toolchain (--rtl names
         # the rtl directory; its siblings are the packages)
         rtl = args.rtl.resolve()
+        manager = root / 'runtime/mm'
+        if mac:
+            manager /= platform
+        static_target = platform if mac else ('x86_64-win64' if os.name == 'nt' else 'x86_64-linux')
         packages = sorted(p for p in rtl.parent.iterdir() if p.is_dir() and p != rtl)
         # runtime/mormot first: the units under test come from source, ahead
         # of any installed unit of the same name
@@ -84,12 +90,12 @@ def main():
                    f'-Fu{rtl}', *[f'-Fu{p}' for p in packages],
                    *[f'-Fu{mormot / name}' for name in ('core', 'net', 'lib', 'crypt')],
                    f'-Fo{mormot}', f'-Fi{mormot}',
-                   f'-Fl{mormot / "static" / ("x86_64-win64" if os.name == "nt" else "x86_64-linux")}',
+                   f'-Fl{mormot / "static" / static_target}',
                    f'-FU{dest}', f'-FE{dest}', '-dMOONCOMPILER_UNICODE_DEFAULT',
                    '-gl', '-gw3', '-Xs-', '-Xg-', f'-{opt}',
                    *link_options,
                    *(['-dMOONBOT_MM_PROFILE_REQUIRED', '-dFPCMM_BOOSTER', '-dFPCMM_MOONSHARD', '-dNOPATCHRTL',
-                      f'--pinned-unit=mormot.core.fpcx64mm={root / "runtime/mm/mormot.core.fpcx64mm.pas"}']
+                      f'--pinned-unit=mormot.core.fpcx64mm={manager / "mormot.core.fpcx64mm.pas"}']
                      if args.product_mm else ['-dMOONCOMPILER_VANILLA_RUNTIME']), *args.option, *extra_options,
                    root / 'qualification/suite/tests/smoke' / source]
         log = run(command, out, dest / 'compile.log', timeout=600)

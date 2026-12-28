@@ -1399,7 +1399,7 @@ implementation
           OP_NEG,
           OP_NOT:
             begin
-              if (op=OP_NOT) and (size in [OS_8,OS_S8]) then
+              if (op=OP_NOT) and (size=OS_8) then
                 list.concat(taicpu.op_reg_reg_const(A_EOR,dst,src,255))
               else
                 begin
@@ -1425,6 +1425,13 @@ implementation
       var
         hreg: tregister;
       begin
+        { CSE may share a widened product with the narrow remainder.
+          An ARM word operation reads Wn even when the value lives in Xn. }
+        if (target_info.system=system_aarch64_darwin) and (size in [OS_32,OS_S32]) then
+          begin
+            src1:=makeregsize(src1,OS_32);
+            src2:=makeregsize(src2,OS_32);
+          end;
         { no ROLV opcode... }
         if op=OP_ROL then
           begin
@@ -1460,8 +1467,11 @@ implementation
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
-           { this might result in a false positive overflow in case of a+0 }
-           (a<>$8000000000000000) then
+           { Reversal changes unsigned carry and cannot negate Low(LongInt)
+             in W registers without inverting the signed overflow test. }
+           not (setflags and ((size in [OS_32,OS_64]) or
+             ((size=OS_S32) and (a=low(longint))))) and
+           (a<>low(tcgint)) then
           begin
             if op=OP_ADD then
               op:=op_SUB
@@ -1474,6 +1484,9 @@ implementation
           end;
         ovloc.loc:=LOC_VOID;
         optimize_op_const(size,op,a);
+        { The algebraic identities x+0, x-0, x*1 and x*0 never overflow. }
+        if setflags and (op in [OP_NONE,OP_MOVE]) then
+          location_reset(ovloc,LOC_CONSTANT,OS_8);
         case op of
           OP_NONE:
             begin
@@ -1493,13 +1506,10 @@ implementation
           OP_SUB:
             begin
               handle_reg_imm12_reg(list,TOpCG2AsmOpImm[op],size,src,a,dst,NR_NO,setflags,true);
-              { on a 64 bit target, overflows with smaller data types
-                are handled via range errors }
-              if setflags and
-                 (size in [OS_64,OS_S64]) then
+              if setflags and (size in [OS_32,OS_S32,OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
-                  if size=OS_64 then
+                  if size in [OS_32,OS_64] then
                     if op=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
@@ -1576,11 +1586,36 @@ implementation
     procedure tcgaarch64.a_op_reg_reg_reg_checkoverflow(list: TAsmList; op: topcg; size: tcgsize; src1, src2, dst: tregister; setflags : boolean; var ovloc : tlocation);
       var
         tmpreg1, tmpreg2: tregister;
+        ext: tshifterop;
       begin
+        if setflags and (target_info.system=system_aarch64_darwin) and (size in [OS_32,OS_S32]) then
+          begin
+            src1:=makeregsize(src1,OS_32);
+            src2:=makeregsize(src2,OS_32);
+          end;
         ovloc.loc:=LOC_VOID;
-        { overflow can only occur with 64 bit calculations on 64 bit cpus }
-        if setflags and
-           (size in [OS_64,OS_S64]) then
+        if setflags and (size in [OS_32,OS_S32,OS_64,OS_S64]) then
+          if (size in [OS_32,OS_S32]) and (op in [OP_MUL,OP_IMUL]) then
+            begin
+              { The exact 32x32 product must equal its extended low word. }
+              tmpreg1:=makeregsize(dst,OS_64);
+              shifterop_reset(ext);
+              if op=OP_IMUL then
+                begin
+                  list.concat(taicpu.op_reg_reg_reg(A_SMULL,tmpreg1,src2,src1));
+                  ext.shiftmode:=SM_SXTW;
+                end
+              else
+                begin
+                  list.concat(taicpu.op_reg_reg_reg(A_UMULL,tmpreg1,src2,src1));
+                  ext.shiftmode:=SM_UXTW;
+                end;
+              list.concat(taicpu.op_reg_reg_shifterop(A_CMP,tmpreg1,dst,ext));
+              location_reset(ovloc,LOC_FLAGS,OS_8);
+              ovloc.resflags:=F_NE;
+              exit;
+            end
+          else
           begin
             case op of
               OP_ADD,
@@ -1588,7 +1623,7 @@ implementation
                 begin
                   list.concat(setoppostfix(taicpu.op_reg_reg_reg(TOpCG2AsmOpReg[op],dst,src2,src1),PF_S));
                   ovloc.loc:=LOC_FLAGS;
-                  if size=OS_64 then
+                  if size in [OS_32,OS_64] then
                     if op=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
@@ -1647,17 +1682,13 @@ implementation
   {*************** compare instructions ****************}
 
     procedure tcgaarch64.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
-      var
-        op: tasmop;
       begin
-        if a>=0 then
-          op:=A_CMP
+        { CMN cannot represent subtraction of the most negative signed value. }
+        if (a<0) and (a<>low(tcgint)) and
+           not ((size in [OS_32,OS_S32]) and (a=low(longint))) then
+          handle_reg_imm12_reg(list,A_CMN,size,reg,-a,NR_XZR,NR_NO,false,false)
         else
-          op:=A_CMN;
-        { avoid range/overflow error in case a=low(tcgint) }
-{$push}{$r-}{$q-}
-        handle_reg_imm12_reg(list,op,size,reg,abs(a),NR_XZR,NR_NO,false,false);
-{$pop}
+          handle_reg_imm12_reg(list,A_CMP,size,reg,a,NR_XZR,NR_NO,false,false);
         a_jmp_cond(list,cmp_op,l);
       end;
 
@@ -1732,6 +1763,8 @@ implementation
         hflags : tresflags;
       begin
         if not(cs_check_overflow in current_settings.localswitches) then
+          exit;
+        if (ovloc.loc=LOC_CONSTANT) and (ovloc.value=0) then
           exit;
         current_asmdata.getjumplabel(hl);
         case ovloc.loc of
@@ -2707,9 +2740,9 @@ implementation
             ai.is_jmp:=true;
             list.concat(ai);
             a_label(list,l1);
-            alloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));
+            allocallcpuregisters(list);
             cg.a_call_name(list,'FPC_THROWFPUEXCEPTION',false);
-            dealloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));
+            deallocallcpuregisters(list);
             a_label(list,l2);
             if clear then
               current_procinfo.FPUExceptionCheckNeeded:=false;

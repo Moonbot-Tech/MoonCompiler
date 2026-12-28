@@ -878,6 +878,10 @@ procedure fpc_addref_array(data,typeinfo: pointer; count: SizeInt); compilerproc
 procedure fpc_decref_array(data,typeinfo: pointer; count: sizeint); compilerproc;
 function fpc_delphi_copy_openarray(src,typeinfo : pointer;count : SizeInt;alignment : SizeUInt) : pointer; compilerproc;
 procedure fpc_delphi_free_openarray(data : pointer); compilerproc;
+{$if (defined(cpux86_64) and (defined(win64) or defined(linux))) or (defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim))}
+procedure fpc_copy_openarray_group(Group:Pointer); compilerproc;
+procedure fpc_release_openarray_group(Group:Pointer); compilerproc;
+{$endif}
 procedure fpc_delphi_finalize_free_openarray(data,typeinfo : pointer;count : SizeInt); compilerproc;
 procedure fpc_delphi_finalize_copy(data,typeinfo : pointer); compilerproc;
 {$ifdef FPC_HAS_FEATURE_HEAP}

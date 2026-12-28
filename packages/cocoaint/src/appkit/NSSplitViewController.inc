@@ -18,7 +18,7 @@ type
       case byte of
         0: (_anonBitField__splitViewControllerFlags0: cuint);
         1: (
-          _reserved: 0..((1 shl 32)-1);
+          _reserved: 0..$ffffffff;
         );
       end;
   public

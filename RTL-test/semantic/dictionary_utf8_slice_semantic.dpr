@@ -187,7 +187,7 @@ begin
   Check(VirtualProtect(Region + Page, Page, PAGE_NOACCESS, OldProtection), 'VirtualProtect');
   {$else}
   Page := getpagesize;
-  Region := mmap(nil, Page * 2, 3, $22, -1, 0);
+  Region := mmap(nil, Page * 2, 3, {$ifdef DARWIN}$1002{$else}$22{$endif}, -1, 0);
   Check(PtrUInt(Region) <> High(PtrUInt), 'mmap');
   Check(mprotect(Region + Page, Page, 0) = 0, 'mprotect');
   {$endif}

@@ -129,6 +129,7 @@ interface
     function  path_absolute(const s : TCmdStr) : boolean;
     Function  PathExists (const F : TCmdStr;allowcache:boolean) : Boolean;
     Function  FileExists (const F : TCmdStr;allowcache:boolean) : Boolean;
+    function  SamePhysicalFile(const a,b: TCmdStr): boolean;
     function  FileExistsNonCase(const path,fn:TCmdStr;allowcache:boolean;var foundfile:TCmdStr):boolean;
     Function  RemoveDir(d:TCmdStr):boolean;
     Function  FixPath(const s:TCmdStr;allowdot:boolean):TCmdStr;
@@ -1041,16 +1042,68 @@ end;
       end;
 
 
+   type
+    TFileIdentity = record
+      volume,
+      index : qword;
+    end;
+
+   { Links are followed so different paths to one file or directory
+     share an identity. Unsupported file systems return false. }
+    function GetFileIdentity(const path: TCmdStr; out id: TFileIdentity): boolean;
+{$if defined(hasunix)}
+    var
+      info : baseunix.stat;
+    begin
+      if fpstat(path,info)<>0 then
+        exit(false);
+      result:=true;
+      id.volume:=info.st_dev;
+      id.index:=info.st_ino;
+    end;
+{$elseif defined(mswindows)}
+    var
+      handle : THandle;
+      info : BY_HANDLE_FILE_INFORMATION;
+    begin
+      result:=false;
+      id.volume:=0;
+      id.index:=0;
+      handle:=CreateFileW(PWideChar(UnicodeString(path)),0,
+        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,nil,OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,0);
+      if handle=INVALID_HANDLE_VALUE then
+        exit;
+      if GetFileInformationByHandle(handle,@info) then
+        begin
+          id.volume:=info.dwVolumeSerialNumber;
+          id.index:=(qword(info.nFileIndexHigh) shl 32) or info.nFileIndexLow;
+          { a file system without file indices reports zero for every file }
+          result:=id.index<>0;
+        end;
+      CloseHandle(handle);
+    end;
+{$else}
+    begin
+      id.volume:=0;
+      id.index:=0;
+      result:=false;
+    end;
+{$endif}
+
+   function SamePhysicalFile(const a,b: TCmdStr): boolean;
+     var
+       x,y: TFileIdentity;
+     begin
+       result:=GetFileIdentity(b,y) and GetFileIdentity(a,x) and
+         (x.volume=y.volume) and (x.index=y.index) and (x.index<>0);
+     end;
+
+
    procedure TSearchPathList.AddLibraryPath(const sysroot: TCmdStr; s:TCmdStr;addfirst:boolean);
 
      type
        TDirList = array of TCmdStr;
-       { a directory on disk: two paths name the same directory exactly when
-         both fields are equal }
-       TDirIdentity = record
-         volume,
-         index : qword;
-       end;
 
      var
        staridx,
@@ -1104,60 +1157,19 @@ end;
          result:=assigned(PathSet.Find(pointer(key),length(key)));
        end;
 
-       { The directory a path leads to, links followed; false when the file
-         system does not tell. }
-       function GetDirIdentity(const dir: TCmdStr; out id: TDirIdentity): boolean;
-{$if defined(hasunix)}
-       var
-         info : baseunix.stat;
-       begin
-         result:=fpstat(dir,info)=0;
-         id.volume:=info.st_dev;
-         id.index:=info.st_ino;
-       end;
-{$elseif defined(mswindows)}
-       var
-         handle : THandle;
-         info : BY_HANDLE_FILE_INFORMATION;
-       begin
-         result:=false;
-         id.volume:=0;
-         id.index:=0;
-         handle:=CreateFileW(PWideChar(UnicodeString(dir)),0,
-           FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,nil,OPEN_EXISTING,
-           FILE_FLAG_BACKUP_SEMANTICS,0);
-         if handle=INVALID_HANDLE_VALUE then
-           exit;
-         if GetFileInformationByHandle(handle,@info) then
-           begin
-             id.volume:=info.dwVolumeSerialNumber;
-             id.index:=(qword(info.nFileIndexHigh) shl 32) or info.nFileIndexLow;
-             { a file system without file indices reports zero for every file }
-             result:=id.index<>0;
-           end;
-         CloseHandle(handle);
-       end;
-{$else}
-       begin
-         id.volume:=0;
-         id.index:=0;
-         result:=false;
-       end;
-{$endif}
-
        { A directory link to a directory of the chain being walked would walk
          that tree again inside itself, as deep as the OS allows a path. }
        function LinksBackIntoChain(const link: TCmdStr): boolean;
        var
          target,
-         id : TDirIdentity;
+         id : TFileIdentity;
          k : longint;
        begin
          result:=false;
-         if not GetDirIdentity(link,target) then
+         if not GetFileIdentity(link,target) then
            exit;
          for k:=0 to chaincount-1 do
-           if GetDirIdentity(chain[k],id) and
+           if GetFileIdentity(chain[k],id) and
               (id.volume=target.volume) and (id.index=target.index) then
              exit(true);
        end;

@@ -338,7 +338,7 @@ begin
   TerminatedSet;
 end;
 
-{$if defined(MSWINDOWS) or (defined(LINUX) and not defined(ANDROID))}
+{$ifdef HAS_TIMED_THREAD_WAIT}
 function TThread.WaitFor(TimeoutMs: Cardinal): Boolean;
 var
   Code: DWord;

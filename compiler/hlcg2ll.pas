@@ -1499,6 +1499,7 @@ implementation
      { generate copies of call by value parameters, must be done before
        the initialization and body is parsed because the refcounts are
        incremented using the local copies }
+     hlcg.prepare_openarray_group(list);
      current_procinfo.procdef.parast.SymList.ForEachCall(@hlcg.g_copyvalueparas,list);
      if not(po_assembler in current_procinfo.procdef.procoptions) then
        begin

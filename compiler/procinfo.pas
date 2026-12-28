@@ -31,7 +31,7 @@ unit procinfo;
       { global }
       globtype,
       { symtable }
-      symconst,symtype,symdef,symsym,
+      symconst,symbase,symtype,symdef,symsym,
       node,
       { aasm }
       cpubase,cgbase,cgutils,
@@ -99,6 +99,9 @@ unit procinfo;
 
           { Holds the reference used to store all saved registers. }
           save_regs_ref : treference;
+          copyguardst: tsymtable;
+          hasopenarraygroup: boolean;
+          openarraygroup: treference;
 
           { Last assembler instruction of procedure prologue }
           endprologue_ai : tlinkedlistitem;
