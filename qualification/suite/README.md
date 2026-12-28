@@ -86,8 +86,8 @@ scripts/run_extra_corpus.sh "$FPC" "$CFG"
 ```
 
 The forms gates also run [Mega effects](tests/mega/effects/README.md) on
-Win64, Linux x86-64 and macOS ARM64. The same runner has a separate strict
-replay of open indexing, JSON and record lifetime findings.
+Win64, Linux x86-64 and macOS ARM64. Use `--findings` on that runner for a shorter replay of
+indexing, JSON and record lifetime checks. Both runs require the same results.
 
 ## Win64
 

@@ -43,6 +43,11 @@ uses the installed Debug and Release profiles to generate reports and
 checks actual source lines and the original context across thread transfers.
 It also exercises 6,000 short-lived thread joins across three optimization levels.
 
+The `forms` group runs the same value-copy, indexing and JSON checks as the
+x86 builds. The independent `compat` group includes the JSON writers and
+requires at least 764 passing cases. The native group also checks quoted and raw numbers, integer precision above 2^53 and invalid JSON numbers with MoonORMot. Use the matching source snapshot for
+both groups. An older test runner can omit an entire test unit.
+
 ## MoonORMot and Pulse
 
 The two full library corpora are separate from the application SDK tests.

@@ -15,19 +15,25 @@ python3 -B qualification/suite/tests/mega/effects/run.py "$FPC" "$CFG" "$OUT"
 python3 -B qualification/suite/tests/mega/effects/run.py "$FPC" "$CFG" "$OUT-strict" --findings
 ```
 
-The second command requires correct results for all open findings. It
-currently exits with failure. The routine gate reports these precise cases.
+The second command selects just the regressions below. Both commands fail on
+any mismatch. Neither accepts the former SDK results.
 
-- NestedOffsets checks 2,112 offsets per mode, including direct and computed
-  indices. On x86-64 only, the routine gate reports the five measured pairs
-  of strides with their exact erroneous scales. Other wrong offsets fail.
-- JsonCursor compares both readers with Delphi. The known results are a
-  containing object on a property name and a stale property after Rewind
-  followed by a Skip that consumes the root.
-- ArrayEffects covers 94 exits. It checks both the number of callbacks and
-  the identities of the strings left referenced when a finalizer throws.
-- CopyRetry runs controls for normal return and catching outside the caller.
-  Strict mode also checks two failing paths inside a loop in the same frame.
-  Reuse of temporary storage makes the extra cleanup count variable.
-
-See [known deviations](../../../../../doc/KNOWN_ISSUES.md).
+- NestedOffsets checks 2,112 addresses per mode with direct and computed
+  indices. NestedAccess also reads and writes fields, passes them by reference
+  and checks neighbouring values and the number of index evaluations.
+- CopyRetry catches exceptions at one repeated call site and across a separate
+  frame. GuardMatrix checks one loop each in a procedure, the main program,
+  unit initialization and finalization. Each loop must catch exactly 90 errors.
+- GuardFailure checks failure during construction and exceptions from cleanup.
+  ArrayEffects covers 140 exits. OpenCleanup checks all 26 cases for the first
+  exception, callback order and string reference counts. OpenArrayLifetime
+  distinguishes the active array from earlier parameters being rolled back.
+- CopyArrayField checks element order and both shared and last-owner releases,
+  including two failures in one cleanup. Its unoptimised build also checks
+  the heap report. Known lifetime probes are compared with the exact output
+  in all three modes. Update their classifications when fixing either issue.
+- JsonCursor checks Depth, Path, MaxDepth, Current, Skip, Rewind and copying
+  from the start, a property, a scalar and a subtree. The shared JSON suite
+  must report at least 455 tests and zero errors or failures. Check removal
+  between name and value in both directions, typed integer limits, UTC dates
+  and byte offsets with non-ASCII and control characters.

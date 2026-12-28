@@ -5,27 +5,21 @@ Current observable compatibility boundaries are recorded in
 [Known Deviations](KNOWN_ISSUES.md); delivered improvements are described in the
 [second-release notes](RELEASE_NOTES.md).
 
-## Nested index addresses
+## Separately compiled inline handlers
 
-- Clear the previous scale once its index has been folded into the base.
-  Check x86 addressing, alignment and generated instructions across direct,
-  computed and nested indices before shipping. The strict probe covers both
-  simple locals and calls in 2,112 address calculations per mode.
+- Restore the handler type and its exception variable scope together when
+  importing an inline body from a PPU. Check the build with a source-less
+  provider, an unused import, a named exception and nested handlers. The
+  [reproducer](../qualification/suite/tests/known/typed-handler-ppu/CrossUnit.pas)
+  needs no managed records. Keep the existing PPU format or explicitly
+  account for producer and consumer versioning.
 
-## JSON reader state
+## Value parameters without Assign
 
-- Reset token, value and state together before either reader starts again.
-  Expose the current pair on property names. Check Skip, direct reads, writers
-  consuming readers and the existing integer precision contract independently.
-
-## By-value record cleanup
-
-- [CopyRetry](../qualification/suite/tests/mega/effects/CopyRetry.dpr) catches
-  five exceptions at one call site. A failed copy needs its own cleanup
-  before another iteration can reuse the temporary. A callee that has taken
-  ownership must remain the only finalizer, including when its body throws.
-  Verify both paths, nested and mixed arguments, other managed types and
-  ordinary successful calls before removing the separate strict replay.
+- Account for user Initialize and Finalize independently of Assign when
+  selecting the ordinary calling convention. Check register and indirect
+  arguments, callers and callees compiled separately, cleanup on failure,
+  and equivalence with inline calls. See the [reproducer](../qualification/suite/tests/known/plain_parameter.dpr).
 
 ## Additional application compatibility checks
 

@@ -13,6 +13,46 @@ compiler semantics.
 AUTOINLINE remains enabled in Release; the related defects were repaired at
 their specific producer, optimizer, and lifetime sites.
 
+## Nested addresses, value parameters and JSON cursors
+
+- [x86 indexed addresses](../compiler/x86/nx86mem.pas). Folding a scaled index
+  into the base used to leave its scale on the next index. Clear it at that
+  transfer. A second stride already computed in full now contributes once.
+  [NestedAccess](../qualification/suite/tests/mega/effects/NestedAccess.dpr)
+  checks actual fields in addition to the generated offset matrix.
+- [By-value record calls](../compiler/psub.pas). A failed copy could outlive
+  its catch and reuse the next iteration's slot. Each handler retires only
+  copies made by its protected code. Win64 inline cleanup is emitted while
+  the parent still owns its stack locations. [GuardMatrix](../qualification/suite/tests/mega/effects/GuardMatrix.dpr)
+  checks nested handlers and module entry points.
+- [Copy cleanup](../rtl/inc/rtti.inc). A throwing finalizer could skip its
+  own managed fields, sibling fields or other elements. Track the remaining
+  work before entering each callback. Roll back partially constructed values
+  in reverse order. A fully initialized open array still releases its storage
+  even when its own finalizer raises. [OpenCleanup](../qualification/suite/tests/mega/effects/OpenCleanup.dpr)
+  and [GuardFailure](../qualification/suite/tests/mega/effects/GuardFailure.dpr)
+  check callback order, exception identity, outer handlers and retained strings.
+  In a copied value, release a dynamic array's contents only for its final
+  owner. If an element raises, finish the others and release the allocation.
+  [CopyArrayField](../qualification/suite/tests/mega/effects/CopyArrayField.dpr)
+  covers shared and nested arrays and an independently replaced parameter
+  in an open-array group. This does not change ordinary dynamic array release.
+- [JSON readers](../packages/vcl-compat/src/system.json.readers.pp) used to
+  rewind the input while leaving the previous token visible. Reset the cursor
+  together, expose the current property pair and count open containers
+  consistently. [Writers](../packages/vcl-compat/src/system.json.writers.pp)
+  now copy exactly the selected subtree, keep scalar roots and preserve the
+  unsigned range. [JsonCursor](../qualification/suite/tests/mega/effects/JsonCursor.dpr)
+  exercises both readers. [Writer tests](../packages/vcl-compat/tests/utcjsonwriters.pas)
+  check the actual JSON tree and output.
+- A property is visible as soon as its name is written. Unfinished pairs
+  contribute no output or delimiters. A writer cannot retain a rejected
+  container, and a reader checks the pending name against its owner.
+- JSON byte output now carries the absolute offset from key to value and
+  from pair to pair. Encode full UTF-16 runs when emitting literal UTF-8.
+  Typed extraction keeps UInt64 and UInt32 unsigned, checks narrow integer
+  ranges, and uses the ISO date conversion result directly in UTC.
+
 ## SDK 2.6.3 application contracts
 
 | Operation | What the repair preserves | Regression test |

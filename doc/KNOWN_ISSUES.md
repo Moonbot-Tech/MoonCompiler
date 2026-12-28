@@ -15,23 +15,30 @@ belongs in the [Backlog](BACKLOG.md).
 `ucaShifted`; it has no separate implementation. The other UCA modes are not
 covered by this limitation.
 
-## Active correctness defects
+## JSON writer and reader boundaries
 
-- **x86-64 nested indexing** can give an incorrect address when the inner and
-  outer arrays both have variable indices. A 40-byte record containing two
-  16-byte entries is one example. The second stride can be multiplied by 8
-  again. This affects Debug and can affect Release when index expressions
-  call functions. Treat this as a [repair priority](BACKLOG.md#nested-index-addresses).
-  The [address probes](../qualification/suite/tests/mega/effects/generate.py)
-  compare offsets without writing through them.
-- **JSON reader position.** After a property name, Rewind can leave TokenType
-  and Value stale on both text and object readers. An immediate Skip can then
-  consume the whole document. On PropertyName, the object reader's Current
-  can also refer to the containing object instead of its pair.
-  [JsonCursor](../qualification/suite/tests/mega/effects/JsonCursor.dpr)
-  exercises both observations against the Delphi contract.
+- Use `WriteRawValue('[1]')` to supply a complete value after a property name.
+  `TJsonTextWriter.WriteRaw` only emits a fragment. As in Delphi, ending the
+  object while it still expects a value appends `null` and may invalidate the
+  concatenated text.
+- Keep the input root and every open ancestor alive throughout an object
+  traversal. A removed or renamed pending property stops the reader.
+  Rewind before reading the modified tree. Do not fill a pending property
+  manually and then supply another value through the writer. Moon raises
+  a writer exception to preserve the external value where Delphi replaces it.
+  Selecting an existing pair explicitly as `Container` allows a replacement.
+  An identical empty pair recreated at the original address cannot be
+  distinguished from the original by pointer and name.
 
 ## Exact compile-time limitations
+
+Loading a separately compiled unit can fail if an exported inline body
+contains a typed `on E: EAbort do` handler. Build [CrossUnit](../qualification/suite/tests/known/typed-handler-ppu/CrossUnit.pas)
+first, then build [CrossCaller](../qualification/suite/tests/known/typed-handler-ppu/CrossCaller.dpr)
+with the PPU on the unit path and the source of the unit outside that path.
+The failure occurs while loading the unit, even if the procedure is unused.
+Remove `inline` from that procedure and rebuild the unit. A plain `except`
+inside the unit and a typed handler in the consumer are different cases.
 
 These forms are pinned by standalone fixtures. The accepted boundary applies
 only to the named form and outcome; it does not permit a broader compiler
@@ -139,19 +146,32 @@ that reads raw `VType` can observe the carrier. The exact oracle is
 
 ### Record, lifetime, and RTTI boundaries
 
-- When a routine takes a custom managed record by value, catching an exception
-  inside a loop around the same call may leave copies unfinalized after scope
-  exit. A failure in the body may also trigger a stale cleanup. This is an
-  [active correctness issue](BACKLOG.md#by-value-record-cleanup).
-  [CopyRetry](../qualification/suite/tests/mega/effects/CopyRetry.dpr) checks
-  each copy independently. Use a const reference when copy semantics are
-  unnecessary.
-- In an open array of records containing a fixed array of two managed elements,
-  a throwing custom finalizer can strand its own string and a preceding
-  field of the enclosing record. Throwing from the first element also
-  skips its sibling. Keep user finalizers non-throwing.
-  [ArrayEffects](../qualification/suite/tests/mega/effects/ArrayEffects.dpr)
-  checks the exact references and element identities at all four positions.
+- **Non-inlined value parameters with Initialize and Finalize but no Assign.**
+  An ordinary call can skip the user initializer for the parameter yet
+  execute its finalizer. In the [counterexample](../qualification/suite/tests/known/plain_parameter.dpr)
+  Delphi 12.2 reports `init=1 final=0 body=0` because initialization raises.
+  MoonCompiler reports `init=0 final=1 body=1`. A change to parameter passing
+  must cover both sides of the call, including separately compiled units.
+  A read of an inline argument now constructs the copy, even for a local
+  variable. For an unused inline argument, an existing global slot may still
+  trigger the initializer where an unused local does not. Avoid depending on
+  construction of unused parameters. Use a const reference for read-only access.
+
+- **Cleanup order on a finalizer failure.** Do not depend on the order of
+  user callbacks for different parameters when one finalizer throws.
+  In an inline call with parameters A, B and C, normal cleanup visits C, B, A.
+  A failure in C can give C, A, B. All three copies are retired. This is
+  separate from the order of the elements inside an array.
+
+- **A raising record finalizer can interrupt cleanup of another parameter.**
+  With a custom `Assign` record and a writable by-value `UnicodeString` in
+  the same call, a user exception from `Finalize` can prevent release of the
+  separate string if the record is cleaned up first. The record's own field
+  is released. The [standalone reproducer](../qualification/suite/tests/known/mixed_raising_finalize.pas)
+  exercises one order with inlining and its reverse without it. The
+  replacement string's reference count reaches 2, 3 and 4 instead of staying
+  at 1. Keep finalizers non-throwing. Report errors from explicit operations
+  before cleanup.
 
 - Two anonymous variant-record forms have different offsets from Delphi:
   `fty-anon-varpart-arm-hi` and `fty-anon-varpart-arm-lo`. Do not use such a
