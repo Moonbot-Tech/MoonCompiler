@@ -1097,7 +1097,8 @@ implementation
                 pd:=tprocdef(def);
                 if assigned(pd.localst) and
                    (pd.localst.symtabletype<>staticsymtable) and
-                   not(po_inline in pd.procoptions) then
+                   not(po_inline in pd.procoptions) and
+                   not(df_generic in pd.defoptions) then
                   begin
                     free_localsymtables(pd.localst);
                     pd.localst.free;

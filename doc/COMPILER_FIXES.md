@@ -2727,6 +2727,15 @@ canonical definition and owner.is_generic_param; a distinct alias, different
 generic parameter, or foreign definition cannot match. This is the same
 definition-plus-owner invariant as adjacent array inference.
 
+A later clean source build exposed a separate lifetime defect in this path.
+The parameter of `Test<T>(const A: TArray<T>)` retained a reference to a type
+owned by the function's local symbol table. Unit finalization wrote that table
+to the PPU, then freed it for non-inline functions even when they were generic.
+Overload resolution could then reject the generic candidate or crash while
+reading the freed type; loading the same function from a PPU restored the table
+and passed. Generic function tables now remain alive until module cleanup.
+The regression checks both the string and array overloads.
+
 Permanent regression tests:
 
 - [tests/test/timpfuncspez38.pp](../tests/test/timpfuncspez38.pp);
