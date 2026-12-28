@@ -6,7 +6,7 @@ program pulse_calibration;
 
 {$ifdef FPC}
   {$mode delphi}{$H+}
-  {$asmmode intel}
+  {$ifndef PULSE_DARWIN_ARM64}{$asmmode intel}{$endif}
 {$endif}
 
 {$Q-}{$R-}
@@ -30,6 +30,9 @@ const
 var
   ReadData, WriteData: array of UInt64;
 
+{$ifdef PULSE_DARWIN_ARM64}
+{$i calibration_aarch64.inc}
+{$else}
 function AsmAddChain(Seed: UInt64; Rounds: NativeUInt): UInt64; assembler;
 asm
   {$ifdef MSWINDOWS}
@@ -201,6 +204,7 @@ asm
 @@done:
 end;
 
+{$endif}
 function CaseAsmAdd(Iterations: Integer): UInt64;
 begin
   Result := AsmAddChain(UInt64($123456789ABCDEF0), NativeUInt(Iterations));

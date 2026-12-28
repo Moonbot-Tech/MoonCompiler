@@ -232,7 +232,7 @@ procedure TRepairWorker.Execute;
 var
   I: Integer;
 begin
-  PinWorkerThread(FIndex);
+  {$ifndef PULSE_DARWIN_ARM64}PinWorkerThread(FIndex);{$endif}
   while True do
   begin
     FStartEvent.WaitFor(INFINITE);
@@ -1289,8 +1289,10 @@ begin
     four physical cores and contaminates process-wide counters. }
   If not CaseSelected(SelectedCase, 'padded-counters-4') then
     Exit;
+  {$ifndef PULSE_DARWIN_ARM64}
   If not CanPinWorkerThreads(Length(Workers) + 1) then
     raise EAbort.Create('padded-counter sentinel requires five available logical CPUs');
+  {$endif}
   StopWorkers := False;
   for I := 0 to High(Workers) do
   begin

@@ -4,6 +4,9 @@ unit pulse_process_metrics;
   {$mode delphi}{$H+}
 {$endif}
 
+{$ifdef PULSE_DARWIN_ARM64}
+{$i pulse_process_metrics_darwin.inc}
+{$else}
 interface
 
 type
@@ -655,4 +658,5 @@ begin
 end;
 {$endif}
 
+{$endif}
 end.

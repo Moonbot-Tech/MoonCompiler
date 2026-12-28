@@ -2,9 +2,12 @@ unit perf_clock;
 
 {$ifdef FPC}
   {$mode delphi}{$H+}
-  {$asmmode intel}
+  {$ifndef PULSE_DARWIN_ARM64}{$asmmode intel}{$endif}
 {$endif}
 
+{$ifdef PULSE_DARWIN_ARM64}
+{$i perf_clock_darwin.inc}
+{$else}
 interface
 
 type
@@ -496,4 +499,5 @@ begin
   end;
 end;
 
+{$endif}
 end.

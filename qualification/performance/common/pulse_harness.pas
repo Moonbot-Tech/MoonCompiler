@@ -2,7 +2,7 @@ unit pulse_harness;
 
 {$ifdef FPC}
   {$mode delphi}{$H+}
-  {$asmmode intel}
+  {$ifndef PULSE_DARWIN_ARM64}{$asmmode intel}{$endif}
 {$endif}
 
 interface
@@ -51,6 +51,7 @@ var
 implementation
 
 var
+{$ifndef PULSE_DARWIN_ARM64}
   PulseTscOverhead: UInt64;
   PulseAffinityCpu: Integer;
   PulseSiblingCpu: Integer;
@@ -58,6 +59,7 @@ var
   { PULSE_CHAIN=1: every sample carries the ticks of a known-cycle chain
     before and after it: the core clock of that sample. }
   PulseChainMode: Boolean;
+{$endif}
   { The Data of the running PulseRunCaseData, '' otherwise. Not a parameter of
     PulseRunCase: every call without data would pass it or run its case under
     a wrapper's frame, which moves their code or the stack of the case. }
@@ -188,6 +190,7 @@ begin
     Result.CooldownMs := EnvironmentValue('PULSE_MEMORY_COOLDOWN_MS', 0);
 end;
 
+{$ifndef PULSE_DARWIN_ARM64}
 {$ifdef FPC}
 { Calls the case with rsp = Phase (mod 4096) at the call: the case enters at
   Phase - 8.  The shift is taken from rsp here, so warmup, calibration and
@@ -238,13 +241,14 @@ function PulseStackProbe(Iterations: Integer): UInt64;
         mov     rax, rsp
 end;
 
+{$endif}
 function MeasureOnce(CaseProc: TPulseCaseProc; Iterations: Integer;
   out Digest: UInt64): TPerfDelta;
 var
   Started: TPerfStamp;
 begin
   Started := BeginPerfStamp;
-{$ifdef FPC}
+{$if defined(FPC) and not defined(PULSE_DARWIN_ARM64)}
   If PulseStackPhase >= 0 then
     Digest := CallAtStackPhase(CaseProc, Iterations, PulseStackPhase)
   else
@@ -301,7 +305,7 @@ begin
   Iterations := 1;
   repeat
     FastestNs := FastestMeasurement;
-    If FastestNs >= CalibrationFloorNs then
+    If {$ifdef PULSE_DARWIN_ARM64}(FastestNs <> High(UInt64)) and {$endif}(FastestNs >= CalibrationFloorNs) then
       Break;
     If Iterations > Profile.MaximumIterations div 8 then
       Break;
@@ -355,6 +359,12 @@ begin
     Exit;
   end;
   Profile := SelectProfile(Mode);
+{$ifdef PULSE_DARWIN_ARM64}
+  WriteLn('PULSE_BEGIN program=', ProgramName, ' mode=', Profile.Name,
+    ' selected=', SelectedCase, ' samples=', Profile.Samples,
+    ' batch_ns=', Profile.TargetBatchNs, ' warmup_ns=', Profile.WarmupNs,
+    ' wall_clock=uptime_raw cpu_clock=clock_gettime_nsec_np affinity=unbound');
+{$else}
   InitializePerfClock;
   PulseAffinityCpu := PinBenchmarkThread;
   PulseSiblingCpu := -1;
@@ -396,6 +406,7 @@ begin
     ' method_qualification=', Ord(Profile.MethodQualification),
     ' core_counter=', PulseCoreCounterName,
     ' chain_mode=', Ord(PulseChainMode), ' chain_cycles=', PerfChainCycles);
+{$endif}
 end;
 
 procedure PulseRunCase(const ProgramName, CaseName, Layer, UnitName: string;
@@ -405,18 +416,21 @@ var
   Iterations, Sample: Integer;
   OracleDigest, ExpectedDigest, Digest, StackRsp: UInt64;
   Delta: TPerfDelta;
+{$ifndef PULSE_DARWIN_ARM64}
   ProcessCpuStarted, ThreadCyclesStarted, ProcessCpuNs, ThreadCycles: UInt64;
   ProcessCyclesStarted, ProcessCycles: UInt64;
   SiblingIdleStarted, SiblingIdleCycles: UInt64;
   ChainBefore, ChainAfter: UInt64;
   TraceStarted, TraceStopped: UInt64;
   CoreStarted, CoreStopped: TPulseCoreCounter;
+{$endif}
   MemoryBefore, MemoryAfter, MemoryCooled: TPulseMemoryMetrics;
   TotalStarted: TPerfStamp;
   TotalDelta: TPerfDelta;
   TotalProcessCpuStarted, TotalThreadCyclesStarted: UInt64;
   BodyAddress, AnchorAddress: NativeUInt;
 begin
+{$ifndef PULSE_DARWIN_ARM64}
   CoreStarted.Cycles := 0;
   CoreStarted.EnabledTime := 0;
   CoreStarted.RunningTime := 0;
@@ -432,6 +446,7 @@ begin
   SiblingIdleCycles := 0;
   ChainBefore := 0;
   ChainAfter := 0;
+{$endif}
   If not CaseSelected(SelectedCase, CaseName) then
     Exit;
   Found := True;
@@ -455,6 +470,9 @@ begin
   If (Profile.FixedIterations = 0) and (GetEnvironmentVariable('PULSE_ITERATION_COUNTS') = '') then
     Iterations := Calibrate(CaseProc, Profile);
   ExpectedDigest := CaseProc(Iterations);
+{$ifdef PULSE_DARWIN_ARM64}
+{$i pulse_samples_darwin.inc}
+{$else}
   MeasureOnce(@PulseStackProbe, 0, StackRsp);
   WaitForStartGate;
   WriteLn('PULSE_CASE program=', ProgramName, ' mode=', Profile.Name,
@@ -544,6 +562,7 @@ begin
     ' thread_cpu_ns=', TotalDelta.ThreadCpuNs,
     ' process_cpu_ns=', ProcessCpuNs, ' thread_cycles=', ThreadCycles,
     ' tsc_ticks=', TotalDelta.TscTicks);
+{$endif}
 end;
 
 procedure PulseRunCaseData(const ProgramName, CaseName, Layer, UnitName: string;
@@ -568,7 +587,7 @@ procedure PulseFinish(const ProgramName, SelectedCase: string; Found: Boolean);
 begin
   If not Found then
     raise EArgumentException.Create('unknown case: ' + SelectedCase);
-  PulseShutdownCoreCounter;
+  {$ifndef PULSE_DARWIN_ARM64}PulseShutdownCoreCounter;{$endif}
   WriteLn('PULSE_END program=', ProgramName, ' status=PASS');
 end;
 
