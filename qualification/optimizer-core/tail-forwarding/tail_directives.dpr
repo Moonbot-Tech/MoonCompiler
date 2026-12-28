@@ -1,7 +1,7 @@
 program tail_directives;
 {$mode delphi}
 {$inline off}
-{$asmmode intel}
+{$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}{$define DARWIN_OPT_TEST}{$else}{$asmmode intel}{$endif}
 uses SysUtils;
 type
   TBox = class

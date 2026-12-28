@@ -18,7 +18,7 @@ program block_locals;
   {$MODESWITCH ANONYMOUSFUNCTIONS}
   {$MODESWITCH FUNCTIONREFERENCES}
   {$MODESWITCH INLINEVARS}
-  {$ASMMODE INTEL}
+  {$if defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}{$define DARWIN_OPT_TEST}{$else}{$ASMMODE INTEL}{$endif}
 {$ELSE}
   {$APPTYPE CONSOLE}
 {$ENDIF}
@@ -71,6 +71,9 @@ var
 
 {$IFDEF FPC}
 { every register a called routine may change, of the target's ABI }
+{$ifdef DARWIN_OPT_TEST}
+  {$i ../../macos-arm64/clobber.inc}
+{$else}
 procedure Clobber; assembler; nostackframe;
 asm
   mov rax, $5A5A5A5A5A5A5A5A
@@ -101,6 +104,7 @@ asm
   movq xmm15, rax
 {$ENDIF}
 end;
+{$endif}
 {$ELSE}
 procedure Clobber;
 begin
