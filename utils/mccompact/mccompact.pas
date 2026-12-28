@@ -238,16 +238,32 @@ var P, E, H, SeqStart, N, I, J: SizeInt;
     Inc(Address,MinInst*((OpIndex+Delta) div MaxOps)); OpIndex:=(OpIndex+Delta) mod MaxOps;
   end;
   procedure Row(IsEnd: Boolean);
+  var
+    R: packed record
+      Addr: QWord;
+      Line: Int64;
+      Col: QWord;
+      Stmt, Block, Ending, Start, Stop: Byte;
+      Arch, Disc, Index: QWord;
+      PathLen: LongWord;
+    end;
+    Offset: SizeInt;
   begin
     Need((FileNo>0) and (FileNo<=QWord(Length(Files))),'invalid line file index');
     if Started and (SeqLo<>0) then Need(Address>=SeqHi,'non-monotonic live line sequence');
     if not Started then begin SeqLo:=Address; Started:=True end;
     SeqHi:=Address;
-    AddN(Key,Address,8); AddN(Key,QWord(LineNo),8); AddN(Key,Column,8);
-    AddN(Key,IsStmt,1); AddN(Key,Basic,1); AddN(Key,Ord(IsEnd),1);
-    AddN(Key,Prologue,1); AddN(Key,Epilogue,1); AddN(Key,Isa,8);
-    AddN(Key,Discriminator,8); AddN(Key,OpIndex,8);
-    S:=Files[FileNo-1]; AddN(Key,Length(S),4); Key:=Key+S;
+    S:=Files[FileNo-1];
+    { This is an internal comparison key. Keep every field and its width,
+      without growing the string separately for each field. }
+    R.Addr:=Address; R.Line:=LineNo; R.Col:=Column;
+    R.Stmt:=Byte(IsStmt); R.Block:=Basic; R.Ending:=Ord(IsEnd);
+    R.Start:=Prologue; R.Stop:=Epilogue;
+    R.Arch:=Isa; R.Disc:=Discriminator; R.Index:=OpIndex; R.PathLen:=Length(S);
+    Offset:=Length(Key);
+    SetLength(Key,Offset+SizeOf(R)+Length(S));
+    Move(R,Key[Offset+1],SizeOf(R));
+    if Length(S)<>0 then Move(S[1],Key[Offset+SizeOf(R)+1],Length(S));
     Basic:=0; Prologue:=0; Epilogue:=0; Discriminator:=0;
   end;
   procedure ReadFile;
@@ -321,7 +337,7 @@ function Overlap(ALo,AHi,BLo,BHi: QWord): Boolean;
 begin Result:=(ALo<BHi) and (BLo<AHi) end;
 
 procedure SelectRecords;
-var I,J,K,Slot: SizeInt; C: TCU; Key: TBytes; KeepOverlap,DropOverlap: Boolean;
+var I,J,K,Slot: SizeInt; C: TCU; Key: TBytes;
     Owner,NewOwner: TMethodOwner;
   function SameLines(A: TCU; AM: SizeInt; B: TCU; BM: SizeInt): Boolean;
   var X,Y: SizeInt;
@@ -363,11 +379,14 @@ begin
       end;
     end;
     for J:=0 to High(C.Seqs) do begin
-      KeepOverlap:=False; DropOverlap:=False;
-      for K:=0 to High(C.Methods) do if Overlap(C.Seqs[J].Lo,C.Seqs[J].Hi,C.Methods[K].Lo,C.Methods[K].Hi) then begin
-        if C.Methods[K].Keep then KeepOverlap:=True else DropOverlap:=True;
-      end;
-      C.Seqs[J].Keep:=(C.Seqs[J].Lo<>0) and (not DropOverlap or KeepOverlap);
+      { Keep a live sequence with no owner or any surviving owner. }
+      C.Seqs[J].Keep:=C.Seqs[J].Lo<>0;
+      if C.Seqs[J].Keep then
+        for K:=0 to High(C.Methods) do
+          if Overlap(C.Seqs[J].Lo,C.Seqs[J].Hi,C.Methods[K].Lo,C.Methods[K].Hi) then begin
+            C.Seqs[J].Keep:=C.Methods[K].Keep;
+            if C.Seqs[J].Keep then Break;
+          end;
       if not C.Seqs[J].Keep then Inc(RemovedSequences);
     end;
   end;
@@ -422,7 +441,9 @@ begin
       for I:=0 to High(C.Seqs) do if C.Seqs[I].Keep and (C.Seqs[I].Hi>C.Seqs[I].Lo) then begin
         Covered:=False;
         for J:=0 to High(C.Methods) do
-          if C.Methods[J].Keep and (C.Methods[J].Lo<=C.Seqs[I].Lo) and (C.Methods[J].Hi>=C.Seqs[I].Hi) then Covered:=True;
+          if C.Methods[J].Keep and (C.Methods[J].Lo<=C.Seqs[I].Lo) and (C.Methods[J].Hi>=C.Seqs[I].Hi) then begin
+            Covered:=True; Break;
+          end;
         if not Covered then begin
           AddN(A,C.Seqs[I].Lo,AddrSize); AddN(A,C.Seqs[I].Hi-C.Seqs[I].Lo,AddrSize);
         end;

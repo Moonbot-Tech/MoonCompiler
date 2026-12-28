@@ -42,23 +42,37 @@ def cu(name,offset,methods,marker=True,compdir='/source'):
  body=n(3,2)+n(0)+n(8,1)+u(1)+name.encode()+b'\0'+(b'MoonCompiler [MCcompact1]' if marker else b'External')+b'\0'+compdir.encode()+b'\0'+n(offset)
  for name,lo,hi in methods:body+=u(2)+name.encode()+b'\0'+n(lo,8)+n(hi,8)
  return n(len(body)+1)+body+b'\0'
-def line(file='Core.pas',lineno=9,flags=0,directory=''):
- h=bytes([1,1,251,14,13])+bytes([0,1,1,1,1,0,0,0,1,0,0,1])+(directory.encode()+b'\0' if directory else b'')+b'\0'+file.encode()+b'\0'+u(int(bool(directory)))+b'\0\0\0'
+def line(file='Core.pas',lineno=9,ops=b'',directory='',version=3):
+ h=b'\1'+(b'\5' if version==4 else b'')+bytes([1,251,14,13])+bytes([0,1,1,1,1,0,0,0,1,0,0,1])+(directory.encode()+b'\0' if directory else b'')+b'\0'+file.encode()+b'\0'+u(int(bool(directory)))+b'\0\0\0'
  seq=b'\0'+u(9)+b'\2'+n(0x1000,8)+b'\3'+u(lineno-1)
- if flags:seq+=b'\7'
- seq+=b'\1\0'+u(9)+b'\2'+n(0x1010,8)+b'\0\1\1'
- body=n(3,2)+n(len(h))+h+seq
+ seq+=ops+b'\1\0'+u(9)+b'\2'+n(0x1010,8)+b'\0\1\1'
+ body=n(version,2)+n(len(h))+h+seq
  return n(len(body))+body
 def arange(cuoffset):
  body=n(2,2)+n(cuoffset)+b'\x08\0'+b'\0'*4+n(0x1000,8)+n(16,8)+b'\0'*16
  return n(len(body))+body
-cases=[('identical',{},'Checked',1,1),('file',{'file':'Other.pas'},'Checked',0,0),('line',{'lineno':10},'Checked',0,0),('flags',{'flags':1},'Checked',0,0),('alias',{},'Alias',0,0)]
+cases=[
+ ('identical',{},['Checked'],1,1),
+ ('file',{'file':'Other.pas'},['Checked'],0,0),
+ ('long-path',{'file':'Д'*160+'.pas'},['Checked'],0,0),
+ ('line',{'lineno':10},['Checked'],0,0),
+ ('alias',{},['Alias'],0,0),
+ ('retained-first',{},['Alias','Checked'],1,0),
+ ('retained-last',{},['Checked','Alias'],1,0),
+ ('no-owner',{},[],0,0),
+ ('v4-same-row',{'version':4},['Checked'],1,1),
+ ('v4-op-index',{'version':4,'ops':b'\2\1'},['Checked'],0,0)]
+# Equal method and range, one different row attribute. Keep both descriptions.
+for field,op in [('column',b'\5'+u(256)),('stmt',b'\6'),('flags',b'\7'),('prologue',b'\x0a'),
+                 ('epilogue',b'\x0b'),('isa',b'\x0c'+u(256)),('discriminator',b'\0\3\4'+u(256)),
+                 ('extra-row',b'\1'),('address',b'\2\1'),('negative-line',b'\3\x76')]:
+ cases.append((field,{'ops':op},['Checked'],0,0))
 results=[]
-for name,changes,method,removed,seqremoved in cases:
+for name,changes,methods,removed,seqremoved in cases:
  out=root/('synthetic-'+name);out.mkdir(exist_ok=True)
  l1,l2=line(),line(**changes)
  c1=cu('A',0,[('Checked',0x1000,0x1010)])
- c2=cu('B',len(l1),[(method,0x1000,0x1010)])
+ c2=cu('B',len(l1),[(method,0x1000,0x1010) for method in methods])
  data={'debug_info':c1+c2,'debug_line':l1+l2,'debug_abbrev':ab,'debug_aranges':arange(0)+arange(len(c1))}
  for k,v in data.items():(out/k).write_bytes(v)
  p=subprocess.run([str(helper),str(out)],capture_output=True,text=True)
