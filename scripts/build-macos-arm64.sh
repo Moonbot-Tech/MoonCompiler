@@ -19,7 +19,7 @@ root="$work/src"
 dest="$work/sdk"
 mkdir "$root"
 cd "$src"
-paths=(doc/LICENSING.md Makefile Makefile.fpc fpmake.pp fpmake_add1.inc fpmake_proc1.inc compiler packages rtl runtime scripts/build-darwin-native.py scripts/rtl-profile.txt utils)
+paths=(doc/LICENSING.md Makefile Makefile.fpc fpmake.pp fpmake_add1.inc fpmake_proc1.inc compiler packages rtl runtime scripts/build-darwin-native.py scripts/configure-xcode.sh scripts/rtl-profile.txt utils)
 # Keep generated PPUs and fpmake executables out of the source checkout.
 if [[ -e .git ]]; then
   git ls-files -z -- "${paths[@]}" | tar -cf - --null -T - | tar -xf - -C "$root"
@@ -39,6 +39,7 @@ cp "$c" "$dest/bin/ppca64"
 ln -s ppca64 "$dest/bin/fpc"
 cp utils/fpcres/bin/aarch64-darwin/fpcres utils/fpcm/bin/aarch64-darwin/fpcmake \
   utils/fpcmkcfg/bin/aarch64-darwin/fpcmkcfg compiler/utils/ppudump "$dest/bin/"
+install -m 755 scripts/configure-xcode.sh "$dest/bin/configure-xcode"
 mkdir -p "$dest/runtime/mm"
 cp runtime/mm/aarch64-darwin/mormot.core.fpcx64mm.pas "$dest/runtime/mm/"
 for kind in ide lib;do

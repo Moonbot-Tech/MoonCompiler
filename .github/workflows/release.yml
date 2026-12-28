@@ -11,7 +11,7 @@ on:
       release_tag:
         description: Version used in dry-run artifact names
         required: true
-        default: v2.6.12
+        default: v2.7.0
 
 permissions:
   contents: read
@@ -42,9 +42,9 @@ jobs:
           [[ "$tag" == v* && "$sha" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$sha" ]]
           platforms=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '
-            [.jobs[] | select(.conclusion == "success") | .name | select(. == "linux-x86-64" or . == "win64-x86-64")]
+            [.jobs[] | select(.conclusion == "success") | .name | select(. == "linux-x86-64" or . == "win64-x86-64" or . == "macos-arm64")]
             | sort | join(" ")')
-          [[ "$platforms" == 'linux-x86-64 win64-x86-64' ]]
+          [[ "$platforms" == 'linux-x86-64 macos-arm64 win64-x86-64' ]]
           printf 'tag=%s\nsha=%s\nrun_id=%s\n' "$tag" "$sha" "$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -500,12 +500,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  macos-arm64:
+    needs: [validate-tag, qualification-proof]
+    if: needs.validate-tag.outputs.signed_run == ''
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, relocate and verify the native Apple silicon SDK
+        run: bash scripts/pack-macos-arm64.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-macos-arm64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: [validate-tag, qualification-proof, linux-x86-64, win64-x86-64]
+    needs: [validate-tag, qualification-proof, linux-x86-64, win64-x86-64, macos-arm64]
     if: >-
       !cancelled() && needs.qualification-proof.result == 'success' &&
       (needs.validate-tag.outputs.signed_run != '' ||
-      (needs.linux-x86-64.result == 'success' && needs.win64-x86-64.result == 'success'))
+      (needs.linux-x86-64.result == 'success' && needs.win64-x86-64.result == 'success' &&
+       needs.macos-arm64.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       actions: read
