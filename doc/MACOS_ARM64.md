@@ -1,9 +1,10 @@
 # Native MoonCompiler on Apple silicon
 
-This source build runs on macOS ARM64. It has its own SDK layout and native
-qualification. The published Win64 and Linux x86-64 archives keep their own
-profiles. The initial Mac port was exercised on an M6 with Xcode and a native
-Free Pascal 3.2.2 bootstrap.
+Download the `macos-arm64.tar.gz` archive from [Releases](https://github.com/Moonbot-Tech/MoonCompiler/releases).
+Follow the [installation steps](SETUP.md#ready-made-toolchain-archives). Run
+`toolchain/bin/configure-xcode` after extraction and whenever your active
+Xcode installation changes. This updates the SDK path in both configurations.
+The bootstrap compiler and Python are only required for a build from source.
 
 ## Build
 
@@ -20,16 +21,15 @@ fpc -iTP
 fpc -iTO
 ```
 
-The answers are `aarch64` and `darwin`. The build uses the selected Xcode
-SDK path in its configuration. Rebuild after changing that path. It checks
-the vendored C sources and builds native zlib, Brotli and PCRE2 objects.
+The answers are `aarch64` and `darwin`. The build checks its vendored C sources, builds native zlib, Brotli and PCRE2
+objects, and records the selected SDK path. Run `bin/configure-xcode` after
+changing Xcode.
 No global compiler configuration is required.
 
 For projects using MoonORMot, System.Zip, HTTP or Moon.Diagnostics, put a
 matching MoonORMot checkout in `$HOME/moon/mormot`, beside `toolchain`.
 The checkout must contain `MOONORMOT_DARWIN_ARM64` in `core/mormot.core.base.pas`
-and `static/aarch64-darwin/sqlite3.o`. Early version 20 checkouts lack the
-native port. Check the ARM64 memory manager against the bundled source too.
+and `static/aarch64-darwin/sqlite3.o`. Use MoonORMot 21 or newer. Check the ARM64 memory manager against the bundled source too.
 
 ```sh
 cmp "$HOME/moon/mormot/core/aarch64-darwin/mormot.core.fpcx64mm.pas" \
@@ -60,6 +60,39 @@ fpc -B -dRELEASE -FUrelease -FErelease Project.dpr
 * The target uses Apple's C ABI and Darwin-specific Posix declarations.
   Linux scheduling controls, x86 assembly and Windows-specific services are
   outside this target. This SDK does not port an application or its UI.
+
+## Sharing data between threads
+
+On Apple silicon, use the synchronization operations in the application at
+the point where one thread hands data to another. For one-time publication,
+start with two shared, naturally aligned Integer variables initialized to zero.
+The writer publishes the flag after writing the price. The reader checks the
+flag before reading the price. Import `System.SyncObjs`.
+
+```pascal
+// Writer
+Price := 100;
+TInterlocked.Exchange(Ready, 1);
+
+// Reader
+If TInterlocked.CompareExchange(Ready, 0, 0) = 1 then
+  UsePrice(Price);
+```
+
+The [runnable example](../qualification/macos-arm64/tests/PublishOnce.dpr)
+uses the existing interlocked operations with acquire/release ordering.
+CompareExchange is a read-modify-write operation. For hot readers, an
+acquire load and a release store can avoid that extra work. The
+[Arm examples](https://learn.arm.com/learning-paths/servers-and-cloud-computing/memory_consistency/examples/)
+show how these operations work.
+
+The RTL also supplies `System.ReadBarrier`, `System.WriteBarrier` and
+`System.ReadWriteBarrier`. A fence alone cannot make a record copy atomic,
+protect the lifetime of an object, or keep the writer from overwriting
+data the reader is still using. For a mutable price and quantity, either
+hold the same lock while updating and copying the pair, or establish
+exclusive ownership of each slot until the consumer releases it.
+Keep synchronization on both sides of the handoff.
 
 ## Verify
 

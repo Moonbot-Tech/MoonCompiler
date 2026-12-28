@@ -7,13 +7,13 @@
 <h1 align="center">MoonCompiler</h1>
 
 <p align="center">
-  <b>Delphi-compatible Pascal toolchain for Win64 and Linux x86-64</b><br>
+  <b>Delphi-compatible Pascal toolchain for Win64, Linux x86-64 and macOS ARM64</b><br>
   compiler, Unicode RTL, memory manager, and qualification as one integrated whole
 </p>
 
 <p align="center">
   <a href="doc/LICENSING.md"><img src="https://img.shields.io/badge/license-GPLv2%2B%20%C2%B7%20modified%20LGPL-4C6EF5" alt="Licenses: GPLv2 or later and modified LGPL"></a>
-  <img src="https://img.shields.io/badge/targets-Win64%20%C2%B7%20Linux%20x86--64-8B5CF6" alt="Targets: Win64 and Linux x86-64">
+  <img src="https://img.shields.io/badge/targets-Win64%20%C2%B7%20Linux%20x86--64%20%C2%B7%20macOS%20ARM64-8B5CF6" alt="Targets: Win64, Linux x86-64 and macOS ARM64">
   <a href="https://github.com/Moonbot-Tech/MoonCompiler/releases/latest"><img src="https://img.shields.io/github/v/release/Moonbot-Tech/MoonCompiler?label=release" alt="Latest release"></a>
   <a href="https://github.com/Moonbot-Tech/MoonCompiler/actions/workflows/qualification.yml"><img src="https://github.com/Moonbot-Tech/MoonCompiler/actions/workflows/qualification.yml/badge.svg" alt="Qualification"></a>
 </p>
@@ -31,8 +31,7 @@
 </p>
 
 MoonCompiler is a self-contained environment for building modern Delphi code on
-Win64 and Linux x86-64. A [native source build](doc/MACOS_ARM64.md) is
-available for Apple silicon. The project began by moving the core of a
+Win64, Linux x86-64 and [Apple silicon](doc/MACOS_ARM64.md). The project began by moving the core of a
 high-load cryptocurrency-scalping trading terminal, written in and still being
 developed with Delphi 12.2, to Linux.
 
@@ -41,12 +40,12 @@ syntax. Working against a complete production application required substantial
 work on its compiler, RTL, and memory manager.
 
 MoonCompiler brings the modified compiler, Unicode RTL, packages, memory
-manager, and runtime units together as one supported x86-64 configuration. We
-validate and optimize that configuration as a whole.
+manager, and runtime units together as one SDK per platform. We validate and
+optimize each configuration as a whole.
 
 The supported surface and intentionally retained boundaries are listed in
 [Known Issues](doc/KNOWN_ISSUES.md); future improvements are in the
-[Backlog](doc/BACKLOG.md). Release archives target Win64 and Linux x86-64.
+[Backlog](doc/BACKLOG.md). Release archives cover all three targets.
 The Mac SDK has a separate [native qualification suite](qualification/macos-arm64/README.md).
 
 ## What MoonCompiler Is For
@@ -74,7 +73,7 @@ In practice, this means:
 
 Download the archive for your platform from
 [GitHub Releases](https://github.com/Moonbot-Tech/MoonCompiler/releases),
-unpack it into a directory named `toolchain`, and place MoonORMot version 20 or newer next to it.
+unpack it into a directory named `toolchain`, and place MoonORMot version 21 or newer next to it.
 No bootstrap compiler, no clone of this repository and no Python are needed.
 Then build a program - this one, or [examples/hello.dpr](examples/hello.dpr):
 
@@ -89,30 +88,44 @@ Linux:
 
 ```bash
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.6.12-linux-x86-64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.0-linux-x86-64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/fpc hello.dpr
 toolchain/bin/fpc -dRELEASE hello.dpr
 ```
 
+macOS ARM64 with Xcode selected:
+
+```sh
+mkdir -p ~/moon/toolchain && cd ~/moon
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.0-macos-arm64.tar.gz -C toolchain
+git clone https://github.com/Moonbot-Tech/MoonORMot mormot
+toolchain/bin/configure-xcode
+toolchain/bin/fpc -B hello.dpr && ./hello
+```
+
+Run `toolchain/bin/configure-xcode` again after changing Xcode.
+Read [Apple silicon setup and threading](doc/MACOS_ARM64.md) before porting
+code that shares mutable data between threads.
+
 Win64 PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\Moon | Set-Location
-Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.6.12-win64.zip -DestinationPath toolchain
+Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.7.0-win64.zip -DestinationPath toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain\bin\x86_64-win64\fpc.exe hello.dpr
 toolchain\bin\x86_64-win64\fpc.exe -dRELEASE hello.dpr
 ```
 
 `fpc` is the product: it reads only the configuration next to its own binary,
-so the two commands are the same on both platforms and from any directory.
+so the two commands are the same on all three platforms and from any directory.
 Without `-dRELEASE` the program is a Debug build. MoonORMot is not inside the
 archive on purpose: the runtime units over mORMot (`System.Zip`,
 `System.Net.HttpClient`, `Moon.Diagnostics`, ...) compile against the clone in
 `mormot`, and `git pull` there is how it is updated.
 
-Alternatively, build the same toolchain from source with the FPC 3.2.2
+On Win64 and Linux, you can also build the toolchain from source with the FPC 3.2.2
 bootstrap compiler; this also clones MoonORMot next to the toolchain:
 
 ```bash
@@ -492,7 +505,7 @@ the applications, and qualification fetches its own pinned checkout.
 ## Documentation
 
 - [Release notes](doc/RELEASE_NOTES.md) — current changes and upgrade requirements;
-- [Setup](doc/SETUP.md) — a clean Linux and Win64 installation;
+- [Setup](doc/SETUP.md) — a clean Win64, Linux or macOS installation;
 - [Project Build](doc/PROJECT_BUILD.md) — simple and multi-repository projects;
 - [Testing](doc/TESTING.md) — Light/full qualification and the role of each layer;
 - [Compiler Fixes](doc/COMPILER_FIXES.md) — catalogue of correctness, API, and ABI fixes;

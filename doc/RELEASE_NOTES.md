@@ -1,3 +1,19 @@
+# MoonCompiler 2.7.0
+
+- Native Apple silicon SDK with Unicode and IDE profiles, a native memory
+  manager, diagnostics and numeric parsers. Run `toolchain/bin/configure-xcode`
+  after unpacking. Review [memory ordering](MACOS_ARM64.md#sharing-data-between-threads)
+  before moving lock-free application code from x86-64.
+- Fixed repeated index scaling on x86-64, atomic operand evaluation and
+  values lost when re-entering protected loops.
+- Fixed ownership of managed record copies and nested arrays when a
+  constructor, assignment or finalizer raises. See [remaining limitations](KNOWN_ISSUES.md).
+- JSON readers keep the correct position across skip, subtree copy and rewind.
+  Writers preserve object ownership, unsigned integers and Unicode byte output.
+- Update MoonORMot to 21 or newer and rebuild all application and library units.
+
+---
+
 # MoonCompiler 2.6.12
 
 - Fixed x86-64 stack slots that could overlap local variables and corrupt
