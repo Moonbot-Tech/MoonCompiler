@@ -41,6 +41,11 @@ const
   MOONORMOT_NEED_VERSION = {$I ..\moonormot.need.inc};
 
 {$IF declared(MOONORMOT_VERSION)}
+  {$IF defined(DARWIN) and defined(CPUAARCH64) and not defined(IOS) and not defined(IPHONESIM)}
+    {$IF not declared(MOONORMOT_DARWIN_ARM64)}
+      {$MESSAGE FATAL 'This MoonORMot checkout predates native macOS ARM64 support. Update MoonORMot.'}
+    {$IFEND}
+  {$IFEND}
   {$IF MOONORMOT_VERSION < MOONORMOT_NEED_VERSION}
     {$MESSAGE FATAL 'MoonORMot is older than this toolchain requires: run git pull in the mormot directory next to the toolchain (MoonORMot.Need.pas names the version)'}
   {$IFEND}
