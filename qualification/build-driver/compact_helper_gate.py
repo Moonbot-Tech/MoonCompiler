@@ -12,13 +12,29 @@ def verify_paths(compiler: Path, helper: Path) -> dict:
         return '\\\\?\\'+text if win and not text.startswith('\\\\?\\') else text
     with tempfile.TemporaryDirectory(prefix='mccompact-gate-',dir=argument(tempfile.gettempdir())) as temporary:
         work=Path(temporary[4:] if win else temporary)  # cmd/ppas require an ordinary build cwd
-        def run(args, expected=0):
-            p=subprocess.run([str(x) for x in args],cwd=work,capture_output=True,timeout=60)
+        def run(args, expected=0, env=None):
+            p=subprocess.run([str(x) for x in args],cwd=work,capture_output=True,timeout=60,env=env)
             assert p.returncode==expected,(args,p.returncode,p.stdout,p.stderr)
             return (p.stdout+p.stderr).decode('utf-8')
         # Link the compiler's emitted script ourselves: obtain real compact-form
         # DWARF before the compiler would automatically invoke this helper.
-        (work/'Probe.pas').write_text("program Probe; uses SysUtils; begin Writeln('HELPER_RUNTIME_PASS'); end.")
+        # As an objcopy proxy the same probe records each pass. With no tool
+        # configured it deliberately reports success without writing anything.
+        (work/'Probe.pas').write_text("""program Probe;
+uses SysUtils;
+var Tool: UnicodeString; Args: array of UnicodeString; I: Integer; Log: Text;
+begin
+  if ParamCount=0 then begin Writeln('HELPER_RUNTIME_PASS'); Halt(0) end;
+  Assign(Log, '../calls');
+  if FileExists('../calls') then Append(Log) else Rewrite(Log);
+  Writeln(Log, ParamStr(1));
+  Close(Log);
+  Tool:=GetEnvironmentVariable('MC_GATE_OBJCOPY');
+  if Tool='' then Halt(0);
+  SetLength(Args, ParamCount);
+  for I:=1 to ParamCount do Args[I-1]:=ParamStr(I);
+  Halt(ExecuteProcess(Tool, Args));
+end.""")
         run([compiler,'-dRELEASE','-dMOONCOMPILER_VANILLA_RUNTIME','-Cn','-Xe','-Xs-','-FU.','-FE.','Probe.pas'])
         run(['cmd.exe','/d','/c','ppas.bat'] if win else ['sh','ppas.sh'])
         image=work/('Probe.exe' if win else 'Probe')
@@ -26,6 +42,40 @@ def verify_paths(compiler: Path, helper: Path) -> dict:
         if not win: image.chmod(0o751)
         original=image.read_bytes()
         result={}
+        raw=image
+        if not win:
+            raw=work/'plain'
+            run([objcopy,'--decompress-debug-sections',image,raw])
+        inputs=[(raw,['--update-section'])]
+        if not win:
+            packed=work/'packed'
+            run([objcopy,'--compress-debug-sections=zlib',raw,packed])
+            inputs.append((packed,['--decompress-debug-sections','--update-section','--compress-debug-sections=zlib']))
+        calls=work/'calls'
+        for source,expected in inputs:
+            output=work/(source.name+'.compact')
+            message=run([helper,source,output,image],env=dict(os.environ,MC_GATE_OBJCOPY=objcopy))
+            assert message.startswith('COMPACT '),message
+            steps=calls.read_text().splitlines()
+            assert steps==expected,steps
+            calls.unlink()
+            assert run([output]).strip()=='HELPER_RUNTIME_PASS'
+            result[source.name+'-passes']=steps
+        output=work/'noop'
+        message=run([helper,raw,output,image],env=dict(os.environ,MC_GATE_OBJCOPY=''))
+        assert message.startswith('UNCHANGED: objcopy section mismatch') and output.read_bytes()==raw.read_bytes(),message
+        assert calls.read_text().splitlines()==['--update-section']
+        calls.unlink()
+        for name,mutation,reason in [
+            ('missing','--remove-section=.debug_abbrev','required DWARF section missing'),
+            ('duplicate','--rename-section=.debug_abbrev=.debug_info','duplicate DWARF section')]:
+            damaged=work/name
+            run([objcopy,mutation,raw,damaged])
+            output=work/(name+'.copy')
+            message=run([helper,damaged,output,image],env=dict(os.environ,MC_GATE_OBJCOPY=''))
+            assert message.strip()=='UNCHANGED: '+reason and output.read_bytes()==damaged.read_bytes(),message
+            assert not calls.exists(),'invalid section table reached objcopy'
+        assert image.read_bytes()==original
         long_parent=work/('\u6f22\U0001f680-каталог-'+'п'*20)/'destination-output'
         long_parent=Path(argument(long_parent))
         long_parent.mkdir(parents=True)

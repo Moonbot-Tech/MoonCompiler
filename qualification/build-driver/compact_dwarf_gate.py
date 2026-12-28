@@ -51,10 +51,11 @@ def line(file='Core.pas',lineno=9,ops=b'',directory='',version=3):
 def arange(cuoffset):
  body=n(2,2)+n(cuoffset)+b'\x08\0'+b'\0'*4+n(0x1000,8)+n(16,8)+b'\0'*16
  return n(len(body))+body
+long_prefix='Д'*160  # Equal byte length, first different byte beyond 255.
 cases=[
  ('identical',{},['Checked'],1,1),
  ('file',{'file':'Other.pas'},['Checked'],0,0),
- ('long-path',{'file':'Д'*160+'.pas'},['Checked'],0,0),
+ ('long-path',{'file':long_prefix+'B.pas'},['Checked'],0,0),
  ('line',{'lineno':10},['Checked'],0,0),
  ('alias',{},['Alias'],0,0),
  ('retained-first',{},['Alias','Checked'],1,0),
@@ -70,7 +71,8 @@ for field,op in [('column',b'\5'+u(256)),('stmt',b'\6'),('flags',b'\7'),('prolog
 results=[]
 for name,changes,methods,removed,seqremoved in cases:
  out=root/('synthetic-'+name);out.mkdir(exist_ok=True)
- l1,l2=line(),line(**changes)
+ l1=line(long_prefix+'A.pas') if name=='long-path' else line()
+ l2=line(**changes)
  c1=cu('A',0,[('Checked',0x1000,0x1010)])
  c2=cu('B',len(l1),[(method,0x1000,0x1010) for method in methods])
  data={'debug_info':c1+c2,'debug_line':l1+l2,'debug_abbrev':ab,'debug_aranges':arange(0)+arange(len(c1))}
@@ -79,6 +81,9 @@ for name,changes,methods,removed,seqremoved in cases:
  assert p.returncode==0,(name,p.stdout,p.stderr)
  stats=json.loads(p.stdout)
  assert stats['methods_removed']==removed and stats['sequences_removed']==seqremoved,(name,stats)
+ if not seqremoved:
+  for table in ('debug_line','debug_aranges'):
+   assert (out/(table+'.new')).read_bytes()==data[table],(name,table)
  results.append(dict(case=name,**stats))
 
 for name,firstdir,seconddir,directory,expected in [
@@ -110,6 +115,8 @@ assert not list(out.glob('*.new')), 'unsupported input wrote partially transform
 results.append(dict(case='ref_addr', rejected_without_output=True))
 
 fixture = project/'qualification/suite/tests/generic-sharing/unwind'
+raise_line, = [i for i, line in enumerate((fixture/'UnwindCore.pas').read_text().splitlines(), 1)
+               if 'raise Exception.Create(S)' in line]
 matrix = []
 for reverse in (False, True):
     for mode in ('compact', 'mixed', 'full'):
@@ -132,13 +139,15 @@ for reverse in (False, True):
             assert process.returncode == 0, (out, target, process.stdout[-4000:])
             if unit != 'UnwindCheck':
                 (out/target).rename(out/(target+'.hidden'))
+            elif mode == 'compact':
+                assert b'COMPACT methods=' in process.stdout, (out, 'missing compaction', process.stdout[-500:])
         binary = out/('UnwindCheck'+suffix)
         process = subprocess.run([str(binary)], cwd=out, capture_output=True, text=True, timeout=30)
         assert process.returncode == 0, (out, process.stdout, process.stderr)
         for expected in ('CLASS=TRUE', 'LEAF=TRUE', 'NORMAL=TRUE', 'CAUGHT=2', 'FINALIZED=4', 'SYMBOLIZED=2'):
             assert expected in process.stdout, (out, expected, process.stdout)
         locations = [line for line in process.stdout.splitlines() if line.startswith('WHERE=')]
-        assert len(locations) == 2 and all('Checked|' in line and '|UnwindCore.pas|' in line for line in locations), locations
+        assert len(locations) == 2 and all(line.endswith(f'Checked|UnwindCore.pas|{raise_line}') for line in locations), locations
         dump = subprocess.check_output([objdump, '--dwarf=info', str(binary)], text=True, errors='replace')
         (out/'dwarf.txt').write_text(dump)
         methods = 0
@@ -158,9 +167,11 @@ for reverse in (False, True):
         post = out/('UnwindCheck.second'+suffix)
         transformed = subprocess.run([str(helper), str(binary), str(post), objcopy], capture_output=True, text=True)
         assert transformed.returncode == 0, transformed
-        if mode in ('full', 'mixed'):
+        if mode == 'compact':
+            assert transformed.stdout.strip() == 'UNCHANGED: no removable compact records', transformed.stdout
+        else:
             assert transformed.stdout.startswith('UNCHANGED:'), transformed.stdout
-            assert binary.read_bytes() == post.read_bytes(), ('partial rewrite of full/mixed input', out)
+        assert binary.read_bytes() == post.read_bytes(), ('unexpected second rewrite', out)
         rerun = subprocess.run([str(post)], cwd=out, capture_output=True, text=True, timeout=30)
         assert rerun.returncode == 0 and rerun.stdout == process.stdout, (out, rerun.stdout, rerun.stderr)
         matrix.append(dict(reverse=reverse, mode=mode, methods=methods, lookup=locations,

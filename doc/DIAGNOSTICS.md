@@ -178,10 +178,13 @@ ranges and complete source-line information agree. Diagnostic ranges follow the
 actual selected copy of a shared generic method. Full Debug and unsupported
 mixed debug formats retain their original tables.
 
-This build step uses the SDK's `mccompact` helper and `objcopy`; no extra tool is
-needed on the deployed machine. Keep the helper beside its compiler when moving
-an SDK. The transformation preserves executable code, runtime RTTI and unwind
-sections and runs before signing or calculating application integrity hashes.
+Keep the SDK's `mccompact` helper beside its compiler. It reads DWARF sections
+from the linked image and uses one `objcopy` pass to update them. Compressed ELF
+also requires a decompression pass and a recompression pass. The helper checks
+the updated tables before recompression and retains the original image if a
+check fails. No extra tool is needed on the deployed machine. The transformation
+preserves executable code, runtime RTTI and unwind sections and runs before
+signing or calculating application integrity hashes.
 
 External libraries without accessible symbols remain raw addresses. Optimized
 inline frames and local variables are not reconstructed. The metadata enlarges

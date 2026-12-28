@@ -27,6 +27,7 @@ type
   end;
   TSection = record Name: string; Header, Offset, Size: SizeInt; Addr, Flags: QWord end;
   TSections = array of TSection;
+  TDwarfAction = (daExtract, daVerify);
 var
   Info, Abbrev, Lines, Aranges, NewInfo, NewLines, NewAranges: TBytes;
   Units: array of TCU;
@@ -263,7 +264,7 @@ var P, E, H, SeqStart, N, I, J: SizeInt;
     Offset:=Length(Key);
     SetLength(Key,Offset+SizeOf(R)+Length(S));
     Move(R,Key[Offset+1],SizeOf(R));
-    if Length(S)<>0 then Move(S[1],Key[Offset+SizeOf(R)+1],Length(S));
+    Move(S[1],Key[Offset+SizeOf(R)+1],Length(S));
     Basic:=0; Prologue:=0; Epilogue:=0; Discriminator:=0;
   end;
   procedure ReadFile;
@@ -501,6 +502,39 @@ begin
   finally P.Free end;
 end;
 
+{ A separate objcopy --dump-section would rewrite the whole image.
+  Extract from the existing buffer and check the installed sections after
+  --update-section, even when the tool reports success. }
+procedure DwarfSections(const B: TBytes; const S: TSections; IsPE: Boolean; Action: TDwarfAction);
+  procedure Part(const Name: string; var Data: TBytes; const Expected: TBytes);
+  var I: SizeInt; Found: Boolean;
+  begin
+    Found:=False;
+    for I:=0 to High(S) do
+      if S[I].Name=Name then begin
+        Need(not Found,'duplicate DWARF section'); Found:=True;
+        Need((S[I].Offset>0) and (S[I].Offset<=Length(B)) and (S[I].Size>0) and
+             (S[I].Size<=Length(B)-S[I].Offset),'invalid DWARF section extent');
+        if IsPE then
+          { VirtualSize excludes padding counted in SizeOfRawData. }
+          Need((S[I].Flags and $80=0) and (QWord(S[I].Size)<=AtN(B,S[I].Header+16,4)),
+            'invalid PE raw size')
+        else
+          Need((AtN(B,S[I].Header+4,4)=1) and (S[I].Flags and $800=0),'expected uncompressed PROGBITS');
+        if Action=daVerify then
+          Need((Length(Expected)=S[I].Size) and
+            CompareMem(@B[S[I].Offset+1],@Expected[1],S[I].Size),'objcopy section mismatch')
+        else Data:=Slice(B,S[I].Offset,S[I].Offset+S[I].Size);
+      end;
+    Need(Found,'required DWARF section missing');
+  end;
+begin
+  Part('.debug_info',Info,NewInfo);
+  Part('.debug_abbrev',Abbrev,Abbrev);
+  Part('.debug_line',Lines,NewLines);
+  Part('.debug_aranges',Aranges,NewAranges);
+end;
+
 procedure FixPE(var B: TBytes; const S, OriginalSections: TSections);
 var I,J,P,PE,Align: SizeInt; NextRVA: QWord; Started: Boolean;
 begin
@@ -524,21 +558,24 @@ begin
   Put(B,PE+24+64,4,0); { Checksum is optional for a user-mode PE. }
 end;
 
-procedure TransformFile(const InputName,OutputName,Objcopy: string);
-const Required: array[0..3] of string=('debug_info','debug_abbrev','debug_line','debug_aranges');
-var Original,Final: TBytes; Before,After: TSections; IsPE,Compressed,Dummy,OtherPE: Boolean;
-    I,J: SizeInt; Dir,Image: string; Found,DirCreated: Boolean;
-    {$ifdef unix} Mode: Stat; {$endif}
+procedure SavePEHeaders(const Image: string; const B: TBytes; const S: TSections);
+var F: TFileStream;
 begin
-  Need(ExpandFileName(InputName)<>ExpandFileName(OutputName),'input and output must differ');
-  Need(not FileExists(OutputName),'output already exists'); Original:=Load(InputName);
-  Dir:=ExtractFilePath(ExpandFileName(OutputName))+'.mccompact-'+IntToStr(GetProcessID); DirCreated:=False;
-  Save(OutputName,Original);
-  {$ifdef unix}
-  Need(fpStat(InputName,Mode)=0,'cannot read input permissions');
-  Need(fpChmod(OutputName,Mode.st_mode)=0,'cannot preserve input permissions');
-  {$endif}
+  { FixPE only changes the optional header and section headers. }
+  F:=TFileStream.Create(Image,fmOpenWrite or fmShareExclusive);
   try
+    Need(F.Size=Length(B),'PE image size changed');
+    F.WriteBuffer(B[1],S[High(S)].Header+40);
+  finally F.Free end;
+end;
+
+procedure TransformFile(const InputName,OutputName,Objcopy: string);
+var Original,Final: TBytes; Dir: string;
+    {$ifdef unix} Mode: Stat; {$endif}
+  procedure Compact;
+  var I,J: SizeInt; Before,After: TSections; Image: string;
+      Found,IsPE,Compressed,AfterCompressed,OtherPE: Boolean;
+  begin
     Before:=Sections(Original,IsPE,Compressed);
     for I:=0 to High(Before) do begin
       Need((Before[I].Name<>'.debug_pubnames') and (Before[I].Name<>'.debug_pubtypes') and
@@ -546,26 +583,39 @@ begin
         (Before[I].Name<>'.debug_types') and (Before[I].Name<>'.debug_macro') and
         (Before[I].Name<>'.debug_macinfo'),'cross-section DWARF references: preserve original');
     end;
-    Need(CreateDir(Dir),'cannot create temporary directory'); DirCreated:=True; Dir:=IncludeTrailingPathDelimiter(Dir);
     { External binutils need only short ASCII paths, even for Unicode output. }
-    Image:=Dir+'image.bin'; Need(RenameFile(OutputName,Image),'cannot stage executable');
-    if Compressed then Execute(Objcopy,Dir,['--decompress-debug-sections','image.bin']);
-    for I:=0 to High(Required) do begin
-      Found:=False; for J:=0 to High(Before) do if Before[J].Name='.'+Required[I] then Found:=True;
-      Need(Found,'required DWARF section missing');
-      Execute(Objcopy,Dir,['--dump-section','.'+Required[I]+'='+Required[I],'image.bin']);
-    end;
-    Info:=Load(Dir+'debug_info'); Abbrev:=Load(Dir+'debug_abbrev'); Lines:=Load(Dir+'debug_line'); Aranges:=Load(Dir+'debug_aranges');
+    Image:=Dir+'image.bin';
+    if Compressed then begin
+      Save(Image,Original);
+      Execute(Objcopy,Dir,['--decompress-debug-sections','image.bin']);
+      Final:=Load(Image);
+      After:=Sections(Final,OtherPE,AfterCompressed);
+      Need(not OtherPE and not AfterCompressed,'expected decompressed ELF');
+      DwarfSections(Final,After,False,daExtract);
+      Final:='';
+    end else DwarfSections(Original,Before,IsPE,daExtract);
     ParseInfo; SelectRecords; Rewrite;
     Need((RemovedMethods<>0) or (RemovedSequences<>0),'no removable compact records');
+    { Only the rewritten tables and unchanged abbreviation table are needed from here. }
+    Info:=''; Lines:=''; Aranges:='';
+    if not Compressed then Save(Image,Original);
     Save(Dir+'debug_info.new',NewInfo); Save(Dir+'debug_line.new',NewLines); Save(Dir+'debug_aranges.new',NewAranges);
     Execute(Objcopy,Dir,['--update-section','.debug_info=debug_info.new',
       '--update-section','.debug_line=debug_line.new',
       '--update-section','.debug_aranges=debug_aranges.new','image.bin']);
-    Final:=Load(Image); After:=Sections(Final,OtherPE,Dummy);
-    if IsPE then begin FixPE(Final,After,Before); Save(Image,Final) end;
-    if Compressed then Execute(Objcopy,Dir,['--compress-debug-sections=zlib','image.bin']);
-    Final:=Load(Image); After:=Sections(Final,OtherPE,Dummy);
+    Final:=Load(Image); After:=Sections(Final,OtherPE,AfterCompressed);
+    Need((OtherPE=IsPE) and not AfterCompressed,'unexpected objcopy image format');
+    if IsPE then begin
+      FixPE(Final,After,Before);
+      After:=Sections(Final,OtherPE,AfterCompressed);
+    end;
+    DwarfSections(Final,After,IsPE,daVerify);
+    if Compressed then begin
+      Final:='';
+      Execute(Objcopy,Dir,['--compress-debug-sections=zlib','image.bin']);
+      Final:=Load(Image); After:=Sections(Final,OtherPE,AfterCompressed);
+      Need(not OtherPE and AfterCompressed,'expected compressed ELF');
+    end;
     for I:=0 to High(Before) do begin
       if IsPE then Found:=Pos('.debug_',Before[I].Name)<>1
       else Found:=Before[I].Flags and 2<>0;
@@ -583,7 +633,29 @@ begin
       end;
       Need(Found,'runtime section disappeared');
     end;
+    if IsPE then SavePEHeaders(Image,Final,After);
+    {$ifdef unix}
+    Need(fpChmod(Image,Mode.st_mode)=0,'cannot preserve input permissions');
+    {$endif}
     Need(RenameFile(Image,OutputName),'cannot install compact output');
+  end;
+begin
+  Need(ExpandFileName(InputName)<>ExpandFileName(OutputName),'input and output must differ');
+  Need(not FileExists(OutputName),'output already exists'); Original:=Load(InputName);
+  Dir:=ExtractFilePath(ExpandFileName(OutputName))+'.mccompact-'+IntToStr(GetProcessID);
+  {$ifdef unix}
+  Need(fpStat(InputName,Mode)=0,'cannot read input permissions');
+  {$endif}
+  try
+    Need(CreateDir(Dir),'cannot create temporary directory');
+    Dir:=IncludeTrailingPathDelimiter(Dir);
+    try
+      Compact;
+    finally
+      DeleteFile(Dir+'image.bin');
+      DeleteFile(Dir+'debug_info.new'); DeleteFile(Dir+'debug_line.new'); DeleteFile(Dir+'debug_aranges.new');
+      RemoveDir(ExcludeTrailingPathDelimiter(Dir));
+    end;
     WriteLn('COMPACT methods=',RemovedMethods,' sequences=',RemovedSequences,' bytes=',Length(Original)-Length(Final));
   except
     on E: Exception do begin
@@ -593,13 +665,6 @@ begin
       {$endif}
       WriteLn('UNCHANGED: ',E.Message);
     end;
-  end;
-  { Every path is inside our newly created temporary directory. }
-  if DirCreated then begin
-    DeleteFile(Dir+'image.bin');
-    for I:=0 to High(Required) do DeleteFile(Dir+Required[I]);
-    DeleteFile(Dir+'debug_info.new'); DeleteFile(Dir+'debug_line.new'); DeleteFile(Dir+'debug_aranges.new');
-    RemoveDir(ExcludeTrailingPathDelimiter(Dir));
   end;
 end;
 
