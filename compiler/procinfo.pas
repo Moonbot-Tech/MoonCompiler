@@ -99,6 +99,8 @@ unit procinfo;
 
           { Holds the reference used to store all saved registers. }
           save_regs_ref : treference;
+          hasopenarraygroup: boolean;
+          openarraygroup: treference;
 
           { Last assembler instruction of procedure prologue }
           endprologue_ai : tlinkedlistitem;

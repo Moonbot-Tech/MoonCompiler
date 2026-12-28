@@ -98,7 +98,7 @@ interface
        protected
           function safe_call_self_node: tnode;
           procedure getinlineparatempinfo(para: tcallparanode; out complexpara, pushconstaddr: boolean);
-          procedure load_in_temp(var p:tnode);
+          procedure load_in_temp(var p:tnode; snapshotvalue:boolean=false);
           procedure gen_vmt_entry_load; virtual;
           procedure gen_syscall_para(para: tcallparanode); virtual;
           procedure objc_convert_to_message_send;virtual;
@@ -1326,6 +1326,11 @@ implementation
            not(vo_has_local_copy in parasym.varoptions) and
             ((not is_open_array(parasym.vardef) and
               not is_array_of_const(parasym.vardef)) or
+             {$ifdef aarch64}
+             { Darwin uses the hidden High at callee entry to copy precisely the
+               selected range, even if the actual argument is an array slice. }
+             (target_info.system<>system_aarch64_darwin) and
+             {$endif}
              assigned(get_high_value_sym(parasym))) and
            paramanager.push_addr_param(vs_value,parasym.vardef,
                       callnode.procdefinition.proccalloption) and
@@ -2565,7 +2570,7 @@ implementation
       end;
 
 
-    procedure tcallnode.load_in_temp(var p:tnode);
+    procedure tcallnode.load_in_temp(var p:tnode; snapshotvalue:boolean);
       var
         actnode : pnode;
         loadp,
@@ -2585,7 +2590,7 @@ implementation
               value }
             actnode:=@p;
             actnode:=actualtargetnode(actnode);
-            if actnode^.nodetype=derefn then
+            if not snapshotvalue and (actnode^.nodetype=derefn) then
               begin
                 load_in_temp(tderefnode(actnode^).left);
                 exit;
@@ -2691,6 +2696,11 @@ implementation
                       {Array slice using .. operator.}
                       with Trangenode(Tvecnode(p).right) do
                         begin
+                          { Use the same lower bound for both address and High,
+                            even for an intrinsic or a dereference changed by Hi. }
+                          if (target_info.system in [system_x86_64_win64,system_x86_64_linux,system_aarch64_darwin]) and
+                             not is_constintnode(left) then
+                            load_in_temp(left,true);
                           l:=geninlinenode(in_ord_x,false,left);  {Get lower bound.}
                           r:=geninlinenode(in_ord_x,false,right); {Get upper bound.}
                         end;

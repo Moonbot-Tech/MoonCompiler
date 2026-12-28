@@ -667,6 +667,8 @@ unit hlcgobj;
 
           procedure gen_load_para_value(list:TAsmList);virtual;
           { helpers called by gen_load_para_value }
+          procedure prepare_openarray_group(list:TAsmList);
+          procedure call_openarray_group(list:TAsmList;const name:string);
           procedure g_copyvalueparas(p:TObject;arg:pointer);virtual;
 
           { allocate a local temp to serve as storage for a para/localsym }
@@ -4601,6 +4603,13 @@ implementation
             if (fromloc.reference.index<>NR_NO) and
                (fromloc.reference.index<>current_procinfo.framepointer) and
                (fromloc.reference.index<>NR_STACK_POINTER_REG) then
+{$ifdef aarch64}
+              { UXTW/SXTW index operands retain their W view when the
+                reference is kept live across managed value construction. }
+              if getsubreg(fromloc.reference.index)=R_SUBD then
+                handle_reg_move(u32inttype,fromloc.reference.index,toloc.reference.index,R_INTREGISTER)
+              else
+{$endif}
               handle_reg_move(voidpointertype,fromloc.reference.index,toloc.reference.index,getregtype(fromloc.reference.index));
           end;
         else
@@ -5534,6 +5543,153 @@ implementation
        end;
     end;
 
+  function grouped_array_candidate(p: tparavarsym): boolean;
+    begin
+      result:=(p.varspez=vs_value) and p.is_used and
+        (is_open_array(p.vardef) or is_array_of_const(p.vardef)) and
+        assigned(get_high_value_sym(p));
+    end;
+
+  function grouped_reference(p:tparavarsym):boolean;
+    begin
+      result:=(p.varspez=vs_value) and (is_interfacecom_or_dispinterface(p.vardef) or
+        is_dynamic_array(p.vardef) or is_ansistring(p.vardef) or
+        is_unicodestring(p.vardef) or is_widestring(p.vardef));
+    end;
+
+  function grouped_parameter(p:tparavarsym):boolean;
+    begin
+      result:=grouped_array_candidate(p) or grouped_reference(p) or
+        ((p.varspez=vs_value) and is_delphi_assign_record(p.vardef));
+    end;
+
+  procedure thlcgobj.call_openarray_group(list:TAsmList;const name:string);
+    var
+      pd: tprocdef;
+      para: tcgpara;
+      href: treference;
+    begin
+      href:=current_procinfo.openarraygroup;
+      if assigned(current_procinfo.finalize_procinfo) and
+         (current_procinfo.finalize_procinfo.procdef.proctypeoption=potype_exceptfilter) and
+         (name='fpc_release_openarray_group') then
+        cg.adjust_exceptfilter_ref(href,true);
+      pd:=search_system_proc(name);
+      para.init;
+      paramanager.getcgtempparaloc(list,pd,1,para);
+      a_loadaddr_ref_cgpara(list,voidpointertype,href,para);
+      paramanager.freecgpara(list,para);
+      g_call_system_proc(list,pd,[@para],nil).resetiftemp;
+      para.done;
+    end;
+
+  procedure thlcgobj.prepare_openarray_group(list:TAsmList);
+    const
+      { Matches TOpenCopy in rtl/inc/rtti.inc. }
+      header=2*sizeof(pint);
+      entrysize=5*sizeof(pint);
+    var
+      i,count: longint;
+      p: tparavarsym;
+      el: tdef;
+      item,info: treference;
+      r: tregister;
+      managed,arrays,scalar: boolean;
+    begin
+      if not (target_info.system in [system_aarch64_darwin,system_x86_64_linux,system_x86_64_win64]) or
+         (current_procinfo.procdef.paras.count<3) or (po_assembler in current_procinfo.procdef.procoptions) then
+        exit;
+      count:=0;
+      managed:=false;
+      arrays:=false;
+      for i:=0 to current_procinfo.procdef.paras.count-1 do
+        begin
+          p:=tparavarsym(current_procinfo.procdef.paras[i]);
+          if grouped_array_candidate(p) then
+            begin
+              arrays:=true;
+              managed:=managed or is_delphi_assign_record(tarraydef(p.vardef).elementdef);
+            end
+          else if (p.varspez=vs_value) and is_delphi_assign_record(p.vardef) then
+            managed:=true
+          else if not grouped_reference(p) then
+            continue;
+          inc(count);
+        end;
+      if (count<2) or not arrays or not managed then
+        exit;
+      include(current_procinfo.flags,pi_has_open_array_parameter);
+      current_procinfo.hasopenarraygroup:=true;
+      tg.gettemp(list,header+count*entrysize,sizeof(pint),tt_persistent,current_procinfo.openarraygroup);
+      item:=current_procinfo.openarraygroup;
+      a_load_const_ref(list,sizesinttype,count,item);
+      inc(item.offset,header);
+      for i:=0 to current_procinfo.procdef.paras.count-1 do
+        begin
+          p:=tparavarsym(current_procinfo.procdef.paras[i]);
+          if not grouped_parameter(p) then continue;
+          scalar:=not grouped_array_candidate(p);
+          if scalar then el:=p.vardef
+          else el:=tarraydef(p.vardef).elementdef;
+          if grouped_reference(p) then
+            begin
+              { Reference the live slot, including assignments in the body. }
+              location_get_data_ref(list,p.vardef,p.initialloc,info,false,sizeof(pint));
+              r:=getaddressregister(list,voidpointertype);
+              a_loadaddr_ref_reg(list,voidpointertype,voidpointertype,info,r);
+              a_load_reg_ref(list,voidpointertype,voidpointertype,r,item);
+            end
+          else
+            a_load_loc_ref(list,voidpointertype,voidpointertype,p.initialloc,item);
+          inc(item.offset,sizeof(pint));
+          if is_managed_type(el) or is_delphi_assign_record(el) then
+            begin
+              reference_reset_symbol(info,RTTIWriter.get_rtti_label(el,initrtti,def_needs_indirect(el)),0,sizeof(pint),[]);
+              r:=getaddressregister(list,voidpointertype);
+              a_loadaddr_ref_reg(list,voidpointertype,voidpointertype,info,r);
+              a_load_reg_ref(list,voidpointertype,voidpointertype,r,item);
+            end
+          else
+            a_load_const_ref(list,voidpointertype,0,item);
+          inc(item.offset,sizeof(pint));
+          if scalar then
+            begin
+              { Match OpenCallerCopy and OpenReference in rtti.inc. }
+              inc(item.offset,2*sizeof(pint));
+              if grouped_reference(p) then
+                a_load_const_ref(list,sizesinttype,-2,item)
+              else
+                a_load_const_ref(list,sizesinttype,-1,item);
+              inc(item.offset,sizeof(pint));
+              continue;
+            end;
+          a_load_loc_ref(list,sizesinttype,sizesinttype,tparavarsym(get_high_value_sym(p)).initialloc,item);
+          inc(item.offset,sizeof(pint));
+          a_load_const_ref(list,sizeuinttype,tarraydef(p.vardef).elesize,item);
+          inc(item.offset,sizeof(pint));
+          if is_delphi_assign_record(el) then
+            a_load_const_ref(list,sizeuinttype,el.alignment,item)
+          else
+            a_load_const_ref(list,sizeuinttype,0,item);
+          inc(item.offset,sizeof(pint));
+        end;
+      call_openarray_group(list,'fpc_copy_openarray_group');
+      item:=current_procinfo.openarraygroup;
+      inc(item.offset,header);
+      for i:=0 to current_procinfo.procdef.paras.count-1 do
+        begin
+          p:=tparavarsym(current_procinfo.procdef.paras[i]);
+          if not grouped_parameter(p) then continue;
+          if grouped_array_candidate(p) then
+            begin
+              r:=getaddressregister(list,voidpointertype);
+              a_load_ref_reg(list,voidpointertype,voidpointertype,item,r);
+              a_load_reg_loc(list,voidpointertype,voidpointertype,r,p.initialloc);
+            end;
+          inc(item.offset,entrysize);
+        end;
+    end;
+
   procedure thlcgobj.final_paras(p: TObject; arg: pointer);
     var
       list : TAsmList;
@@ -5545,6 +5701,12 @@ implementation
       if not(tsym(p).typ=paravarsym) then
         exit;
       list:=TAsmList(arg);
+      if current_procinfo.hasopenarraygroup and grouped_parameter(tparavarsym(p)) then
+        begin
+          { Advance by one parameter to preserve declaration order. }
+          call_openarray_group(list,'fpc_release_openarray_group');
+          exit;
+        end;
       if is_managed_type(tparavarsym(p).vardef) then
        begin
          if (tparavarsym(p).varspez=vs_value) then
@@ -5597,7 +5759,8 @@ implementation
           end;
        end;
       { open arrays can contain elements requiring init/final code, so the else has been removed here }
-      if not(target_info.system in systems_caller_copy_addr_value_para) and
+      if not(target_info.system in (systems_caller_copy_addr_value_para
+            {$ifdef aarch64}-[system_aarch64_darwin]{$endif})) and
          (tparavarsym(p).varspez=vs_value) and
          (is_open_array(tparavarsym(p).vardef) or
           is_array_of_const(tparavarsym(p).vardef)) then
@@ -5626,6 +5789,8 @@ implementation
       list:=TAsmList(arg);
       if (tsym(p).typ=paravarsym) then
        begin
+         if current_procinfo.hasopenarraygroup and grouped_parameter(tparavarsym(p)) then
+           exit;
          needs_inittable:=is_managed_type(tparavarsym(p).vardef);
          case tparavarsym(p).varspez of
            vs_value :
@@ -5761,11 +5926,15 @@ implementation
       highloc,
       localcopyloc : tlocation;
     begin
+      if current_procinfo.hasopenarraygroup and (tsym(p).typ=paravarsym) and
+         grouped_array_candidate(tparavarsym(p)) then
+        exit;
       list:=TAsmList(arg);
       if (tsym(p).typ=paravarsym) and
          (tparavarsym(p).is_used) and
          ((vo_has_local_copy in tparavarsym(p).varoptions) or
-          (not(target_info.system in systems_caller_copy_addr_value_para) and
+          (not(target_info.system in (systems_caller_copy_addr_value_para
+            {$ifdef aarch64}-[system_aarch64_darwin]{$endif})) and
            (is_open_array(tparavarsym(p).vardef) or
             is_array_of_const(tparavarsym(p).vardef)) and
            (tparavarsym(p).varspez=vs_value))) then

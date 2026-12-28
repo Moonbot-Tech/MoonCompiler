@@ -2727,9 +2727,13 @@ implementation
         result:=(varspez=vs_value) and
           (is_managed_type(vardef) or
             (
-              (not (tabstractprocdef(owner.defowner).proccalloption in cdecl_pocalls)) and
               (not paramanager.use_stackalloc) and
-              (is_open_array(vardef) or is_array_of_const(vardef))
+              (is_open_array(vardef) or is_array_of_const(vardef)) and
+              (not (tabstractprocdef(owner.defowner).proccalloption in cdecl_pocalls) or
+               { A Delphi cdecl array with High owns the same heap copy as
+                 the default calling convention. C varargs have no High. }
+               ((target_info.system in [system_x86_64_win64,system_x86_64_linux,system_aarch64_darwin]) and
+                assigned(get_high_value_sym(self))))
             )
           );
       end;

@@ -778,22 +778,84 @@ end;
   Initialize never completed (flag still 0) is not touched at all. The
   flag offset is the value's size aligned up to a flag word - every side
   derives it from the same RTTI. }
-procedure fpc_delphi_finalize_copy(data,typeinfo : pointer); [public,alias:'FPC_DELPHI_FINALIZE_COPY']; compilerproc;
+function DelphiCopyFlag(data,typeinfo:Pointer):PSizeUInt; inline;
   var
-    size : SizeInt;
-    flag : PSizeUInt;
+    size:SizeInt;
   begin
     if PTypeKind(typeinfo)^=tkArray then
       size:=PArrayInfo(aligntoqword(typeinfo+2+PByte(typeinfo)[1]))^.Size
     else
       size:=PRecordInfoInit(RTTIRecordInfoInit(typeinfo))^.Size;
-    flag:=PSizeUInt(data+((size+sizeof(SizeUInt)-1) and not(sizeof(SizeUInt)-1)));
+    Result:=PSizeUInt(data+((size+sizeof(SizeUInt)-1) and not(sizeof(SizeUInt)-1)));
+  end;
+
+procedure fpc_delphi_finalize_copy(data,typeinfo : pointer); [public,alias:'FPC_DELPHI_FINALIZE_COPY']; compilerproc;
+  var
+    flag : PSizeUInt;
+  begin
+    flag:=DelphiCopyFlag(data,typeinfo);
     if flag^<>0 then
       begin
         flag^:=0;
         int_finalize(data,typeinfo);
       end;
   end;
+
+{$if (defined(cpux86_64) and (defined(win64) or defined(linux))) or (defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim))}
+procedure FinalizeOpenElement(Data,Info:Pointer);
+var
+  Ri: PRecordInfoInit;
+begin
+  if PTypeKind(Info)^ in [tkRecord,tkObject] then
+    begin
+      Ri:=RTTIRecordInfoInit(Info);
+      try
+        if Assigned(Ri^.RecordOp) and Assigned(Ri^.RecordOp^.Finalize) then
+          Ri^.RecordOp^.Finalize(Data);
+      finally
+        FinalizeRecordFields(Data,Ri);
+      end;
+    end
+  else
+    int_finalize(Data,Info);
+end;
+
+{ Finish every owned element once. Flatten static arrays as InitializeArray
+  does, so a throwing finalizer cannot strand the rest of a nested array. }
+procedure FinalizeOpenElements(Data,Info:Pointer; Count:SizeInt);
+var
+  I,Stride: SizeInt;
+  Arr: PArrayInfo;
+begin
+  if (Count<=0) or not Assigned(Info) then exit;
+  while PTypeKind(Info)^=tkArray do
+    begin
+      Arr:=aligntoqword(Info+2+PByte(Info)[1]);
+      if Arr^.ElCount=0 then exit;
+      Count:=Count*Arr^.ElCount;
+      Info:=Arr^.ElInfo^;
+    end;
+  if not RTTIManagementAndSize(Info,rotFinalize,Stride,false) then exit;
+  I:=0;
+  try
+    while I<Count do
+      begin
+        FinalizeOpenElement(Data+I*Stride,Info);
+        Inc(I);
+      end;
+  except
+    while I<Count-1 do
+      begin
+        Inc(I);
+        try
+          FinalizeOpenElement(Data+I*Stride,Info);
+        except
+        end;
+      end;
+    raise;
+  end;
+end;
+{$endif}
 
 { Callee-side copy of an open array of records with a Delphi Assign (Copy)
   operator. The helper owns the whole construction: it allocates the raw
@@ -837,7 +899,11 @@ function fpc_delphi_copy_openarray(src,typeinfo : pointer;count : SizeInt;alignm
     except
       try
         if constructed then
+{$if (defined(cpux86_64) and (defined(win64) or defined(linux))) or (defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim))}
+          FinalizeOpenElements(result,typeinfo,count);
+{$else}
           int_FinalizeArray(result,typeinfo,count);
+{$endif}
       finally
         FreeMemAligned(result);
       end;
@@ -845,6 +911,174 @@ function fpc_delphi_copy_openarray(src,typeinfo : pointer;count : SizeInt;alignm
     end;
   end;
 
+
+{$if (defined(cpux86_64) and (defined(win64) or defined(linux))) or (defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim))}
+{ The callee prepares its value parameters before entering the implicit
+  try/finally. For multiple open arrays a later Assign can raise while the
+  preceding copies are already live. The compiler provides a frame-local
+  descriptor array, prefixed by the count and cleanup cursor (hlcgobj.pas).
+  Alignment=0 selects an ordinary copy. Acquire references before
+  constructing the next parameter, whose Assign may change the source. }
+const
+  OpenCallerCopy = -1;
+  OpenReference = -2;
+type
+  POpenCopy = ^TOpenCopy;
+  TOpenCopy = record
+    Data, ElementInfo: Pointer;
+    Last: SizeInt;
+    Stride: SizeUInt;
+    Alignment: SizeInt;
+  end;
+  POpenGroup = ^TOpenGroup;
+  TOpenGroup = record
+    Count, Next: SizeInt;
+    First: TOpenCopy;
+  end;
+
+function CopyManagedOpenArray(Src,Info:Pointer; Count:SizeInt; Alignment:SizeUInt):Pointer;
+  external name 'FPC_DELPHI_COPY_OPENARRAY';
+
+procedure FinishOpenCopy(const Item: TOpenCopy);
+var
+  Flag: PSizeUInt;
+begin
+  if not Assigned(Item.Data) then exit;
+  if Item.Alignment=OpenReference then
+    begin
+      int_finalize(Item.Data,Item.ElementInfo);
+      exit;
+    end;
+  if Item.Alignment=OpenCallerCopy then
+    begin
+      Flag:=DelphiCopyFlag(Item.Data,Item.ElementInfo);
+      if Flag^<>0 then
+        begin
+          Flag^:=0;
+          FinalizeOpenElements(Item.Data,Item.ElementInfo,1);
+        end;
+      exit;
+    end;
+  try
+    FinalizeOpenElements(Item.Data,Item.ElementInfo,Item.Last+1);
+  finally
+    if Item.Alignment<>0 then
+      FreeMemAligned(Item.Data)
+    else
+      FreeMem(Item.Data);
+  end;
+end;
+
+{ Called during unwinding. A second Finalize failure must not hide the
+  original exception or prevent cleanup of the remaining parameters. }
+procedure DiscardOpenCopies(Items:POpenCopy; Count:SizeInt; ReferencesOnly:Boolean);
+var
+  I: SizeInt;
+begin
+  for I:=0 to Count-1 do
+    try
+      if not ReferencesOnly or (Items[I].Alignment=OpenReference) then
+        FinishOpenCopy(Items[I]);
+    except
+    end;
+end;
+
+function CopyOrdinaryOpenArray(const Item:TOpenCopy):Pointer;
+var
+  Count,Owned: SizeInt;
+  Bytes: SizeUInt;
+begin
+  if (Item.Stride<>0) and (SizeUInt(Item.Last)>=High(SizeInt) div Item.Stride) then
+    RunError(203);
+  Count:=Item.Last+1;
+  Bytes:=SizeUInt(Count)*Item.Stride;
+  Result:=GetMem(Bytes);
+  if (Result=nil) and (Bytes<>0) then RunError(203);
+  if Bytes=0 then exit;
+  Owned:=0;
+  try
+    if dynarray_copy_may_raise(Item.ElementInfo) then
+      begin
+        dynarray_copy_managed(Item.Data,Result,Item.ElementInfo,Count,Item.Stride,Owned);
+        dynarray_finish_copy(Result,Item.ElementInfo,Count,Owned);
+      end
+    else
+      begin
+        Move(Item.Data^,Result^,Bytes);
+        if Assigned(Item.ElementInfo) then
+          int_AddRefArray(Result,Item.ElementInfo,Count);
+      end;
+  except
+    try
+      FinalizeOpenElements(Result,Item.ElementInfo,Owned);
+    finally
+      FreeMem(Result);
+    end;
+    raise;
+  end;
+end;
+
+procedure fpc_copy_openarray_group(Group:Pointer); [public,alias:'FPC_COPY_OPENARRAY_GROUP']; compilerproc;
+var
+  Items,Item: POpenCopy;
+  Made,I: SizeInt;
+begin
+  Items:=@POpenGroup(Group)^.First;
+  Made:=0;
+  POpenGroup(Group)^.Next:=0;
+  try
+    { Capture all incoming pointer values before any array Assign can
+      release the original source, regardless of declaration order. }
+    for I:=0 to POpenGroup(Group)^.Count-1 do
+      begin
+        if Items[I].Alignment=OpenReference then
+          int_addref(Items[I].Data,Items[I].ElementInfo);
+        Inc(Made);
+      end;
+  except
+    DiscardOpenCopies(Items,Made,True);
+    raise;
+  end;
+  Made:=0;
+  try
+    while Made<POpenGroup(Group)^.Count do
+      begin
+        Item:=Items+Made;
+        if Item^.Alignment>=0 then
+          begin
+            if Item^.Last<0 then
+              Item^.Data:=nil
+            else if Item^.Alignment<>0 then
+              Item^.Data:=CopyManagedOpenArray(Item^.Data,Item^.ElementInfo,Item^.Last+1,Item^.Alignment)
+            else
+              Item^.Data:=CopyOrdinaryOpenArray(Item^);
+          end;
+        Inc(Made);
+      end;
+  except
+    DiscardOpenCopies(Items,Made,False);
+    DiscardOpenCopies(Items+Made,POpenGroup(Group)^.Count-Made,True);
+    raise;
+  end;
+end;
+
+procedure fpc_release_openarray_group(Group:Pointer); [public,alias:'FPC_RELEASE_OPENARRAY_GROUP']; compilerproc;
+var
+  Item: POpenCopy;
+begin
+  with POpenGroup(Group)^ do
+    begin
+      Item:=POpenCopy(@First)+Next;
+      Inc(Next);
+      try
+        FinishOpenCopy(Item^);
+      except
+        DiscardOpenCopies(Item+1,Count-Next,False);
+        raise;
+      end;
+    end;
+end;
+{$endif}
 
 { Successful fpc_delphi_copy_openarray calls transfer an explicitly aligned
   carrier to the callee.  Keep its release paired with the allocator above;
@@ -862,7 +1096,11 @@ procedure fpc_delphi_free_openarray(data : pointer); [public,alias:'FPC_DELPHI_F
 procedure fpc_delphi_finalize_free_openarray(data,typeinfo : pointer;count : SizeInt); [public,alias:'FPC_DELPHI_FINALIZE_FREE_OPENARRAY']; compilerproc;
   begin
     try
+{$if (defined(cpux86_64) and (defined(win64) or defined(linux))) or (defined(cpuaarch64) and defined(darwin) and not defined(ios) and not defined(iphonesim))}
+      FinalizeOpenElements(data,typeinfo,count);
+{$else}
       int_FinalizeArray(data,typeinfo,count);
+{$endif}
     finally
       FreeMemAligned(data);
     end;
