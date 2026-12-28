@@ -100,7 +100,7 @@ unit tgobj;
           procedure gethltemp(list: TAsmList; def: tdef; forcesize: asizeint; temptype: ttemptype; out ref: treference); virtual;
           procedure gethltempmanaged(list: TAsmList; def: tdef; temptype: ttemptype; out ref: treference); virtual;
           procedure gettemp(list: TAsmList; size: asizeint; alignment: shortint; temptype: ttemptype; out ref : treference);
-          procedure gettempmanaged(list: TAsmList; def:tdef;temptype:ttemptype;out ref : treference);
+          procedure gettempmanaged(list: TAsmList; def:tdef;temptype:ttemptype;out ref : treference; alignment: shortint=0);
           procedure ungettemp(list: TAsmList; const ref : treference); virtual;
 
           function sizeoftemp(list: TAsmList; const ref: treference): asizeint;
@@ -602,9 +602,10 @@ implementation
       end;
 
 
-    procedure ttgobj.gettempmanaged(list: TAsmList; def:tdef;temptype:ttemptype;out ref : treference);
+    procedure ttgobj.gettempmanaged(list: TAsmList; def:tdef;temptype:ttemptype;out ref : treference; alignment: shortint);
       begin
-        gettempinternal(list,def.size,def.alignment,temptype,def,true,ref);
+        if alignment=0 then alignment:=def.alignment;
+        gettempinternal(list,def.size,alignment,temptype,def,true,ref);
       end;
 
 

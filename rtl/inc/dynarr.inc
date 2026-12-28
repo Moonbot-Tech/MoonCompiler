@@ -152,13 +152,7 @@ procedure fpc_dynarray_clear(var p : pointer;ti : pointer); [Public,Alias:'FPC_D
     if not assigned(pv) then
       exit;
     p:=nil;
-    if ({$ifdef FPC_REF_ACQUIRE}AcquireRef{$endif}(pv[-1].refcount)=1) or (pv[-1].refcount>0) and
-{$ifdef VER3_2}
-      declocked(pv[-1].refcount)
-{$else}
-      (AtomicDecrement(pv[-1].refcount)=0)
-{$endif}
-      then
+    if {$i dynarrlast.inc} then
       begin
         ti:=pdynarraytypedata(aligntoqword(ti+2+PByte(ti)[1]))^.elType;
         if assigned(ti) then

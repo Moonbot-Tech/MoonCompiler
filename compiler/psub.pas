@@ -154,7 +154,7 @@ implementation
        globtype,tokens,verbose,comphook,constexp,
        systems,cpubase,aasmbase,aasmtai,aasmcfi,
 {$ifdef x86_64}
-       aasmcpu,cgutils,
+       aasmcpu,cgutils,nx64flw,
 {$endif}
        { symtable }
        symconst,symbase,symsym,symtype,symtable,defutil,defcmp,procdefutil,symcreat,
@@ -1354,6 +1354,96 @@ implementation
       end;
 
 
+    { Discover copies after inlining, including copies in outlined Win64
+      finally bodies. A handler may only retire copies made inside its try.
+      A guard belonging to a still active outer call must remain armed. }
+    function collect_guard(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        sym: tsym;
+      begin
+        result:=fen_false;
+        {$ifdef x86_64}
+        if (n.nodetype=tryfinallyn) and (target_info.system in systems_x86_64_seh) then
+          foreachnodestatic(tx64tryfinallynode(n).finalizepi.code,@psub.collect_guard,arg);
+        {$endif}
+        if n.nodetype=tempcreaten then
+          begin
+            sym:=ttempcreatenode(n).tempinfo^.copyguard;
+            if assigned(sym) then
+              begin
+                ttempcreatenode(n).includetempflag(ti_handler_copy);
+                tfplist(arg).add(sym);
+              end;
+          end;
+      end;
+
+    function guard_handlers(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        guards: tfplist;
+        handler: tnode;
+
+        procedure prepend(var body: tnode);
+          var
+            statements: tstatementnode;
+            cleanup: tnode;
+            sym: tlocalvarsym;
+            order: tfphashobjectlist;
+            i: longint;
+          begin
+            cleanup:=internalstatements(statements);
+            { Match the implicit finalizer's reverse declaration order. }
+            order:=tsym(guards[0]).owner.symlist;
+            for i:=order.count-1 downto 0 do
+              begin
+                if guards.indexof(order[i])<0 then
+                  continue;
+                sym:=tlocalvarsym(order[i]);
+                addstatement(statements,cifnode.create(
+                  caddnode.create(unequaln,csubscriptnode.create(
+                    tfieldvarsym(search_struct_member(trecorddef(sym.vardef),'FLAG')),
+                    cloadnode.create(sym,sym.owner)),cnilnode.create),
+                  cnodeutils.finalize_data_node(cloadnode.create(sym,sym.owner)),nil));
+              end;
+            if assigned(body) then
+              addstatement(statements,body);
+            firstpass(cleanup);
+            body:=cleanup;
+          end;
+
+      begin
+        result:=fen_false;
+        if not (n.nodetype in [tryexceptn,tryfinallyn]) then
+          exit;
+        guards:=tfplist.create;
+        foreachnodestatic(tbinarynode(n).left,@collect_guard,guards);
+        if guards.count>0 then
+          if n.nodetype=tryexceptn then
+            begin
+              handler:=ttryexceptnode(n).right;
+              while assigned(handler) do
+                begin
+                  prepend(tonnode(handler).right);
+                  handler:=tonnode(handler).left;
+                end;
+              if assigned(ttryexceptnode(n).t1) then
+                prepend(ttryexceptnode(n).t1);
+            end
+          else
+            begin
+              {$ifdef x86_64}
+              if target_info.system in systems_x86_64_seh then
+                begin
+                  tx64tryfinallynode(n).finalizepi.allocate_push_parasize(32);
+                  include(tx64tryfinallynode(n).finalizepi.flags,pi_do_call);
+                  prepend(tx64tryfinallynode(n).finalizepi.code)
+                end
+              else
+              {$endif}
+                prepend(ttryfinallynode(n).right);
+            end;
+        guards.free;
+      end;
+
     procedure tcgprocinfo.TransformNodeTree;
       var
         i : integer;
@@ -1398,6 +1488,8 @@ implementation
       begin
        { inlining is a heuristics, so we do this very early }
        do_optinline(code,updated);
+       if assigned(copyguardst) or (procdef.proctypeoption=potype_exceptfilter) then
+         foreachnodestatic(code,@guard_handlers,nil);
 
        { The post-inline simplifier can remove every explicit exception region
          after a formerly called routine has become proven non-throwing scalar

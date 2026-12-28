@@ -273,13 +273,15 @@ interface
            its constant initializer would turn a checked operation back into
            a source-like constant expression and change a run-time exception
            into a compile-time diagnostic }
-         ti_no_constprop
+         ti_no_constprop,
+         { An exception handler needs the copy before the next statement. }
+         ti_handler_copy
          );
        ttempinfoflags = set of ttempinfoflag;
 
      const
        tempinfostoreflags = [ti_may_be_in_reg,ti_addr_taken,ti_reference,ti_readonly,ti_no_final_regsync,ti_nofini,ti_const,
-         ti_no_constprop];
+         ti_no_constprop,ti_handler_copy];
 
      type
        { to allow access to the location by temp references even after the temp has }
@@ -301,6 +303,7 @@ interface
            is only a raw byte carrier around a managed value.  Zero keeps the
            ordinary typedef-derived alignment. }
          storagealignment           : shortint;
+         copyguard                  : tsym;
          owner                      : ttempcreatenode;
          withnode                   : tnode;
          location                   : tlocation;
@@ -1637,6 +1640,7 @@ implementation
         n.tempinfo^.typedef := tempinfo^.typedef;
         n.tempinfo^.temptype := tempinfo^.temptype;
         n.tempinfo^.storagealignment := tempinfo^.storagealignment;
+        n.tempinfo^.copyguard := tempinfo^.copyguard;
         n.tempflags := tempflags * tempinfostoreflags;
 
         { when the tempinfo has already a hookoncopy then it is not

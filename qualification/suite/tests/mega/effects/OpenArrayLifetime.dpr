@@ -84,7 +84,12 @@ begin
     Halt(20);
   end;
   If AssignAt>0 then begin
-    If (Caught<>'assign') or (Entered<>0) or (Calls<>AssignAt) then Halt(21);
+    If (Entered<>0) or (Calls<>AssignAt) then Halt(21);
+    // The current array owns its cleanup. On the first assignment of the
+    // next array no owned elements can throw until the group rolls back.
+    If (FinalAt>0) and (AssignAt<>4) then begin
+      If Caught<>'finalize' then Halt(30);
+    end else If Caught<>'assign' then Halt(31);
   end else begin
     If (Entered<>1) or (Calls<>6) then Halt(22);
     If BodyFails then begin
@@ -104,6 +109,7 @@ begin
   end;
   for I:=1 to 2 do Text[I]:='text'+IntToStr(I);
   for I:=0 to 6 do Run(I,0,False);
+  for I:=2 to 6 do Run(I,1,False);
   Run(0,0,True);
   for I:=1 to 6 do Run(0,I,False);
   FailAt:=0;

@@ -131,14 +131,9 @@ begin
                        Bit(Wrapped[I].Items[3].Name,4)) shl (3*I));
 end;
 
-procedure Run(Shape,N,Stage,At:Integer);
-const
-  { In a failed pair the tag and the finalizing item's string survive.
-    Throwing at the first element also skips the second item entirely. }
-  Lost: array[1..4] of Integer = (7,5,56,40);
+procedure Run(Shape,N,Stage,At:Integer; CleanupFails:Boolean=False);
 var
-  Caught: UnicodeString;
-  KnownLoss: Boolean;
+  Caught,Expected: UnicodeString;
   Retained: Integer;
 begin
   Made:=0;
@@ -155,6 +150,17 @@ begin
     2: AssignAt:=At;
     4: FinalAt:=At;
   end;
+  case Stage of
+    0: Expected:='';
+    1: Expected:='initialize';
+    2: Expected:='assign';
+    3: Expected:='body';
+    4: Expected:='finalize';
+  end;
+  If CleanupFails then begin
+    FinalAt:=1;
+    If Stage=2 then Expected:='finalize';
+  end;
   Caught:='';
   If Shape=4 then begin
     OwnStrings(Wrapped[0]);
@@ -170,15 +176,9 @@ begin
   Inc(Runs);
   Retained:=0;
   If Shape=4 then Retained:=RetainedMask;
-  KnownLoss:=(Shape=4) and (Stage=4) and (Made=4) and (Calls=4) and
-             (Cleaned=4-Ord(Odd(At))) and (not Odd(At) or Live[At+1]) and
-             (Retained=Lost[At]) and (ParamCount=0);
-  If KnownLoss then WriteLn('KNOWN nested finalize ',At,' retained=',Retained);
-  If (((Made<>Cleaned) or (Retained<>0)) and not KnownLoss) or (Entered<>Ord(not (Stage in [1,2]))) or
+  If (Made<>Cleaned) or (Retained<>0) or (Entered<>Ord(not (Stage in [1,2]))) or
      ((Stage in [0,3,4]) and ((Made<>N) or (Calls<>N))) or
-     ((Stage=0) and (Caught<>'')) or
-     ((Stage=1) and (Caught<>'initialize')) or ((Stage=2) and (Caught<>'assign')) or
-     ((Stage=3) and (Caught<>'body')) or ((Stage=4) and (Caught<>'finalize')) or
+     (Caught<>Expected) or
      (Src[1].Name<>'a') or (Pairs[0][2].Value<>11) or
      ((Shape=4) and (Wrapped[0].Items[2].Name<>'a')) then begin
     WriteLn('shape=',Shape,' stage=',Stage,' pos=',At,' made=',Made,' cleaned=',Cleaned,
@@ -197,18 +197,14 @@ begin
   Pairs[0][2].Name:='a';
   Pairs[0][2].Value:=11;
   Wrapped[0].Items[2].Value:=11;
-  If (ParamCount=1) and (ParamStr(1)='nested-finalize') then begin
-    for At:=1 to Counts[4] do Run(4,Counts[4],4,At);
-    If Errors<>0 then Halt(1);
-    WriteLn('NESTED_FINALIZE_PASS');
-    Exit;
-  end;
   for Shape:=0 to High(Counts) do begin
     N:=Counts[Shape];
     Run(Shape,N,0,0);
     Run(Shape,N,3,0);
     for Stage in [1,2,4] do
       for At:=1 to N do Run(Shape,N,Stage,At);
+    for Stage in [1,2] do
+      for At:=2 to N do Run(Shape,N,Stage,At,True);
   end;
   If Errors<>0 then Halt(1);
   WriteLn('ARRAY_EFFECTS_PASS ',Runs);

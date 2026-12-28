@@ -89,10 +89,8 @@ begin
   Inspect(False,False,False);
   Inspect(True,True,False);
   Inspect(True,False,True);
-  If ParamStr(1)<>'controls' then begin
-    Inspect(False,True,False);
-    Inspect(False,False,True);
-  end;
+  Inspect(False,True,False);
+  Inspect(False,False,True);
   If Errors<>0 then Halt(1);
   WriteLn('COPY_RETRY_PASS');
 end.

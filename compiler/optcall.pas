@@ -38,7 +38,7 @@ unit optcall;
     uses
       cutils,cclasses,
       globtype,
-      verbose,globals,
+      verbose,globals,systems,
       defutil,defcmp,
       symconst,symtype,symdef,symsym,
       parabase,paramgr,
@@ -371,7 +371,12 @@ unit optcall;
         addstatement(framestatement,body);
         if assigned(callnode.inlinemanagedcleanupblock) then
           begin
-            frameblock:=ctryfinallynode.create_implicit(frameblock,callnode.inlinemanagedcleanupblock);
+            { Only the procedure epilogue can use Win64's single deferred
+              finalizer. Emit inline cleanup while the parent slots are live. }
+            if target_info.system in systems_x86_64_seh then
+              frameblock:=ctryfinallynode.create(frameblock,callnode.inlinemanagedcleanupblock)
+            else
+              frameblock:=ctryfinallynode.create_implicit(frameblock,callnode.inlinemanagedcleanupblock);
             callnode.inlinemanagedcleanupblock:=nil;
             { the frame costs the caller its DFA passes - the same price a
               hand-written try..finally pays; when the post-inline

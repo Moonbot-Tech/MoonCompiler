@@ -811,6 +811,16 @@ implementation
       end;
 
 
+    { Inline construction can fail before its implicit finally enters the
+      body. The RTL must then preserve the original construction exception. }
+    function inline_copy_initial_state: longint; inline;
+      begin
+        if target_info.system in [system_x86_64_win64,system_x86_64_linux,system_aarch64_darwin] then
+          result:=2
+        else
+          result:=1;
+      end;
+
     { PSizeUInt(@copy[flag_offset])^ := avalue }
     function delphi_copy_flag_store(copytemp: ttempcreatenode; def: tdef; avalue: longint): tnode;
       begin
@@ -857,19 +867,39 @@ implementation
     procedure delphi_copy_arm_guard(var stat: tstatementnode; copytemp: ttempcreatenode; def: tdef; out guardsym: tlocalvarsym);
       var
         guarddef: tdef;
+        frame: tprocinfo;
       begin
         guarddef:=search_system_type('TDELPHICOPYGUARD').typedef;
+        { The enclosing function owns the stack even when a Win64 finally
+          was outlined. Module entry points manage block locals separately. }
+        frame:=current_procinfo;
+        while frame.procdef.proctypeoption=potype_exceptfilter do
+          frame:=frame.parent;
+        if not assigned(frame.copyguardst) then
+          begin
+            frame.copyguardst:=frame.procdef.localst;
+            if frame.procdef.proctypeoption in [potype_proginit,potype_unitinit,potype_unitfinalize] then
+              begin
+                frame.copyguardst:=tblocksymtable.create(frame.procdef.localst);
+                frame.copyguardst.symtablelevel:=frame.procdef.parast.symtablelevel;
+                frame.copyguardst.defowner:=frame.procdef;
+                if not assigned(frame.procdef.blocklocalsymtables) then
+                  frame.procdef.blocklocalsymtables:=tfpobjectlist.create(true);
+                frame.procdef.blocklocalsymtables.add(frame.copyguardst);
+              end;
+          end;
         inc(dcguardcounter);
         guardsym:=clocalvarsym.create('$dcguard'+tostr(dcguardcounter),vs_value,guarddef,[]);
         include(guardsym.symoptions,sp_internal);
-        current_procinfo.procdef.localst.insertsym(guardsym);
+        frame.copyguardst.insertsym(guardsym);
+        copytemp.tempinfo^.copyguard:=guardsym;
         { a managed local born after the parse-time finalize scan: request
           the implicit finally frame ourselves, exactly like a managed
           tempcreate does in pass_1 - the frame is built later in the same
           code generation pass and would otherwise trip the needs/has
           invariant (IE 200405231) in a caller without own managed locals }
-        include(current_procinfo.flags,pi_needs_implicit_finally);
-        include(current_procinfo.flags,pi_do_call);
+        include(frame.flags,pi_needs_implicit_finally);
+        include(frame.flags,pi_do_call);
         addstatement(stat,cassignmentnode.create(
           delphi_copy_guard_field(guardsym,'DATA'),
           ctypeconvnode.create_internal(
@@ -6398,7 +6428,7 @@ implementation
                   cnodeutils.initialize_data_node(
                     delphi_copy_data_view(tempnode,tabstractvarsym(p).vardef),false));
                 addstatement(inlineconstructionstatement,
-                  delphi_copy_flag_store(tempnode,tabstractvarsym(p).vardef,1));
+                  delphi_copy_flag_store(tempnode,tabstractvarsym(p).vardef,inline_copy_initial_state));
                 delphi_copy_arm_guard(inlineconstructionstatement,tempnode,
                   tabstractvarsym(p).vardef,localguard);
                 delphi_copy_disarm_guard(inlinecleanupstatement,localguard);
@@ -7265,7 +7295,7 @@ implementation
         n: tnode;
         complexpara,
         pushconstaddr,
-        materializecopy: boolean;
+        materializecopy,guardedcopy,initmayraise,earlierinitmayraise: boolean;
         blocksts: tfpobjectlist;
         localtempsctx: tinlinelocaltempsctx;
         managedcleanupstatement: tstatementnode;
@@ -7280,6 +7310,7 @@ implementation
         delphitemps:=nil;
         delphidefs:=nil;
         delphiassigns:=nil;
+        earlierinitmayraise:=false;
         { parameters }
         para := tcallparanode(left);
         while assigned(para) do
@@ -7316,8 +7347,15 @@ implementation
                   death (the original doinlining guard's motive).  The init/
                   assign/finalize nodes are type-agnostic, so only this
                   entry condition widens }
+                { A user initializer is observable even for a read-only
+                  argument. Do not replace a value copy with the source. }
+                initmayraise:=(para.parasym.varspez=vs_value) and (inline_copy_initial_state=2) and
+                  has_non_trivial_value_init(para.parasym.vardef);
                 materializecopy:=(para.parasym.varspez=vs_value) and
                   is_delphi_assign_record(para.parasym.vardef);
+                guardedcopy:=materializecopy or initmayraise;
+                if initmayraise and (para.parasym.refs>0) then
+                  materializecopy:=true;
                 if not materializecopy and
                    (para.parasym.varspez=vs_value) and
                    is_managed_type(para.parasym.vardef) and
@@ -7328,7 +7366,7 @@ implementation
                   end;
                 if materializecopy then
                   begin
-                    if is_delphi_assign_record(para.parasym.vardef) then
+                    if guardedcopy then
                       temparraydef:=carraydef.getreusable(u8inttype,
                         delphi_copy_flag_offset(para.parasym.vardef)+sizeof(pint))
                     else
@@ -7340,20 +7378,26 @@ implementation
                       finally must find a defined flag even when an earlier
                       construction step raised before this copy was built }
                     addstatement(inlineinitstatement,delphitemp);
-                    if is_delphi_assign_record(para.parasym.vardef) then
+                    if guardedcopy then
                       addstatement(inlineinitstatement,
                         delphi_copy_flag_store(delphitemp,para.parasym.vardef,0));
-                    addstatement(inlineconstructionstatement,
-                      cnodeutils.initialize_data_node(
-                        delphi_copy_data_view(delphitemp,para.parasym.vardef),false));
+                    { Plain managed slots have unconditional cleanup. Zero
+                      them before any earlier initializer can interrupt setup. }
+                    n:=cnodeutils.initialize_data_node(
+                      delphi_copy_data_view(delphitemp,para.parasym.vardef),false);
+                    if earlierinitmayraise and not guardedcopy then
+                      addstatement(inlineinitstatement,n)
+                    else
+                      addstatement(inlineconstructionstatement,n);
+                    earlierinitmayraise:=earlierinitmayraise or initmayraise;
                     { built: a raise from a later copy's Init/Assign reaches
                       the frame's finally (and, past the inline frame, the
                       caller's guard funclet); the flag makes the copy
                       reachable by exactly one finalizer (C-003) }
-                    if is_delphi_assign_record(para.parasym.vardef) then
+                    if guardedcopy then
                       begin
                         addstatement(inlineconstructionstatement,
-                          delphi_copy_flag_store(delphitemp,para.parasym.vardef,1));
+                          delphi_copy_flag_store(delphitemp,para.parasym.vardef,inline_copy_initial_state));
                         delphi_copy_arm_guard(inlineconstructionstatement,delphitemp,
                           para.parasym.vardef,delphiguard);
                         delphi_copy_disarm_guard(inlinecleanupstatement,delphiguard);
@@ -7448,8 +7492,6 @@ implementation
             else
               addstatement(inlinecleanupstatement,
                 ctempdeletenode.create(ttempcreatenode(localtempsctx.temps[blk_i])));
-          localtempsctx.temps.free;
-          localtempsctx.defs.free;
           localtempsctx.usedsyms.free;
           end;
         { the frame's Assign phase: every copy and local is initialized by
@@ -7460,6 +7502,17 @@ implementation
             for blk_i:=0 to delphiassigns.count-1 do
               addstatement(inlineconstructionstatement,tnode(delphiassigns[blk_i]));
             delphiassigns.free;
+          end;
+        { Publish readiness only after the last Initialize and Assign. }
+        if localcount>0 then
+          begin
+            if inline_copy_initial_state=2 then
+              for blk_i:=0 to localtempsctx.temps.count-1 do
+                if assigned(localtempsctx.defs[blk_i]) then
+                  addstatement(inlineconstructionstatement,delphi_copy_flag_store(
+                    ttempcreatenode(localtempsctx.temps[blk_i]),tdef(localtempsctx.defs[blk_i]),1));
+            localtempsctx.temps.free;
+            localtempsctx.defs.free;
           end;
         { the copies of Delphi-assign parameters die after the callee's
           locals (the callee's epilogue finalizes parameters after the body's
@@ -7475,10 +7528,14 @@ implementation
               measured DCC64 epilogue order. A flagged copy goes through
               the flag-clearing helper, so the guard slot skips it }
             for blk_i:=0 to delphitemps.count-1 do
-              if is_delphi_assign_record(tdef(delphidefs[blk_i])) then
-                addstatement(managedcleanupstatement,
-                  delphi_copy_finalize_node(
-                    ttempcreatenode(delphitemps[blk_i]),tdef(delphidefs[blk_i])))
+              if assigned(ttempcreatenode(delphitemps[blk_i]).tempinfo^.copyguard) then
+                begin
+                  if inline_copy_initial_state=2 then
+                    addstatement(inlineconstructionstatement,delphi_copy_flag_store(
+                      ttempcreatenode(delphitemps[blk_i]),tdef(delphidefs[blk_i]),1));
+                  addstatement(managedcleanupstatement,delphi_copy_finalize_node(
+                    ttempcreatenode(delphitemps[blk_i]),tdef(delphidefs[blk_i])));
+                end
               else
                 addstatement(managedcleanupstatement,
                   cnodeutils.finalize_data_node(
