@@ -7002,10 +7002,10 @@ implementation
      function tinlinenode.first_atomic: tnode;
        var
          name : string;
-         n,n2,cmpn,succn,valn : tnode;
+         arg,succn,helper,adjusted : tnode;
          c : sizeint;
-         stmt : tstatementnode;
-         tmp,tmp2: ttempcreatenode;
+         stmt,save : tstatementnode;
+         operand,oldvalue,successref: ttempcreatenode;
        begin
          { by default we redirect to the corresponding compilerprocs }
          name:='fpc_atomic_';
@@ -7050,67 +7050,77 @@ implementation
          c:=reverseparameters(tcallparanode(left));
 
          succn:=nil;
-         cmpn:=nil;
-         valn:=nil;
-
          if (inlinenumber=in_atomic_cmp_xchg) and (c=4) then
            begin
-             { don't pass along the Succeeded parameter }
+             { Succeeded is written after the helper has returned. }
              succn:=tcallparanode(left).left;
-             n:=tcallparanode(left).right;
+             arg:=tcallparanode(left).right;
              tcallparanode(left).left:=nil;
              tcallparanode(left).right:=nil;
              left.free;
-             left:=tcallparanode(n);
-             { get a copy of the Comparand parameter }
-             cmpn:=tcallparanode(left).left.getcopy;
-           end
-         else if ((inlinenumber=in_atomic_inc) or (inlinenumber=in_atomic_dec)) and (c=2) then
-           begin
-             valn:=tcallparanode(left).left.getcopy;
+             left:=arg;
            end;
 
-         result:=ctypeconvnode.create_internal(ccallnode.createintern(name,left),resultdef);
+         if not assigned(succn) and
+            not (((inlinenumber=in_atomic_inc) or (inlinenumber=in_atomic_dec)) and (c=2)) then
+           begin
+             result:=ctypeconvnode.create_internal(ccallnode.createintern(name,left),resultdef);
+             left:=nil;
+             exit;
+           end;
 
+         { The helpers return the old value. Save the delta or comparand
+           at its argument position: it may alias Target or itself be atomic. }
+         result:=internalstatements(stmt);
+         successref:=nil;
+         if assigned(succn) and
+            not ((succn.nodetype=loadn) and not assigned(tloadnode(succn).left)) then
+           begin
+             { Bind the output lvalue before updating Target. Its index may
+               depend on Target or raise while evaluating the address. }
+             make_not_regable(succn,[ra_addr_regable,ra_addr_taken]);
+             successref:=ctempcreatenode.create_reference(succn.resultdef,succn.resultdef.size,
+               tt_persistent,false,succn,false);
+             addstatement(stmt,successref);
+             addstatement(stmt,ctemprefnode.create(successref));
+             succn:=ctemprefnode.create(successref);
+           end;
+         arg:=tcallparanode(left).left;
+         operand:=ctempcreatenode.create(arg.resultdef,arg.resultdef.size,tt_persistent,true);
+         addstatement(stmt,operand);
+         tcallparanode(left).left:=internalstatements(save);
+         addstatement(save,cassignmentnode.create(ctemprefnode.create(operand),arg));
+         addstatement(save,ctemprefnode.create(operand));
+
+         oldvalue:=ctempcreatenode.create(resultdef,resultdef.size,tt_persistent,true);
+         addstatement(stmt,oldvalue);
+         helper:=ctypeconvnode.create_internal(ccallnode.createintern(name,left),resultdef);
          left:=nil;
+         addstatement(stmt,cassignmentnode.create(ctemprefnode.create(oldvalue),helper));
 
+         arg:=ctemprefnode.create(operand);
          if assigned(succn) then
            begin
-             { we need to execute the intrinsic and then we check whether the
-               returned result, namely the original value, is equal to the
-               comparand which means that the Succeeded parameter needs to be
-               True (otherwise it needs to be False). }
-             n:=internalstatements(stmt);
-             tmp:=ctempcreatenode.create(resultdef,resultdef.size,tt_persistent,true);
-             addstatement(stmt,tmp);
-             addstatement(stmt,cassignmentnode.create(ctemprefnode.create(tmp),result));
-             cmpn:=cmpn.getcopy;
-             inserttypeconv_internal(cmpn,resultdef);
-             addstatement(stmt,
-               cassignmentnode.create(succn,
-                 caddnode.create(equaln,cmpn,
-                   ctemprefnode.create(tmp))));
-             addstatement(stmt,ctempdeletenode.create_normal_temp(tmp));
-             addstatement(stmt,ctemprefnode.create(tmp));
-             result:=n;
+             inserttypeconv_internal(arg,resultdef);
+             addstatement(stmt,cassignmentnode.create(succn,caddnode.create(equaln,arg,ctemprefnode.create(oldvalue))));
+             if assigned(successref) then
+               addstatement(stmt,ctempdeletenode.create(successref));
            end
-         else if ((inlinenumber=in_atomic_dec) or (inlinenumber=in_atomic_inc)) and (c=2) then
+         else
            begin
-             { the helpers return the original value, due to ease of implementation with the
-               existing Interlocked* implementations, but the intrinsics need to return the
-               resulting value so we add/sub the Value to/from the result }
-             n:=internalstatements(stmt);
-             tmp:=ctempcreatenode.create(resultdef,resultdef.size,tt_persistent,true);
-             addstatement(stmt,tmp);
              if inlinenumber=in_atomic_inc then
-               n2:=caddnode.create(addn,result,valn)
+               adjusted:=caddnode.create(addn,ctemprefnode.create(oldvalue),arg)
              else
-               n2:=caddnode.create(subn,result,valn);
-             addstatement(stmt,cassignmentnode.create(ctemprefnode.create(tmp),n2));
-             addstatement(stmt,ctempdeletenode.create_normal_temp(tmp));
-             addstatement(stmt,ctemprefnode.create(tmp));
-             result:=n;
+               adjusted:=caddnode.create(subn,ctemprefnode.create(oldvalue),arg);
+             { The atomic helper already committed the wrapped result. Do
+               not raise a second range/overflow error when reconstructing it. }
+             exclude(adjusted.localswitches,cs_check_overflow);
+             adjusted:=ctypeconvnode.create_internal(adjusted,resultdef);
+             addstatement(stmt,cassignmentnode.create(ctemprefnode.create(oldvalue),adjusted));
            end;
+         addstatement(stmt,ctempdeletenode.create(operand));
+         addstatement(stmt,ctempdeletenode.create_normal_temp(oldvalue));
+         addstatement(stmt,ctemprefnode.create(oldvalue));
        end;
 
 
