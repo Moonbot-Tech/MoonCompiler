@@ -1,0 +1,30 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libobjc.A.dylib'
+compatibility-version: 1
+current-version: 1
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_OBJC_CLASS_$_NSObject', '_OBJC_CLASS_$_Protocol', '_OBJC_METACLASS_$_NSObject',
+               '_OBJC_METACLASS_$_Protocol', '__objc_empty_cache', '_class_addIvar',
+               '_class_addMethod', '_class_addProtocol', '_class_conformsToProtocol',
+               '_class_copyIvarList', '_class_copyMethodList', '_class_copyProtocolList',
+               '_class_createInstance', '_class_getClassMethod', '_class_getClassVariable',
+               '_class_getInstanceMethod', '_class_getInstanceSize', '_class_getInstanceVariable',
+               '_class_getMethodImplementation', '_class_getName', '_class_getSuperclass',
+               '_class_getVersion', '_class_isMetaClass', '_class_respondsToSelector',
+               '_class_setVersion', '_ivar_getName', '_ivar_getOffset', '_ivar_getTypeEncoding',
+               '_method_copyArgumentType', '_method_copyReturnType', '_method_getImplementation',
+               '_method_getName', '_method_getNumberOfArguments', '_method_getReturnType',
+               '_method_getTypeEncoding', '_method_setImplementation', '_objc_allocateClassPair',
+               '_objc_copyProtocolList', '_objc_disposeClassPair', '_objc_duplicateClass',
+               '_objc_enumerationMutation', '_objc_getClass', '_objc_getClassList',
+               '_objc_getMetaClass', '_objc_getProtocol', '_objc_lookUpClass', '_objc_msgSend',
+               '_objc_msgSendSuper', '_objc_msgSendSuper2', '_objc_registerClassPair',
+               '_objc_setEnumerationMutationHandler', '_object_copy', '_object_dispose',
+               '_object_getClass', '_object_getClassName', '_object_getIndexedIvars',
+               '_object_getInstanceVariable', '_object_getIvar', '_object_setClass',
+               '_object_setInstanceVariable', '_object_setIvar', '_sel_getName', '_sel_getUid',
+               '_sel_isEqual', '_sel_registerName' ]
+...

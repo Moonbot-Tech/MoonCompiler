@@ -403,26 +403,26 @@ implementation
         HPath:=TCmdStrListItem(current_module.locallibrarysearchpath.First);
         while assigned(HPath) do
          begin
-           result:=result+' '+maybequoted('-L'+HPath.Str);
+           result:=result+' '+maybequoted('-L'+TargetFixFileName(HPath.Str));
            HPath:=TCmdStrListItem(HPath.Next);
          end;
         HPath:=TCmdStrListItem(LibrarySearchPath.First);
         while assigned(HPath) do
          begin
-           result:=result+' '+maybequoted('-L'+HPath.Str);
+           result:=result+' '+maybequoted('-L'+TargetFixFileName(HPath.Str));
            HPath:=TCmdStrListItem(HPath.Next);
          end;
 
         HPath:=TCmdStrListItem(current_module.localframeworksearchpath.First);
         while assigned(HPath) do
          begin
-           result:=result+' '+maybequoted('-F'+HPath.Str);
+           result:=result+' '+maybequoted('-F'+TargetFixFileName(HPath.Str));
            HPath:=TCmdStrListItem(HPath.Next);
          end;
         HPath:=TCmdStrListItem(FrameworkSearchPath.First);
         while assigned(HPath) do
          begin
-           result:=result+' '+maybequoted('-F'+HPath.Str);
+           result:=result+' '+maybequoted('-F'+TargetFixFileName(HPath.Str));
            HPath:=TCmdStrListItem(HPath.Next);
          end;
       end;

@@ -1206,7 +1206,12 @@ begin
     {$endif android}
     {$ifdef windows}
       {$define default_target_set}
+      { Target macros are set before the product config is read. }
+      {$ifdef MOONCOMPILER_DARWIN_CROSS}
+      default_target(system_aarch64_darwin);
+      {$else}
       default_target(system_aarch64_win64);
+      {$endif}
     {$endif}
     {$ifndef default_target_set}
       default_target(system_aarch64_linux);

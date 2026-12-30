@@ -1,0 +1,15 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
+compatibility-version: 150
+current-version: 150
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_CFBundleCopyExecutableURL', '_CFBundleCopyLocalizedString', '_CFBundleGetMainBundle',
+               '_CFRelease', '_CFStringGetCString', '_CFStringGetLength',
+               '_CFURLCopyFileSystemPath', '_CFUUIDGetConstantUUIDWithBytes',
+               '_OBJC_CLASS_$_NSInvocation', '_OBJC_CLASS_$_NSMethodSignature',
+               '_OBJC_METACLASS_$_NSInvocation', '_OBJC_METACLASS_$_NSMethodSignature',
+               '_kCFAllocatorDefault' ]
+...

@@ -107,6 +107,7 @@ toolchain/bin/fpc -B hello.dpr && ./hello
 Run `toolchain/bin/configure-xcode` again after changing Xcode.
 Read [Apple silicon setup and threading](doc/MACOS_ARM64.md) before porting
 code that shares mutable data between threads.
+For a Windows build host see [cross-compiling for Apple silicon](doc/MACOS_ARM64.md#cross-compiling-from-windows).
 
 Win64 PowerShell:
 

@@ -6,6 +6,53 @@ Follow the [installation steps](SETUP.md#ready-made-toolchain-archives). Run
 Xcode installation changes. This updates the SDK path in both configurations.
 The bootstrap compiler and Python are only required for a build from source.
 
+## Cross-compiling from Windows
+
+The standalone preview targets macOS ARM64. Keep its directory separate from
+your Windows SDK. Use an ASCII path. The compiler, assembler, linker and Pascal
+units run or reside locally. Xcode and a connection to a Mac are unnecessary
+on the build host. Run the resulting binaries on Apple silicon to check their
+behaviour, threading and deployment requirements.
+
+From the parent of the extracted directory, use PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force obj
+.\toolchain\bin\fpc.exe -Paarch64 -Tdarwin -dRELEASE -B -FUobj -FEobj hello.dpr
+```
+
+For a library add `-k-install_name -k@rpath/libExample.dylib` with the actual
+library name. Keep the matching MoonORMot checkout beside `toolchain` when
+using MoonORMot or Moon.Diagnostics. Use separate unit directories per target.
+
+### Building the preview SDK
+
+Use Python 3.11+, the installed Win64 SDK with its IDE profile, the matching
+[native ARM64 archive](https://github.com/Moonbot-Tech/MoonCompiler/releases/tag/v2.7.0)
+and [LLVM-MinGW for x64](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215).
+From the source checkout, choose a new output directory.
+
+```powershell
+python scripts/build-win-macos.py --win toolchain `
+  --mac mooncompiler-toolchain-v2.7.0-macos-arm64.tar.gz `
+  --llvm llvm-mingw-20261215-ucrt-x86_64.zip --out dist/mac-cross/toolchain
+python qualification/macos-arm64/win_cross.py dist/mac-cross/toolchain
+```
+
+The build uses the archive's Unicode runtime and packages. For the original
+2.7.0 archive it rebuilds `dl` and its four direct consumers and provides
+private forwarding functions for three legacy BaseUnix imports. New native
+builds use the corrected C declarations directly.
+
+The text stubs describe a subset of libSystem, libiconv, libobjc, Foundation
+and CoreFoundation for the runtime and tested packages. They contain no Apple
+library implementations. Other frameworks and third-party libraries may require
+additional ARM64 link inputs. The check links every listed name on Windows.
+It does not establish availability on every macOS version. The 2.7.0 native
+diagnostics object was built with a macOS 26 deployment target. Validate
+diagnostics on older systems separately. The Windows kit omits native
+`dsymutil`, notarization and distribution signing.
+
 ## Build
 
 Use a new directory on a volume with enough room for two RTL builds and

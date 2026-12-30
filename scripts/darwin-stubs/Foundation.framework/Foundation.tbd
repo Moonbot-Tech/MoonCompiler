@@ -1,0 +1,16 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+compatibility-version: 300
+current-version: 300
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ '_NSAllocateCollectable', '_NSAllocateMemoryPages', '_NSCopyMemoryPages', '_NSCreateZone',
+               '_NSDeallocateMemoryPages', '_NSDefaultMallocZone', '_NSLogPageSize', '_NSPageSize',
+               '_NSRealMemoryAvailable', '_NSReallocateCollectable', '_NSRecycleZone',
+               '_NSRoundDownToMultipleOfPageSize', '_NSRoundUpToMultipleOfPageSize',
+               '_NSSetZoneName', '_NSZoneCalloc', '_NSZoneFree', '_NSZoneFromPointer',
+               '_NSZoneMalloc', '_NSZoneName', '_NSZoneRealloc', '_OBJC_CLASS_$_NSCoder',
+               '_OBJC_CLASS_$_NSString', '_OBJC_METACLASS_$_NSCoder', '_OBJC_METACLASS_$_NSString' ]
+...
