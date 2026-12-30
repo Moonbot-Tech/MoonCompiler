@@ -9,6 +9,7 @@ import subprocess
 
 
 SOURCE = Path(__file__).with_name("conditional_volatile.pas")
+ADDRESS_SOURCE = Path(__file__).with_name("changed_address.pas")
 HEAD = re.compile(r"^P\$CONDITIONAL_VOLATILE_\$\$_(VOLREAD|PLAINREAD|VOLLOCAL|PLAINLOCAL)\$BOOLEAN(?:\$QWORD)?\$\$QWORD:$", re.M)
 
 
@@ -60,7 +61,16 @@ def main():
                       if os.name == "nt" else r"\tcmov\w+q\s+-?\d*\(%r(?:sp|bp)\),%rax")
         if not re.search(plain_cmov, plain):
             raise RuntimeError(f"{level}: ordinary read lost its CMOV")
-    print("CMOV_VOLATILE_GATE_PASS O2 O3: conditional volatile load, ordinary CMOV, values")
+        run([str(args.compiler.resolve()), "-n", "@" + str(args.config.resolve()),
+             "-" + level, "-al", "-FU" + str(directory), "-FE" + str(directory), str(ADDRESS_SOURCE)], directory)
+        address_exe = directory / (ADDRESS_SOURCE.stem + (".exe" if os.name == "nt" else ""))
+        if run([str(address_exe)], directory).strip() != "CMOV_ADDRESS_PASS":
+            raise RuntimeError(f"{level}: conditional memory read used a changed address")
+        address_asm = (directory / "changed_address.s").read_text()
+        stable = address_asm.split("P$CHANGED_ADDRESS_$$_STABLEARM$PINT64$QWORD$$QWORD:", 1)[1].split("\tret", 1)[0]
+        if len(re.findall(r"\tcmov\w+q", stable)) != 2:
+            raise RuntimeError(f"{level}: stable-address double-arm CMOV was lost")
+    print("CMOV_VOLATILE_GATE_PASS O2 O3: volatile guard, changed-address guard, stable CMOV, values")
 
 
 if __name__ == "__main__":

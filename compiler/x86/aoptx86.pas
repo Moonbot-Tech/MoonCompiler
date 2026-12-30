@@ -411,7 +411,7 @@ unit aoptx86;
 
         function TryCMOVConst(p, start, stop: tai; var Count: LongInt): Boolean;
         function InitialiseBlock(BlockStart, OneBeforeBlock: tai; out BlockStop: tai; out EndJump: tai): Boolean;
-        function AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai): LongInt;
+        function AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai; var RefModified: Boolean): LongInt;
       public
         RegisterTracking: TAllUsedRegs;
         constructor Init(Optimizer: TX86AsmOptimizer; var p_initialjump, p_initialmov: tai; var AFirstLabel: TAsmLabel);
@@ -16313,7 +16313,7 @@ unit aoptx86;
       end;
 
 
-    function TCMOVTracking.AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai): LongInt;
+    function TCMOVTracking.AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai; var RefModified: Boolean): LongInt;
 {$ifdef x86_64}
       function CanClearUpperOnSkip(Reg: TRegister; CurrentMov: tai): Boolean;
         var
@@ -16485,11 +16485,9 @@ unit aoptx86;
 
       var
         hp1: tai;
-        RefModified: Boolean;
       begin
         Result := 0;
         hp1 := BlockStart;
-        RefModified := False; { As long as the condition is inverted, this can be reset }
 
         while assigned(hp1) and
           (hp1 <> BlockStop) do
@@ -16506,35 +16504,7 @@ unit aoptx86;
                       Exit(-1);
 {$endif x86_64}
                     if fOptimizer.CanBeCMOV(hp1, fCondition, RefModified) then
-                      begin
-                        Inc(Result);
-
-                        if { Make sure the sizes match too so we're reading and writing the same number of bytes }
-                          Assigned(fCondition) and
-                          { Will have 2 operands }
-                          (
-                            (
-                              (taicpu(fCondition).oper[0]^.typ = top_ref) and
-                              fOptimizer.RegInRef(taicpu(hp1).oper[1]^.reg, taicpu(fCondition).oper[0]^.ref^)
-                            ) or
-                            (
-                              (taicpu(fCondition).oper[1]^.typ = top_ref) and
-                              fOptimizer.RegInRef(taicpu(hp1).oper[1]^.reg, taicpu(fCondition).oper[1]^.ref^)
-                            )
-                          ) then
-                          { It is no longer safe to use the reference in the condition.
-                            this prevents problems such as:
-                              mov (%reg),%reg
-                              mov (%reg),...
-
-                            When the comparison is cmp (%reg),0 and guarding against a null pointer deallocation
-                            (fixes #40165)
-
-                            Note: "mov (%reg1),%reg2; mov (%reg2),..." won't be optimised this way since
-                            at least one of (%reg1) and (%reg2) won't be in the condition and is hence unsafe.
-                          }
-                          RefModified := True;
-                      end
+                      Inc(Result)
                     else if not (cs_opt_size in current_settings.optimizerswitches) and
                       { CMOV with constants grows the code size }
                       TryCMOVConst(hp1, SearchStart, BlockStop, Result) then
@@ -16547,6 +16517,14 @@ unit aoptx86;
                         Result := -1;
                         Exit;
                       end;
+                    { Later CMOVs may read the condition's reference after this
+                      MOV, including in the other arm and on a skipped path. }
+                    if Assigned(fCondition) and
+                      (((taicpu(fCondition).oper[0]^.typ = top_ref) and
+                        fOptimizer.RegInRef(taicpu(hp1).oper[1]^.reg, taicpu(fCondition).oper[0]^.ref^)) or
+                       ((taicpu(fCondition).oper[1]^.typ = top_ref) and
+                        fOptimizer.RegInRef(taicpu(hp1).oper[1]^.reg, taicpu(fCondition).oper[1]^.ref^))) then
+                      RefModified := True;
                   end
                 else
                   begin
@@ -16577,6 +16555,7 @@ unit aoptx86;
       var
         hp1: tai;
         Count: Integer;
+        RefModified: Boolean;
       begin
         { Table of valid CMOV block types
 
@@ -16725,7 +16704,8 @@ unit aoptx86;
           Exit;
 
         { Analyse the first block of MOVs more closely }
-        CMOVScore := AnalyseMOVBlock(fFirstMovBlock, fFirstMovBlockStop, fInsertionPoint);
+        RefModified := False;
+        CMOVScore := AnalyseMOVBlock(fFirstMovBlock, fFirstMovBlockStop, fInsertionPoint, RefModified);
 
         if Assigned(fSecondJump) then
           begin
@@ -16806,7 +16786,7 @@ unit aoptx86;
                 Exit;
               end;
 
-            Count := AnalyseMOVBlock(fSecondMovBlock, fSecondMovBlockStop, fMidLabel);
+            Count := AnalyseMOVBlock(fSecondMovBlock, fSecondMovBlockStop, fMidLabel, RefModified);
 
             if (Count > MAX_CMOV_INSTRUCTIONS) or (Count <= 0) then
               { Invalid or too many instructions to be worthwhile }
