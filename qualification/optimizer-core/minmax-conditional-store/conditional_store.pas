@@ -32,6 +32,30 @@ begin
   Result := P^;
 end;
 
+{$push}{$optimization nominmaxstore}
+procedure StrictMin(P: PDouble; A: Double); inline;
+begin
+  If A < P^ then P^ := A;
+end;
+{$pop}
+
+procedure Mixed(P, Q: PDouble; A: Double); noinline;
+begin
+  StrictMin(P, A);
+  {$push}{$optimization minmaxstore}{$O-}
+  If A < P^ then P^ := A;
+  {$pop}
+  {$push}{$optimization nominmaxstore}
+  If A < P^ then P^ := A;
+  {$pop}{$optimization noeffectobserve}
+  If A > Q^ then Q^ := A;
+end;
+
+procedure VolatileMin(P: PDouble; A: Double); noinline;
+begin
+  If A < Volatile(P^) then P^ := A;
+end;
+
 function Local(A, B: Int64): Int64; noinline;
 var X: Int64;
 begin
@@ -99,11 +123,15 @@ begin
   If fpMProtect(Memory, 4096, PROT_READ) <> 0 then Halt(3);
 {$endif}
   try
+    Mixed(@Data^.F, @NaNValue, 9.0);
+    VolatileMin(@Data^.F, 9.0);
+{$ifndef EXPECT_MINMAXSTORE}
     If (MaybeSetInt(@Data^.I, 9) <> 7) or
       (MaybeSetFloat(@Data^.F, 9.0) <> 7.0) or
       (MaybeSetFloatMax(@Data^.F, 5.0) <> 7.0) or
       (MaybeSetFloatMax(@Data^.F, NaNValue) <> 7.0) or
       (ArrayArg(Data^.A, 0, 9) <> 7) then Halt(4);
+{$endif}
   except
     on E: EAccessViolation do begin
       Writeln('COND_MINMAX_ACCESS_VIOLATION');

@@ -5420,6 +5420,8 @@ begin
 { default defines }
   def_system_macro(target_info.shortname);
   def_system_macro('FPC');
+  if cs_opt_minmaxstore in supported_optimizerswitches then
+    def_system_macro('MOONCOMPILER_HAS_MINMAXSTORE');
   if target_info.system=system_x86_64_linux then
     def_system_macro('FPC_HAS_ASM_CFI_OFFSET');
 {$ifdef x86_64}

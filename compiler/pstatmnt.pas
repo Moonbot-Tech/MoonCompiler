@@ -269,7 +269,9 @@ implementation
          statements : tstatementnode;
          resultvar : ttempcreatenode;
          resultdef : tdef;
+         minmaxstore : boolean;
       begin
+         minmaxstore:=cs_opt_minmaxstore in effectiveoptimizerswitches;
          consume(_IF);
          ex:=comp_expr([ef_accept_equal]);
          consume(_THEN);
@@ -286,6 +288,8 @@ implementation
          if (not is_expr) then
            begin
              result:=cifnode.create(ex,if_a,else_a);
+             if minmaxstore and not assigned(else_a) then
+               include(tifnode(result).loopflags,lnf_minmaxstore);
              exit;
            end;
          result:=internalstatements(statements);

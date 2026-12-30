@@ -27,6 +27,30 @@ A call, inline ASM, an unknown write, and a managed operation are barriers
 until precise analysis proves otherwise. Globals, heap, and address-taken locals
 are not treated as pure merely because the current tree shows no direct write.
 
+## Conditional Min/Max stores
+
+By default, `if A < X then X := A` keeps its conditional store for exposed
+memory, including fields, pointers and array arguments. At `-O2` and above,
+`-OoMINMAXSTORE` permits the compiler to write the original value back on
+the false path of eligible integer and floating Min/Max updates. No
+optimization level enables this permission. It does not override the
+checks for volatile accesses or other side effects.
+
+Use this switch only where the destination is writable and an extra store
+is unobservable. A write can fault on read-only memory or overwrite a
+concurrent update. The switch covers units built with the profile. Rebuild
+them when changing it. `MOONCOMPILER_HAS_MINMAXSTORE` lets a project profile
+guard the option for older SDKs. Use `-OoNOMINMAXSTORE` to override a profile,
+or disable it around sensitive code, including inline routines, at the
+definition site. `{$O+}` and `{$O-}` replace the set of optimizations, so
+neither retains an earlier store permission.
+
+```pascal
+{$push}{$optimization nominmaxstore}
+If A < P^ then P^ := A;
+{$pop}
+```
+
 ## Empty inherited constructors
 
 With empty-procedure elimination enabled, a direct, unused inherited class

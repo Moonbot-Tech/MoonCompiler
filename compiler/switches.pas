@@ -43,6 +43,7 @@ procedure recordpendingpackenum(size:shortint);
 procedure recordpendingpackrecords(size:shortint);
 procedure recordpendingasmmode(asmmode:tasmmode);
 procedure recordpendingoptimizerswitches(optimizerswitches:toptimizerswitches);
+function effectiveoptimizerswitches: toptimizerswitches;
 procedure flushpendingswitchesstate;
 
 implementation
@@ -185,9 +186,9 @@ begin
        optimizersw :
          begin
            if state='+' then
-             current_settings.optimizerswitches:=level2optimizerswitches
+             recordpendingoptimizerswitches(level2optimizerswitches)
            else
-             current_settings.optimizerswitches:=[];
+             recordpendingoptimizerswitches([]);
          end;
        ignoredsw :
          Message1(scan_n_ignored_switch,'$'+switch);
@@ -391,6 +392,14 @@ procedure recordpendingpackrecords(size:shortint);
     include(pendingstate.flags,psf_packrecords_changed);
   end;
 
+
+function effectiveoptimizerswitches: toptimizerswitches;
+  begin
+    if psf_optimizerswitches_changed in pendingstate.flags then
+      result:=pendingstate.nextoptimizerswitches
+    else
+      result:=current_settings.optimizerswitches;
+  end;
 
 procedure recordpendingoptimizerswitches(optimizerswitches:toptimizerswitches);
   begin

@@ -417,7 +417,9 @@ interface
          { x86-64 EH: demote only locals that cross a handler/finally or
            cleanup boundary instead of disabling register variables for the
            whole routine }
-         cs_opt_sehregvar
+         cs_opt_sehregvar,
+         { Permit a same-value store on the skipped path of a Min/Max update. }
+         cs_opt_minmaxstore
        );
        toptimizerswitches = set of toptimizerswitch;
 
@@ -493,7 +495,7 @@ interface
          'CONSTPROP',
          'DEADSTORE','FORCENOSTACKFRAME','USELOADMODIFYSTORE',
          'UNUSEDPARA','CONSTS','FORLOOP','MEMINLINE','EFFECTOBSERVE','LICM',
-         'CODEALIGN','ADDRESSGVN','SEHREGVAR'
+         'CODEALIGN','ADDRESSGVN','SEHREGVAR','MINMAXSTORE'
        );
        WPOptimizerSwitchStr : array [twpoptimizerswitch] of string[14] = (
          'DEVIRTCALLS','OPTVMTS','SYMBOLLIVENESS'

@@ -139,7 +139,8 @@ begin
   Result := M;
 end;
 
-{ min/max over a field through a pointer: the range of a candle }
+{ The candle is writable and private. Require the branchless update only here. }
+{$push}{$optimization MINMAXSTORE}
 procedure Widen(P: PRange; V: Double); noinline;
 begin
   If V < P^.Lo then
@@ -147,6 +148,7 @@ begin
   If V > P^.Hi then
     P^.Hi := V;
 end;
+{$pop}
 
 { an inclusive comparison keeps its branch: -0 <= +0 selects -0, a NaN takes
   the else arm; one minsd keeps neither }

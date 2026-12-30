@@ -36,10 +36,13 @@ def main():
     config = args.config.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    for level in ("O-", "O2", "O3"):
+    modes = {level: ["-" + level] for level in ("O-", "O2", "O3", "O4")}
+    modes["store"] = ["-O3", "-OoMINMAXSTORE", "-dEXPECT_MINMAXSTORE"]
+    modes["reset"] = ["-O3", "-OoMINMAXSTORE", "-OoNOMINMAXSTORE"]
+    for level, flags in modes.items():
         directory = output / level
         directory.mkdir()
-        command = [str(compiler), "-n", "@" + str(config), "-" + level,
+        command = [str(compiler), "-n", "@" + str(config), *flags,
                    "-FU" + str(directory), "-FE" + str(directory), str(SOURCE)]
         run(command, directory, "compile")
         executable = directory / (SOURCE.stem + (".exe" if os.name == "nt" else ""))
@@ -49,12 +52,19 @@ def main():
             run([*command[:-1], "-al", str(SOURCE)], directory, "compile-asm")
             asm = (directory / (SOURCE.stem + ".s")).read_text()
             float_max = body(asm, "MAYBESETFLOATMAX")
-            if re.search(r"\tjp\s+", float_max) or not re.search(r"\tj(?:be|na)\s+", float_max):
+            if level == "store":
+                for name in ("MAYBESETINT", "ARRAYARG"):
+                    if not re.search(r"\tcmov\w+q", body(asm, name)):
+                        raise RuntimeError(f"{name}: missing opt-in CMOV")
+                mixed = body(asm, "MIXED")
+                if "\tmaxsd" not in float_max or "\tmaxsd" not in mixed or "\tminsd" in mixed or "\tcall" in mixed:
+                    raise RuntimeError("wrong Min/Max permission after inline or POP")
+            elif re.search(r"\tjp\s+", float_max) or not re.search(r"\tj(?:be|na)\s+", float_max):
                 raise RuntimeError(f"{level}: float max retained redundant parity branch")
             for name in ("LOCAL", "LOCALARRAY", "LOCALRECORD", "EXPLICITBOTH"):
                 if not re.search(r"\tcmov\w+q", body(asm, name)):
                     raise RuntimeError(f"{level}: {name} lost its CMOV")
-    print("COND_MINMAX_PASS O- O2 O3: conditional external store; private and explicit-write CMOV")
+    print("COND_MINMAX_PASS O- O2 O3 O4 MINMAXSTORE NOMINMAXSTORE")
 
 
 if __name__ == "__main__":

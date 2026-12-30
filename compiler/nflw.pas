@@ -37,8 +37,8 @@ interface
        tloopflag = (
          { set if it is a for ... downto ... do loop }
          lnf_backward,
-         { Do we need to parse childs to set var state? }
-         lnf_varstate,
+         { Keep the source if's store permission through inlining and PPU round trips. }
+         lnf_minmaxstore,
          { Do a test at the begin of the loop?}
          lnf_testatbegin,
          { Negate the loop test? }
@@ -59,7 +59,7 @@ interface
 
     const
          { loop flags which must match to consider loop nodes equal regarding the flags }
-         loopflagsequal = [lnf_backward];
+         loopflagsequal = [lnf_backward,lnf_minmaxstore];
          loopcounterexitdiscardflags =
            [lnf_dont_mind_loopvar_on_exit,lnf_dfa_dead_loopvar_on_exit];
 
@@ -1780,8 +1780,8 @@ implementation
 
     function tifnode.internalsimplify(warn: boolean) : tnode;
 {$if defined(HAS_MINMAX_INTRINSICS)}
-      { A one-arm Min/Max adds a store on the skipped path. Only unescaped
-        routine storage can absorb that store, including fixed aggregates. }
+      { Without explicit permission to store on the skipped path, require
+        unescaped routine storage, including fixed aggregates. }
       function minmax_target_is_private(target: tnode): boolean;
         begin
           target:=actualtargetnode(@target)^;
@@ -1859,7 +1859,8 @@ implementation
           (thenstmnt.nodetype=assignn) and ((t1=nil) or (elsestmnt.nodetype=assignn)) and
           not might_have_sideeffects(left,[]) and
           not might_have_sideeffects(tassignmentnode(thenstmnt).left,[]) and
-           ((t1<>nil) or minmax_target_is_private(tassignmentnode(thenstmnt).left)) and
+           ((t1<>nil) or (lnf_minmaxstore in loopflags) or
+            minmax_target_is_private(tassignmentnode(thenstmnt).left)) and
           ((t1=nil) or tassignmentnode(thenstmnt).left.isequal(tassignmentnode(elsestmnt).left)) and
 {$if defined(i386) or defined(x86_64)}
 {$ifdef i386}

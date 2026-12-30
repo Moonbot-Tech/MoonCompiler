@@ -1247,6 +1247,7 @@ unit scandir;
     procedure dir_optimization;
       var
         hs : string;
+        opts : toptimizerswitches;
       begin
         current_scanner.skipspace;
         { Support also the ON and OFF as switch }
@@ -1259,10 +1260,12 @@ unit scandir;
           recordpendingoptimizerswitches(init_settings.optimizerswitches)
         else
           begin
-            if not UpdateOptimizerStr(hs,current_settings.optimizerswitches) then
+            { A preceding POP or OPTIMIZATION may still be pending. }
+            opts:=effectiveoptimizerswitches;
+            if not UpdateOptimizerStr(hs,opts) then
               Message1(scan_e_illegal_optimization_specifier,hs)
             else
-              recordpendingoptimizerswitches(current_settings.optimizerswitches)
+              recordpendingoptimizerswitches(opts)
           end;
       end;
 
@@ -1458,10 +1461,7 @@ unit scandir;
       else
         switchesstatestack[switchesstatestackpos].asmmode:=current_settings.asmmode;
 
-      if psf_optimizerswitches_changed in pendingstate.flags then
-        switchesstatestack[switchesstatestackpos].optimizerswitches:=pendingstate.nextoptimizerswitches
-      else
-        switchesstatestack[switchesstatestackpos].optimizerswitches:=current_settings.optimizerswitches;
+      switchesstatestack[switchesstatestackpos].optimizerswitches:=effectiveoptimizerswitches;
 
       switchesstatestack[switchesstatestackpos].pmessage:=pendingstate.nextmessagerecord;
       Inc(switchesstatestackpos);

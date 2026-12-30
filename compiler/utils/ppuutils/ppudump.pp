@@ -2604,7 +2604,8 @@ const
          'cs_opt_licm',
          'cs_opt_codealign',
          'cs_opt_addressgvn',
-         'cs_opt_sehregvar'
+         'cs_opt_sehregvar',
+         'cs_opt_minmaxstore'
        );
     var
          globalswitch  : tglobalswitch;
