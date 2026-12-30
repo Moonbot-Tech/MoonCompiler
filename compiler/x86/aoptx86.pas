@@ -16194,6 +16194,7 @@ unit aoptx86;
               it is not expected that this can cause a seg. violation }
             (
               (taicpu(p).oper[0]^.typ = top_ref) and
+              (taicpu(p).oper[0]^.ref^.volatility = []) and
               { TODO: Can we detect which references become constants at this
                 stage so we don't have to do a blanket ban? }
               (taicpu(p).oper[0]^.ref^.refaddr <> addr_full) and
