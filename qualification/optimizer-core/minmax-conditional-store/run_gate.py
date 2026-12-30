@@ -26,6 +26,16 @@ def body(asm, name):
     return asm[match.end():asm.index("\tret", match.end())]
 
 
+def check_updates(asm, level, prefix=""):
+    for name, suffix in (("UPDATEDOUBLE", "sd"), ("UPDATESINGLE", "ss")):
+        code = body(asm, name)
+        for op in ("min", "max"):
+            if not re.search(rf"\t{prefix}{op}{suffix}\s+[^,\n]*\(", code):
+                raise RuntimeError(f"{level}: {name} did not fold the {op} load")
+        if re.search(rf"\t{prefix}mov{suffix}\s+[^,\n]*\(", code):
+            raise RuntimeError(f"{level}: {name} retained a separate load")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -51,6 +61,7 @@ def main():
         if level != "O-":
             run([*command[:-1], "-al", str(SOURCE)], directory, "compile-asm")
             asm = (directory / (SOURCE.stem + ".s")).read_text()
+            check_updates(asm, level)
             float_max = body(asm, "MAYBESETFLOATMAX")
             if level == "store":
                 for name in ("MAYBESETINT", "ARRAYARG"):
@@ -64,6 +75,12 @@ def main():
             for name in ("LOCAL", "LOCALARRAY", "LOCALRECORD", "EXPLICITBOTH"):
                 if not re.search(r"\tcmov\w+q", body(asm, name)):
                     raise RuntimeError(f"{level}: {name} lost its CMOV")
+    # Check the AVX encoding without requiring AVX on the host.
+    directory = output / "avx"
+    directory.mkdir()
+    run([str(compiler), "-n", "@" + str(config), "-O3", "-CfAVX", "-al",
+         "-FU" + str(directory), "-FE" + str(directory), str(SOURCE)], directory, "compile")
+    check_updates((directory / (SOURCE.stem + ".s")).read_text(), "avx", "v")
     print("COND_MINMAX_PASS O- O2 O3 O4 MINMAXSTORE NOMINMAXSTORE")
 
 

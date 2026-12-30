@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the local floating parity rewrite in the actual x86-64 peephole."""
+"""Check floating parity and Min/Max loads in the actual x86-64 peephole."""
 import argparse
 import hashlib
 import json

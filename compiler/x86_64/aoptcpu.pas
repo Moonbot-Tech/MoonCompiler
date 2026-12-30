@@ -938,6 +938,48 @@ uses
 
 
     function TCpuAsmOptimizer.PostPeepHoleOptsCpu(var p: tai): boolean;
+
+      { X := Min/Max(V,X). The snapshot may cross only a register copy of V.
+        Keep the operand order for NaN and signed zero. MatchOperand rejects
+        volatile references even if the load and store addresses are equal. }
+      procedure FoldMinMaxLoad(Op: taicpu; MovOp: TAsmOp);
+        const
+          Metadata = TransparentInstr-[ait_marker];
+        var
+          Load, Store: tai;
+          Temp: TRegister;
+
+        function Previous(Node: tai): tai;
+          begin
+            Result:=tai(Node.Previous);
+            while Assigned(Result) and (Result.typ in Metadata) do
+              Result:=tai(Result.Previous);
+          end;
+
+        begin
+          if Op.oper[0]^.typ<>top_reg then Exit;
+          Temp:=Op.oper[0]^.reg;
+          if SuperRegistersEqual(Temp,Op.oper[1]^.reg) then Exit;
+          Load:=Previous(Op);
+          if Assigned(Load) and MatchInstruction(Load,A_MOVAPD,A_MOVAPS,[]) and
+             (taicpu(Load).oper[0]^.typ=top_reg) and MatchOperand(taicpu(Load).oper[1]^,Op.oper[1]^) and
+             not SuperRegistersEqual(Temp,taicpu(Load).oper[0]^.reg) then
+            Load:=Previous(Load);
+          if not Assigned(Load) or not MatchInstruction(Load,MovOp,[]) or
+             (taicpu(Load).ops<>2) or (taicpu(Load).oper[0]^.typ<>top_ref) or
+             not MatchOperand(taicpu(Load).oper[1]^,Temp) then Exit;
+          { AVX can overwrite the snapshot register with the result. }
+          if not MatchOperand(Op.oper[Op.ops-1]^,Temp) and not Assigned(FindRegDeAlloc(Temp,tai(Op.Next))) then Exit;
+          Store:=tai(Op.Next);
+          while Assigned(Store) and (Store.typ in Metadata) do
+            Store:=tai(Store.Next);
+          if not Assigned(Store) or not MatchInstruction(Store,MovOp,[]) or
+             (taicpu(Store).ops<>2) or not MatchOperand(taicpu(Store).oper[0]^,Op.oper[Op.ops-1]^) or
+             not MatchOperand(taicpu(Store).oper[1]^,taicpu(Load).oper[0]^) then Exit;
+          Op.loadoper(0,taicpu(Load).oper[0]^);
+          RemoveInstruction(Load);
+        end;
+
       begin
         result := false;
         case p.typ of
@@ -952,6 +994,10 @@ uses
                     if not Result then
                       Result:=PostPeepholeOptMov(p);
                   end;
+                A_MINSD,A_MAXSD: FoldMinMaxLoad(taicpu(p),A_MOVSD);
+                A_MINSS,A_MAXSS: FoldMinMaxLoad(taicpu(p),A_MOVSS);
+                A_VMINSD,A_VMAXSD: FoldMinMaxLoad(taicpu(p),A_VMOVSD);
+                A_VMINSS,A_VMAXSS: FoldMinMaxLoad(taicpu(p),A_VMOVSS);
                 A_Jcc:
                   begin
                     Result:=PostFloatParity(p);

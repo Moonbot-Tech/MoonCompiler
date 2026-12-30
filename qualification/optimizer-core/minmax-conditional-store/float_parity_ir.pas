@@ -88,6 +88,34 @@ begin
   L.Free;
   Symbols.Free;
 end;
+procedure ProbeLoad(Kind:Integer;const Name:string;ShouldFold:Boolean);
+var L:TAsmList; O:TProbe; P,Load:tai; Ref:TReference;
+begin
+  L:=TAsmList.Create;
+  reference_reset(Ref,8,[]);
+  Ref.base:=NR_RAX;
+  If Kind=1 then Include(Ref.volatility,vol_read);
+  Load:=taicpu.op_ref_reg(A_MOVSD,S_NO,Ref,NR_XMM1);
+  L.Concat(Load);
+  case Kind of
+    2: L.Concat(taicpu.op_reg_reg(A_MOVAPD,S_NO,NR_XMM1,NR_XMM0));
+    3: L.Concat(taicpu.op_const_reg(A_ADD,S_Q,8,NR_RAX));
+    4: L.Concat(tai_marker.Create(mark_NoPropInfoStart));
+    else L.Concat(taicpu.op_reg_reg(A_MOVAPD,S_NO,NR_XMM2,NR_XMM0));
+  end;
+  P:=taicpu.op_reg_reg(A_MINSD,S_NO,NR_XMM1,NR_XMM0);
+  L.Concat(P);
+  If Kind<>5 then L.Concat(tai_regalloc.DeAlloc(NR_XMM1,nil));
+  If Kind=6 then Inc(Ref.offset,8);
+  L.Concat(taicpu.op_reg_ref(A_MOVSD,S_NO,NR_XMM0,Ref));
+  O:=TProbe.Create(L);
+  O.Run(P);
+  Check(Contains(L,Load)<>ShouldFold,Name+' load');
+  Check((taicpu(P).oper[0]^.typ=top_ref)=ShouldFold,Name+' operand');
+  O.Free;
+  L.Free;
+end;
+
 begin
   current_procinfo:=TProbeProc.Create(nil);
   current_settings.optimizerswitches:=[cs_opt_level3,cs_opt_peephole];
@@ -99,6 +127,13 @@ begin
   Probe(5,'live label',False);
   Probe(6,'dead local label',True);
   Probe(7,'string MOVSD',False);
+  ProbeLoad(0,'independent copy',True);
+  ProbeLoad(1,'volatile read',False);
+  ProbeLoad(2,'copy uses snapshot',False);
+  ProbeLoad(3,'address changed',False);
+  ProbeLoad(4,'opaque block',False);
+  ProbeLoad(5,'snapshot still live',False);
+  ProbeLoad(6,'different destination',False);
   If Failures<>0 then Halt(1);
   WriteLn('FLOAT_PARITY_IR_PASS');
 end.

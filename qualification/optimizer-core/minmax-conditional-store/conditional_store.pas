@@ -1,7 +1,7 @@
 program conditional_store;
 {$mode delphi}
 
-uses SysUtils, {$ifdef Windows} Windows {$else} BaseUnix {$endif};
+uses Math, SysUtils, {$ifdef Windows} Windows {$else} BaseUnix {$endif};
 
 type
   TLocalRecord = record
@@ -9,10 +9,23 @@ type
   end;
   TData = record
     I: Int64;
-    F: Double;
+    F, HighPrice: Double;
+    LowSingle, HighSingle: Single;
     A: array[0..1] of Int64;
   end;
   PData = ^TData;
+
+procedure UpdateDouble(P: PData; V: Double); noinline;
+begin
+  P^.F := Math.Min(V, P^.F);
+  P^.HighPrice := Math.Max(V, P^.HighPrice);
+end;
+
+procedure UpdateSingle(P: PData; V: Single); noinline;
+begin
+  P^.LowSingle := Math.Min(V, P^.LowSingle);
+  P^.HighSingle := Math.Max(V, P^.HighSingle);
+end;
 
 function MaybeSetInt(P: PInt64; A: Int64): Int64; noinline;
 begin
@@ -113,6 +126,16 @@ begin
   If Memory = Pointer(-1) then Halt(2);
 {$endif}
   Data := PData(Memory);
+  Data^.F := NaNValue;
+  Data^.HighPrice := -0.0;
+  UpdateDouble(Data, 0.0);
+  If (PQWord(@Data^.F)^ <> NaNBits) or (PQWord(@Data^.HighPrice)^ <> QWord($8000000000000000)) then Halt(10);
+  Data^.LowSingle := -0.0;
+  Data^.HighSingle := 1;
+  UpdateSingle(Data, 0);
+  If (PCardinal(@Data^.LowSingle)^ <> $80000000) or (Data^.HighSingle <> 1) then Halt(11);
+  UpdateSingle(Data, 2);
+  If Data^.HighSingle <> 2 then Halt(12);
   Data^.I := 7;
   Data^.F := 7.0;
   Data^.A[0] := 7;
