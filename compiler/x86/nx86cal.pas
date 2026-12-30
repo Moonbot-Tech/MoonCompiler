@@ -78,6 +78,7 @@ implementation
           exit;
         ins.call_int_reads:=[0..first_int_imreg-1]-
           paramanager.get_volatile_registers_int(procdefinition.proccalloption);
+        ins.call_int_arg_wide_reads:=[];
         for i:=0 to high(paralocs) do
           begin
             loc:=paralocs[i]^.location;
@@ -85,7 +86,12 @@ implementation
               begin
                 if (loc^.loc in [LOC_REGISTER,LOC_CREGISTER]) and
                    (getregtype(loc^.register)=R_INTREGISTER) then
-                  include(ins.call_int_reads,getsupreg(loc^.register));
+                  begin
+                    include(ins.call_int_reads,getsupreg(loc^.register));
+                    if (getsubreg(loc^.register)=R_SUBQ) or
+                      (getsubreg(loc^.register)=R_SUBWHOLE) then
+                      include(ins.call_int_arg_wide_reads,getsupreg(loc^.register));
+                  end;
                 loc:=loc^.next;
               end;
           end;

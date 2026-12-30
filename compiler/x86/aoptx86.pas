@@ -208,7 +208,7 @@ unit aoptx86;
         function ForwardMemoryValue(const p: tai): Boolean;
         function RemoveRedundantCmpJump(const p: tai): Boolean;
 {$ifdef x86_64}
-        function CanDrop32BitZeroExtend(const p: tai; const reg: TRegister): Boolean;
+        function CanDrop32BitZeroExtend(const p: tai; const reg: TRegister; SkippedTo: tai = nil): Boolean;
         function Upper32ZeroBefore(const p: tai; const reg: TRegister): Boolean;
         function ReuseSymbolAddress(const p: tai): Boolean;
         { Once both registers have zero upper halves, later reads of %reg2q
@@ -4305,15 +4305,18 @@ unit aoptx86;
         Dest: POper;
       begin
         Result := False;
-        if (Ins.typ<>ait_instruction) or (taicpu(Ins).opsize<>S_L) or (taicpu(Ins).ops=0) then
+        if (Ins.typ<>ait_instruction) or (taicpu(Ins).ops=0) then
           Exit;
         case taicpu(Ins).opcode of
-          A_MOV,A_LEA,A_ADD,A_SUB,A_AND,A_OR,A_XOR,
-          A_SHL,A_SHR,A_SAR,A_NEG,A_NOT,A_INC,A_DEC: ;
+          A_MOVSX,A_MOVZX: ;
+          A_MOV,A_CMOVcc,A_LEA,A_ADD,A_SUB,A_AND,A_OR,A_XOR,
+          A_SHL,A_SHR,A_SAR,A_NEG,A_NOT,A_INC,A_DEC:
+            if taicpu(Ins).opsize<>S_L then Exit;
           else Exit;
         end;
         Dest:=taicpu(Ins).oper[taicpu(Ins).ops-1];
-        Result:=(Dest^.typ=top_reg) and TAoptBase.SuperRegistersEqual(Dest^.reg,reg);
+        Result:=(Dest^.typ=top_reg) and (getsubreg(Dest^.reg)=R_SUBD) and
+          TAoptBase.SuperRegistersEqual(Dest^.reg,reg);
       end;
 
 
@@ -4341,9 +4344,9 @@ unit aoptx86;
                 begin
                   if is_calljmp(taicpu(Scan).opcode) or (taicpu(Scan).opcode=A_RET) or
                     (Ch_All in insprop[taicpu(Scan).opcode].Ch) then Break;
+                  if Full32Write(Scan,reg) then Exit(True);
                   if RegModifiedByInstruction(reg,Scan) then
                     begin
-                      if Full32Write(Scan,reg) then Exit(True);
                       Break;
                     end;
                   Inc(Count);
@@ -4355,7 +4358,7 @@ unit aoptx86;
       end;
 
 
-    function TX86AsmOptimizer.CanDrop32BitZeroExtend(const p: tai; const reg: TRegister): Boolean;
+    function TX86AsmOptimizer.CanDrop32BitZeroExtend(const p: tai; const reg: TRegister; SkippedTo: tai): Boolean;
       const
         MaxScan = 16;
       var
@@ -4379,11 +4382,110 @@ unit aoptx86;
           Result:=False;
         end;
 
+      function SafeSkippedPath(Start: tai): Boolean;
+        var
+          Seen: array[0..1023] of tai;
+          SeenCount: Integer;
+
+      function Visit(Node: tai): Boolean;
+        var
+          I: Integer;
+          Target: tai;
+          Cpu: taicpu;
+
+        function HasNoImplicitWideRead: Boolean;
+          begin
+            case Cpu.opcode of
+              A_MOV,A_MOVSX,A_MOVZX,A_MOVSXD,A_LEA,A_CMOVcc,
+              A_ADD,A_SUB,A_AND,A_OR,A_XOR,A_CMP,A_TEST,
+              A_SHL,A_SHR,A_SAR,A_NEG,A_NOT,A_INC,A_DEC:
+                Result:=True;
+              else Result:=False;
+            end;
+          end;
+
+        begin
+          Result:=False;
+          if not Assigned(Node) or (Node=BlockEnd) or (SeenCount=Length(Seen)) then Exit;
+          for I:=0 to SeenCount-1 do
+            if Seen[I]=Node then Exit(True);
+          Seen[SeenCount]:=Node;
+          Inc(SeenCount);
+          case Node.typ of
+            ait_comment,ait_force_line,ait_tempalloc,ait_varloc,ait_label,
+            ait_align,ait_stab,ait_marker: ;
+            ait_regalloc:
+              if (tai_regalloc(Node).ratype=ra_dealloc) and
+                SuperRegistersEqual(tai_regalloc(Node).reg,reg) then Exit(True);
+            ait_instruction:
+              begin
+                Cpu:=taicpu(Node);
+                if Cpu.opcode=A_CALL then
+                  begin
+                    if RegInOp(reg,Cpu.oper[0]^) then Exit;
+                    if not Cpu.call_int_reads_known then
+                      begin
+                        if SuperRegistersEqual(reg,NR_RBX) or
+                           SuperRegistersEqual(reg,NR_R12) or
+                           SuperRegistersEqual(reg,NR_R13) or
+                           SuperRegistersEqual(reg,NR_R14) or
+                           SuperRegistersEqual(reg,NR_R15) then
+                          Exit(Visit(tai(Node.Next)));
+                        Exit;
+                      end;
+                    if getsupreg(reg) in Cpu.call_int_arg_wide_reads then Exit;
+                    if not (getsupreg(reg) in Cpu.call_int_reads) then Exit(True);
+                    Exit(Visit(tai(Node.Next)));
+                  end;
+                if Cpu.opcode=A_RET then
+                  begin
+                    if SuperRegistersEqual(reg,NR_RAX) then
+                      Exit(Assigned(current_procinfo.procdef.returndef) and
+                        (current_procinfo.procdef.returndef.size<=4));
+                    if SuperRegistersEqual(reg,NR_RDX) then
+                      Exit(Assigned(current_procinfo.procdef.returndef) and
+                        (current_procinfo.procdef.returndef.size<=8));
+                    Exit(True);
+                  end;
+                if RegReadByInstruction(reg,Node) and
+                  (not HasNoImplicitWideRead or
+                   ((Cpu.opcode<>A_LEA) or (Cpu.opsize<>S_L)) and ReadsUpper32(Node)) then Exit;
+                if Full32Write(Node,reg) or
+                  ((Cpu.opsize=S_Q) and
+                    ((Cpu.opcode=A_MOV) or (Cpu.opcode=A_LEA) or
+                     (Cpu.opcode=A_POP) or (Cpu.opcode=A_MOVSX) or
+                     (Cpu.opcode=A_MOVZX) or (Cpu.opcode=A_MOVSXD)) and
+                    RegModifiedByInstruction(reg,Node) and
+                    not RegReadByInstruction(reg,Node)) then Exit(True);
+                if (Cpu.opcode=A_JMP) or (Cpu.opcode=A_JCC) then
+                  begin
+                    if not IsJumpToLabel(Cpu) then Exit;
+                    Target:=GetLabelWithSym(TAsmLabel(JumpTargetOp(Cpu)^.ref^.symbol));
+                    if not Assigned(Target) then Exit;
+                    if Cpu.opcode=A_JMP then Exit(Visit(tai(Target.Next)));
+                    Exit(Visit(tai(Node.Next)) and
+                      Visit(tai(Target.Next)));
+                  end;
+                if is_calljmp(Cpu.opcode) or
+                  (Ch_All in insprop[Cpu.opcode].Ch) then Exit;
+              end;
+            else Exit;
+          end;
+          Result:=Visit(tai(Node.Next));
+        end;
+
+        begin
+          SeenCount:=0;
+          Result:=Visit(Start);
+        end;
+
       begin
         Result:=False;
         if (getregtype(reg)<>R_INTREGISTER) or SuperRegistersEqual(reg,NR_STACK_POINTER_REG) then Exit;
         if Upper32ZeroBefore(p,reg) then
           Exit(True);
+        if Assigned(SkippedTo) then
+          Exit(SafeSkippedPath(tai(SkippedTo.Next)));
 
         { A later 32-bit write makes this extension dead if nothing reads the
           upper half first. Stop at every control-flow boundary. }
@@ -5500,7 +5602,9 @@ unit aoptx86;
                     begin
                       if RegInOp(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^) then
                         begin
-                          if (taicpu(hp1).oper[0]^.typ = top_reg) then
+                          { A self MOV is not an explicit sign/zero extension. It may
+                            still be needed to clear the high half of a constant. }
+                          if (taicpu(hp1).oper[0]^.typ = top_reg) and (taicpu(hp1).opcode<>A_MOV) then
                             case taicpu(p).oper[0]^.typ of
                               top_const:
                                 { We have something like:
@@ -6682,7 +6786,9 @@ unit aoptx86;
                   A_MOVZX, A_MOVSX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}:
                     if MatchOpType(taicpu(hp2), top_reg, top_reg) and
                       MatchOperand(taicpu(hp2).oper[0]^, p_TargetReg) and
-                      SuperRegistersEqual(taicpu(hp2).oper[1]^.reg, p_TargetReg) then
+                      SuperRegistersEqual(taicpu(hp2).oper[1]^.reg, p_TargetReg) and
+                      { Moving the extension cannot change an earlier reader. }
+                      not CrossJump and not RegUsedBetween(p_TargetReg,p,hp2) then
                       begin
                         {
                           Change from:
@@ -15587,6 +15693,48 @@ unit aoptx86;
         TargetReg: TRegister;
         condition, inverted_condition: TAsmCond;
         FoundMOV: Boolean;
+
+      function SourceCanMove: Boolean;
+        var
+          SourceReg: TRegister;
+          Scan: tai;
+          Rewritten: Boolean;
+        begin
+          Result:=True;
+          if taicpu(pCMOV).oper[0]^.typ=top_ref then
+            begin
+              Result:=(taicpu(pCMOV).oper[0]^.ref^.volatility=[]) and
+                not RegModifiedBetween(taicpu(pCMOV).oper[0]^.ref^.base,pCond,pCMOV);
+              Exit;
+            end;
+          if taicpu(pCMOV).oper[0]^.typ<>top_reg then Exit;
+          SourceReg:=taicpu(pCMOV).oper[0]^.reg;
+          if SuperRegistersEqual(SourceReg,TargetReg) then Exit(False);
+          Rewritten:=False;
+          Scan:=pFirstMov;
+          while Assigned(Scan) and (Scan<>pCMOV) do
+            begin
+              if Scan.typ=ait_instruction then
+                begin
+                  if MatchInstruction(Scan,A_MOV,[]) and
+                     MatchOpType(taicpu(Scan),top_const,top_reg) and
+                     SuperRegistersEqual(taicpu(Scan).oper[1]^.reg,SourceReg) then
+                    begin
+                      { A partial write cannot replace a wider conditional copy. }
+                      if taicpu(Scan).opsize<>taicpu(pCMOV).opsize then Exit(False);
+                      Rewritten:=True;
+                    end
+                  else if Rewritten and RegInInstruction(SourceReg,Scan) then
+                    Exit(False);
+                end;
+              Scan:=tai(Scan.Next);
+            end;
+          if Rewritten then
+            Result:=Assigned(FindRegDealloc(SourceReg,tai(pCMOV.Next)))
+          else
+            Result:=not RegUsedBetween(SourceReg,pCond,pCMOV);
+        end;
+
       begin
         Result := False;
         { In some situations, the CMOV optimisations in OptPass2Jcc can't
@@ -15711,8 +15859,11 @@ unit aoptx86;
                 end;
               end;
 
-            if not Assigned(pCMOV) then
-              { No complementary CMOV found }
+            { Do not move the complementary write ahead of a read of the old destination. }
+            if not Assigned(pCMOV) then Exit;
+            if RegInOp(TargetReg,taicpu(hp1).oper[0]^) or
+              RegUsedBetween(TargetReg,pCond,hp1) or
+              RegUsedBetween(TargetReg,hp1,pCMOV) or not SourceCanMove then
               Exit;
 
             if not Assigned(pFirstMov) or (taicpu(pCMOV).oper[0]^.typ = top_ref) then
@@ -16162,6 +16313,175 @@ unit aoptx86;
 
 
     function TCMOVTracking.AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai): LongInt;
+{$ifdef x86_64}
+      function CanClearUpperOnSkip(Reg: TRegister; CurrentMov: tai): Boolean;
+        var
+          Scan: tai;
+
+        function FirstArmPrefillsLow: Boolean;
+          var
+            Before: tai;
+          begin
+            Result:=False;
+            if Assigned(fThirdJump) or
+              fOptimizer.RegInOp(Reg,taicpu(CurrentMov).oper[0]^) or
+              fOptimizer.RegUsedBetween(Reg,fMidLabel,CurrentMov) then Exit;
+            Before:=fFirstMovBlock;
+            while Assigned(Before) and (Before<>fFirstMovBlockStop) do
+              begin
+                if (Before.typ=ait_instruction) and
+                  fOptimizer.RegModifiedByInstruction(Reg,Before) then
+                  Result:=Full32Write(Before,Reg) and
+                    (taicpu(Before).oper[1]^.reg=taicpu(CurrentMov).oper[1]^.reg);
+                if not fOptimizer.GetNextInstruction(Before,Before) then Break;
+              end;
+            Result:=Result and (Before=fFirstMovBlockStop);
+          end;
+        function UpperNeverRead: Boolean;
+          var
+            Scan: tai;
+            Before: tai;
+            TargetSym: TAsmLabel;
+            PastInitial, TargetFound: Boolean;
+            Cpu: taicpu;
+
+          function LowOnlyRead: Boolean;
+            var
+              J: Integer;
+            begin
+              Result:=False;
+              case Cpu.opcode of
+                A_MOV,A_MOVSX,A_MOVZX,A_MOVSXD:
+                  begin
+                    if Cpu.ops<>2 then Exit;
+                    if (Cpu.oper[1]^.typ=top_ref) and
+                       fOptimizer.RegInRef(Reg,Cpu.oper[1]^.ref^) then Exit;
+                    case Cpu.oper[0]^.typ of
+                      top_reg:
+                        if (getsupreg(Cpu.oper[0]^.reg)=getsupreg(Reg)) and
+                           (getsubreg(Cpu.oper[0]^.reg)=R_SUBQ) then Exit;
+                      top_ref:
+                        if fOptimizer.RegInRef(Reg,Cpu.oper[0]^.ref^) then Exit;
+                      else ;
+                    end;
+                  end;
+                A_LEA:
+                  if (Cpu.opsize<>S_L) or (Cpu.ops<>2) then Exit;
+                A_CMP,A_TEST,A_CMOVcc,A_ADD,A_SUB,A_AND,A_OR,A_XOR,
+                A_SHL,A_SHR,A_SAR:
+                  begin
+                    if Cpu.opsize<>S_L then Exit;
+                    for J:=0 to Cpu.ops-1 do
+                      case Cpu.oper[J]^.typ of
+                        top_reg:
+                          if (getsupreg(Cpu.oper[J]^.reg)=getsupreg(Reg)) and
+                             (getsubreg(Cpu.oper[J]^.reg)=R_SUBQ) then Exit;
+                        top_ref:
+                          if fOptimizer.RegInRef(Reg,Cpu.oper[J]^.ref^) then Exit;
+                        else ;
+                      end;
+                  end;
+                else Exit;
+              end;
+              Result:=True;
+            end;
+
+          begin
+            Result:=False;
+            Scan:=tai(fInitialJump.Next);
+            while Assigned(Scan) and (Scan<>fOptimizer.BlockEnd) do
+              begin
+                if Scan.typ=ait_instruction then
+                  begin
+                    Cpu:=taicpu(Scan);
+                    if Cpu.opcode=A_CALL then
+                      begin
+                        if fOptimizer.RegInOp(Reg,Cpu.oper[0]^) then Exit;
+                        if not Cpu.call_int_reads_known then
+                          begin
+                            if not (fOptimizer.SuperRegistersEqual(Reg,NR_RBX) or
+                                    fOptimizer.SuperRegistersEqual(Reg,NR_R12) or
+                                    fOptimizer.SuperRegistersEqual(Reg,NR_R13) or
+                                    fOptimizer.SuperRegistersEqual(Reg,NR_R14) or
+                                    fOptimizer.SuperRegistersEqual(Reg,NR_R15)) then Exit;
+                          end
+                        else if getsupreg(Reg) in Cpu.call_int_arg_wide_reads then Exit;
+                      end
+                    else if Cpu.opcode=A_RET then
+                      begin
+                        if fOptimizer.SuperRegistersEqual(Reg,NR_RAX) and
+                           Assigned(current_procinfo.procdef.returndef) and
+                           (current_procinfo.procdef.returndef.size>4) then Exit;
+                        if fOptimizer.SuperRegistersEqual(Reg,NR_RDX) and
+                           Assigned(current_procinfo.procdef.returndef) and
+                           (current_procinfo.procdef.returndef.size>8) then Exit;
+                      end
+                    else if (Cpu.opcode=A_JMP) or (Cpu.opcode=A_JCC) then
+                      begin
+                        if not IsJumpToLabel(Cpu) then Exit;
+                        TargetSym:=TAsmLabel(JumpTargetOp(Cpu)^.ref^.symbol);
+                        Before:=fOptimizer.BlockStart;
+                        PastInitial:=False;
+                        TargetFound:=False;
+                        while Assigned(Before) and (Before<>fOptimizer.BlockEnd) do
+                          begin
+                            if Before=fInitialJump then PastInitial:=True;
+                            if (Before.typ=ait_label) and (tai_label(Before).labsym=TargetSym) then
+                              begin
+                                if not PastInitial then Exit;
+                                TargetFound:=True;
+                                Break;
+                              end;
+                            Before:=tai(Before.Next);
+                          end;
+                        if not TargetFound then Exit;
+                      end
+                    else if is_calljmp(Cpu.opcode) then Exit
+                    else if Ch_All in insprop[Cpu.opcode].Ch then Exit
+                    else if fOptimizer.RegReadByInstruction(Reg,Scan) and not LowOnlyRead then Exit;
+                  end;
+                Scan:=tai(Scan.Next);
+              end;
+            Result:=not Assigned(fOptimizer.BlockEnd);
+          end;
+
+        begin
+          if Assigned(fSecondMovBlock) and
+            fOptimizer.RegModifiedBetween(Reg,fInitialJump,fFirstMovBlockStop) and
+            not FirstArmPrefillsLow then
+            Exit(False);
+          if not fOptimizer.RegInUsedRegs(Reg,fOptimizer.UsedRegs) then
+            Exit(True);
+          Scan:=tai(fInitialJump.Previous);
+          while Assigned(Scan) and (Scan<>fOptimizer.BlockStart) do
+            begin
+              if (Scan.typ=ait_label) or (Scan.typ=ait_marker) then Break;
+              if (Scan.typ=ait_instruction) and is_calljmp(taicpu(Scan).opcode) then Break;
+              if (Scan.typ=ait_regalloc) and
+                fOptimizer.SuperRegistersEqual(tai_regalloc(Scan).reg,Reg) then
+                begin
+                  if tai_regalloc(Scan).ratype=ra_dealloc then Exit(True);
+                  if tai_regalloc(Scan).ratype=ra_resize then Break;
+                  if tai_regalloc(Scan).ratype=ra_alloc then
+                    begin
+                      if getsubreg(tai_regalloc(Scan).reg) in [R_SUBL,R_SUBH,R_SUBW,R_SUBD] then
+                        Exit(True);
+                      Break;
+                    end;
+                end;
+              Scan:=tai(Scan.Previous);
+            end;
+          if Assigned(fMidLabel) and not Assigned(fSecondMovBlock) then
+            begin
+              if fOptimizer.CanDrop32BitZeroExtend(fInitialJump,Reg,fMidLabel) then
+                Exit(True);
+            end
+          else if fOptimizer.Upper32ZeroBefore(fInitialJump,Reg) then
+            Exit(True);
+          Result:=UpperNeverRead;
+        end;
+{$endif x86_64}
+
       var
         hp1: tai;
         RefModified: Boolean;
@@ -16177,6 +16497,13 @@ unit aoptx86;
               ait_instruction:
                 if MatchInstruction(hp1, A_MOV, [S_W, S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) then
                   begin
+{$ifdef x86_64}
+                    { CMOV r32 clears the high dword even on the skipped path.
+                      The second arm can also overwrite a result of the first. }
+                    if (taicpu(hp1).opsize = S_L) and
+                      not CanClearUpperOnSkip(taicpu(hp1).oper[1]^.reg,hp1) then
+                      Exit(-1);
+{$endif x86_64}
                     if fOptimizer.CanBeCMOV(hp1, fCondition, RefModified) then
                       begin
                         Inc(Result);
@@ -16540,6 +16867,10 @@ unit aoptx86;
         for X := 0 to ConstCount - 1 do
           if ConstVals[X] = CurrentVal then
             begin
+              { A register reserved for the first arm may have been written
+                before this use in the second arm. }
+              if fOptimizer.RegModifiedBetween(ConstRegs[X],start,p) then
+                Exit;
               ConstRegs[ConstCount] := ConstRegs[X];
               ConstSizes[ConstCount] := RegSize;
               ConstVals[ConstCount] := CurrentVal;
@@ -16705,9 +17036,14 @@ unit aoptx86;
                       taicpu(hp1).condition := condition;
                     end;
 
-                  { Store these writes to search for duplicates later on }
-                  RegWrites[Writes] := taicpu(hp1).oper[1]^.reg;
-                  Inc(Writes);
+                  { The first arm may only prefill a register if the second arm
+                    overwrites it before reading the old value. }
+                  if not fOptimizer.RegInOp(taicpu(hp1).oper[1]^.reg,taicpu(hp1).oper[0]^) and
+                    not fOptimizer.RegUsedBetween(taicpu(hp1).oper[1]^.reg,fMidLabel,hp1) then
+                    begin
+                      RegWrites[Writes] := taicpu(hp1).oper[1]^.reg;
+                      Inc(Writes);
+                    end;
                 end;
 
               fOptimizer.GetNextInstruction(hp1, hp1);

@@ -592,6 +592,7 @@ interface
          { Call-node ABI information for post-RA lifetime analysis only.
            Preserved registers are included; absent volatile registers die. }
          call_int_reads: tcpuregisterset;
+         call_int_arg_wide_reads: tcpuregisterset;
          call_int_reads_known: boolean;
 {$endif x86_64}
          constructor op_none(op : tasmop);

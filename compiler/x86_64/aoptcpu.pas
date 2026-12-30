@@ -34,6 +34,7 @@ type
   private
     function OptPass1DIV(var p: tai): Boolean;
     function PostPeepholeOptLoopAddress(p: tai): Boolean;
+    function PostSelectWidth(var p: tai): Boolean;
     function PostPeepholeOptImm64(var p: tai): Boolean;
   public
     function PrePeepHoleOptsCpu(var p: tai): boolean; override;
@@ -52,6 +53,146 @@ uses
   cgutils,
   paramgr,
   procinfo;
+
+    function TCpuAsmOptimizer.PostSelectWidth(var p: tai): Boolean;
+      const
+        Metadata = [ait_comment,ait_regalloc,ait_tempalloc,ait_force_line];
+      var
+        First, Last, Target, TestOp, Load: tai;
+        Source, TempReg, DestReg, WideReg: TRegister;
+
+      function NextLocal(Node: tai): tai;
+        begin
+          Result:=tai(Node.Next);
+          while Assigned(Result) and
+            ((Result.typ in Metadata) or
+             ((Result.typ=ait_align) and
+              (tai_align_abstract(Result).aligntype=1) and
+              (tai_align_abstract(Result).purpose=ap_none) and
+              not tai_align_abstract(Result).fixedfill) or
+             ((Result.typ=ait_label) and
+              (tai_label(Result).labsym.labeltype=alt_jump) and
+              (tai_label(Result).labsym.bind=AB_LOCAL) and
+              (tai_label(Result).labsym.getrefs=0))) do
+            Result:=tai(Result.Next);
+        end;
+
+      function PreviousLocal(Node: tai): tai;
+        begin
+          Result:=tai(Node.Previous);
+          while Assigned(Result) and (Result.typ in Metadata) do
+            Result:=tai(Result.Previous);
+        end;
+
+      function RegisterMove(Node: tai; Size: topsize): Boolean;
+        begin
+          Result:=Assigned(Node) and MatchInstruction(Node,A_MOV,[Size]) and
+            (taicpu(Node).ops=2) and
+            (taicpu(Node).oper[0]^.typ=top_reg) and
+            (taicpu(Node).oper[1]^.typ=top_reg) and
+            (getregtype(taicpu(Node).oper[0]^.reg)=R_INTREGISTER) and
+            (getregtype(taicpu(Node).oper[1]^.reg)=R_INTREGISTER);
+        end;
+
+      { Both arms leave the same low half. The following 32-bit IMUL
+        replaces the high half and the comparison flags before any use. }
+      function DropDeadWidthChoice: Boolean;
+        var
+          Next: tai;
+        begin
+          Next:=NextLocal(Target);
+          Result:=Assigned(Next) and MatchInstruction(Next,A_IMUL,[S_L]) and
+            (taicpu(Next).ops=2) and
+            (taicpu(Next).oper[0]^.typ=top_reg) and
+            MatchOperand(taicpu(Next).oper[1]^,DestReg);
+          if not Result then Exit;
+          tai_label(Target).labsym.decrefs;
+          RemoveInstruction(TestOp);
+          RemoveInstruction(First);
+          RemoveInstruction(Last);
+          RemoveCurrentP(p,Target);
+        end;
+
+      begin
+        Result:=False;
+        if not (cs_opt_level2 in current_settings.optimizerswitches) or
+           (taicpu(p).oper[0]^.typ<>top_ref) or
+           (taicpu(p).oper[0]^.ref^.offset<>0) then Exit;
+        First:=NextLocal(p);
+        if not RegisterMove(First,S_L) then Exit;
+        Last:=NextLocal(First);
+        if not RegisterMove(Last,S_L) then Exit;
+        Target:=NextLocal(Last);
+        if not Assigned(Target) or (Target.typ<>ait_label) or
+           (taicpu(p).oper[0]^.ref^.symbol<>tai_label(Target).labsym) or
+           (tai_label(Target).labsym.labeltype<>alt_jump) or
+           (tai_label(Target).labsym.bind<>AB_LOCAL) or
+           (tai_label(Target).labsym.getrefs<>1) then Exit;
+
+        Source:=taicpu(First).oper[0]^.reg;
+        TempReg:=taicpu(First).oper[1]^.reg;
+        DestReg:=taicpu(Last).oper[1]^.reg;
+        if SuperRegistersEqual(TempReg,DestReg) or
+           (getsupreg(TempReg) in [RS_ESP,RS_EBP]) or
+           (getsupreg(DestReg) in [RS_ESP,RS_EBP]) or
+           not Assigned(FindRegAlloc(TempReg,tai(p.Next))) or
+           not Assigned(FindRegDeAlloc(TempReg,tai(Last.Next))) then Exit;
+
+        TestOp:=PreviousLocal(p);
+        if not Assigned(TestOp) or
+           not MatchInstruction(TestOp,A_TEST,A_CMP,[]) or
+           (taicpu(TestOp).ops<>2) or
+           not (taicpu(TestOp).oper[0]^.typ in [top_reg,top_const]) or
+           (taicpu(TestOp).oper[1]^.typ<>top_reg) then Exit;
+        Load:=PreviousLocal(TestOp);
+        if RegisterMove(Load,S_Q) and
+           SuperRegistersEqual(taicpu(Load).oper[1]^.reg,DestReg) and
+           not RegInInstruction(DestReg,TestOp) then
+          begin
+            WideReg:=taicpu(Load).oper[0]^.reg;
+            if not SuperRegistersEqual(WideReg,DestReg) and
+               not SuperRegistersEqual(WideReg,TempReg) and
+               (SuperRegistersEqual(Source,WideReg) or
+                SuperRegistersEqual(Source,DestReg)) and
+               (SuperRegistersEqual(taicpu(Last).oper[0]^.reg,WideReg) or
+                SuperRegistersEqual(taicpu(Last).oper[0]^.reg,DestReg) or
+                SuperRegistersEqual(taicpu(Last).oper[0]^.reg,TempReg)) then
+              begin
+                { The skipped path needs the full value from a separate register. }
+                taicpu(Load).changeopsize(S_L);
+                setsubreg(taicpu(Load).oper[0]^.reg,R_SUBD);
+                setsubreg(taicpu(Load).oper[1]^.reg,R_SUBD);
+                if DropDeadWidthChoice then Exit(True);
+                tai_label(Target).labsym.decrefs;
+                taicpu(p).opcode:=A_CMOVcc;
+                taicpu(p).is_jmp:=False;
+                taicpu(p).changeopsize(S_Q);
+                taicpu(p).ops:=2;
+                taicpu(p).loadreg(0,WideReg);
+                taicpu(p).loadreg(1,newreg(R_INTREGISTER,getsupreg(DestReg),R_SUBQ));
+                RemoveInstruction(First);
+                RemoveInstruction(Last);
+                Exit(True);
+              end;
+          end;
+
+        { The branch already allocates a private temporary for the low value. }
+        if not (SuperRegistersEqual(taicpu(Last).oper[0]^.reg,Source) or
+                SuperRegistersEqual(taicpu(Last).oper[0]^.reg,TempReg)) or
+           SuperRegistersEqual(TempReg,Source) or
+           RegInUsedRegs(TempReg,UsedRegs) or
+           not Assigned(FindRegDeAlloc(NR_DEFAULTFLAGS,tai(p.Next))) then Exit;
+        if (Source=DestReg) and DropDeadWidthChoice then Exit(True);
+        AllocRegBetween(NR_DEFAULTFLAGS,p,Last,UsedRegs);
+        taicpu(Last).opcode:=A_CMOVcc;
+        taicpu(Last).condition:=inverse_cond(taicpu(p).condition);
+        taicpu(Last).changeopsize(S_Q);
+        taicpu(Last).loadreg(0,newreg(R_INTREGISTER,getsupreg(TempReg),R_SUBQ));
+        taicpu(Last).loadreg(1,newreg(R_INTREGISTER,getsupreg(DestReg),R_SUBQ));
+        tai_label(Target).labsym.decrefs;
+        RemoveCurrentP(p,First);
+        Result:=True;
+      end;
 
     function TCpuAsmOptimizer.PostPeepholeOptImm64(var p: tai): Boolean;
       const
@@ -758,6 +899,8 @@ uses
                     if not Result then
                       Result:=PostPeepholeOptMov(p);
                   end;
+                A_Jcc:
+                  Result:=PostSelectWidth(p);
                 A_AND:
                   Result:=PostPeepholeOptAnd(p);
                 A_MOVSX,

@@ -7,7 +7,10 @@ from itertools import product
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+
+import conditional
 
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +90,7 @@ def main():
     source, rows = generate()
     (output / "width_matrix.dpr").write_text(source, encoding="utf-8")
     (output / "oracle.txt").write_text("\n".join(str(row[2]) for row in rows) + "\n", encoding="utf-8")
+    conditional_source, branches = conditional.generate(output)
     results = []
     for mode in ("O-", "O2", "O3"):
         directory = output / mode
@@ -101,7 +105,75 @@ def main():
         for position, ((index, data, value), observed) in enumerate(zip(rows, actual)):
             if observed != str(value):
                 raise RuntimeError(f"{mode}: row {position}, case {index} {CASES[index]}, input {data}: expected {value}, got {observed}")
-        results.append({"mode": mode, "rows": len(rows)})
+        execute([*command[:-1], str(conditional_source)], directory, "compile-conditional", 120)
+        conditional.check(directory / ("conditional_width.exe" if os.name == "nt" else "conditional_width"), branches)
+        if mode != "O-":
+            execute([*command[:-1], "-al", str(HERE / "select_width.pas")], directory, "compile-select-width", 120)
+            selected = directory / ("select_width.exe" if os.name == "nt" else "select_width")
+            if execute([str(selected)], directory, "run-select-width", 30).strip() != "SELECT_WIDTH_PASS":
+                raise RuntimeError(f"{mode}: width selection returned wrong values")
+            asm = (directory / "select_width.s").read_text()
+            for name in ("SELECTMS", "SELECTSYS"):
+                match = re.search(rf"^P\$SELECT_WIDTH_\$\$_{name}\$[^:]+:$", asm, re.M)
+                if match is None:
+                    raise RuntimeError(f"{mode}: missing {name} assembly")
+                body = asm[match.end():asm.index("\tret", match.end())]
+                operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
+                if (operations[:2] != ["movl", "testb"] or len(operations) != 3 or
+                        not re.fullmatch(r"cmov\w+q", operations[2])):
+                    raise RuntimeError(f"{mode}: {name} lost its three-instruction width selection: {operations}")
+            match = re.search(r"^P\$SELECT_WIDTH_\$\$_NOCOPY\$[^:]+:$", asm, re.M)
+            if match is None:
+                raise RuntimeError(f"{mode}: missing NoCopy assembly")
+            body = asm[match.end():asm.index("\tret", match.end())]
+            operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
+            if operations != ["leaq", "testb", "movl", "cmoveq"]:
+                raise RuntimeError(f"{mode}: NoCopy lost its branchless width selection: {operations}")
+            for name in ("HASH32MS", "HASH32SYS"):
+                match = re.search(rf"^P\$SELECT_WIDTH_\$\$_{name}\$[^:]+:$", asm, re.M)
+                if match is None:
+                    raise RuntimeError(f"{mode}: missing {name} assembly")
+                body = asm[match.end():asm.index("\tret", match.end())]
+                operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
+                if operations != ["imull", "leal"]:
+                    raise RuntimeError(f"{mode}: {name} retained a dead width choice: {operations}")
+            execute([*command[:-1], "-al", str(HERE / "prefill_width.pas")], directory, "compile-prefill", 120)
+            prefill = directory / ("prefill_width.exe" if os.name == "nt" else "prefill_width")
+            if execute([str(prefill)], directory, "run-prefill", 30).strip() != "PREFILL_PASS":
+                raise RuntimeError(f"{mode}: two-arm width selection returned wrong values")
+            asm = (directory / "prefill_width.s").read_text()
+            match = re.search(r"^P\$PREFILL_WIDTH_\$\$_BOTHCONST\$[^:]+:$", asm, re.M)
+            if match is None:
+                raise RuntimeError(f"{mode}: missing two-arm assembly")
+            body = asm[match.end():asm.index("\tret", match.end())]
+            operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
+            if (operations[:5] != ["movl"] * 4 + ["testb"] or
+                    len(operations) != 8 or
+                    not all(re.fullmatch(r"cmov\w+l", op) for op in operations[5:7]) or
+                    operations[7] != "leal"):
+                raise RuntimeError(f"{mode}: two-arm width selection grew: {operations}")
+        execute([*command[:-1], str(HERE / "xmm_regalloc.pas")], directory, "compile-xmm", 120)
+        xmm = directory / ("xmm_regalloc.exe" if os.name == "nt" else "xmm_regalloc")
+        observed = execute([str(xmm)], directory, "run-xmm", 30).splitlines()
+        if observed != ["4294967303", "7", "12"]:
+            raise RuntimeError(f"{mode}: XMM allocation marker changed a live integer result: {observed!r}")
+        execute([*command[:-1], str(HERE / "width_regressions.pas")], directory, "compile-regressions", 120)
+        regressions = directory / ("width_regressions.exe" if os.name == "nt" else "width_regressions")
+        if execute([str(regressions)], directory, "run-regressions", 30).strip() != "WIDTH_REGRESSIONS_PASS":
+            raise RuntimeError(f"{mode}: width regression fixture returned unexpected output")
+        pointer_runtime = None
+        if mode != "O-":
+            execute([*command[:-1], "-al", str(HERE / "pointer_skip.pas")], directory, "compile-pointer-skip", 120)
+            asm = (directory / "pointer_skip.s").read_text()
+            probe = asm.split("P$POINTER_SKIP_$$_PROBE$PCARDINAL$BOOLEAN:", 1)[1].split("\tret", 1)[0]
+            if not re.search(r"\tj\w+\s+\.Lj\d+\s*\n\tmovl\s+U_\$P\$POINTER_SKIP_\$\$_G", probe):
+                raise RuntimeError(f"{mode}: pointer load is not guarded by a branch")
+            pointer = directory / ("pointer_skip.exe" if os.name == "nt" else "pointer_skip")
+            pointer_runtime = execute([str(pointer)], directory, "run-pointer-skip", 30).strip()
+            if pointer_runtime not in ("POINTER_SKIP_PASS high", "POINTER_SKIP_PASS low") or (os.name == "nt" and pointer_runtime != "POINTER_SKIP_PASS high"):
+                raise RuntimeError(f"{mode}: pointer fixture did not pass: {pointer_runtime!r}")
+        results.append({"mode": mode, "rows": len(rows), "conditional_rows": len(branches),
+                        "pointer_runtime": pointer_runtime})
     structural = output / "structural"
     execute([os.sys.executable, str(HERE / "structural_gate.py"),
              "--compiler", "candidate=" + str(compiler), "--config", str(config),
@@ -122,8 +194,9 @@ def main():
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"REGISTER_WIDTH_GATE_PASS original_functions={len(CASES)} "
           f"structural_functions={structural_report['functions']} "
-          f"oracle_rows_per_mode={len(rows) + structural_report['rows']} "
-          f"flags_rows={len(flags_report['results'])} modes=3")
+          f"oracle_rows_per_mode={len(rows) + len(branches) + structural_report['rows']} "
+          f"flags_rows={len(flags_report['results'])} modes=3 "
+          f"pointer_runtime={','.join(run['pointer_runtime'] or '-' for run in results)}")
 
 
 if __name__ == "__main__":
