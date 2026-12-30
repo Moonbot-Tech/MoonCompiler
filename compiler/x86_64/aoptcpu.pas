@@ -34,6 +34,7 @@ type
   private
     function OptPass1DIV(var p: tai): Boolean;
     function PostPeepholeOptLoopAddress(p: tai): Boolean;
+    function PostFloatParity(var p: tai): Boolean;
     function PostSelectWidth(var p: tai): Boolean;
     function PostPeepholeOptImm64(var p: tai): Boolean;
   public
@@ -53,6 +54,58 @@ uses
   cgutils,
   paramgr,
   procinfo;
+
+    function TCpuAsmOptimizer.PostFloatParity(var p: tai): Boolean;
+      const
+        Metadata = [ait_comment,ait_regalloc,ait_tempalloc,ait_force_line];
+      var
+        Compare, NextJump, Store: tai;
+      begin
+        Result:=False;
+        if (taicpu(p).condition<>C_P) or
+           (taicpu(p).ops<>1) or
+           (taicpu(p).oper[0]^.typ<>top_ref) or
+           not (taicpu(p).oper[0]^.ref^.symbol is TAsmLabel) or
+           Assigned(taicpu(p).oper[0]^.ref^.relsymbol) then
+          Exit;
+        Compare:=tai(p.Previous);
+        while Assigned(Compare) and (Compare.typ in Metadata) do
+          Compare:=tai(Compare.Previous);
+        NextJump:=tai(p.Next);
+        while Assigned(NextJump) and (NextJump.typ in Metadata) do
+          NextJump:=tai(NextJump.Next);
+        if not Assigned(Compare) or not Assigned(NextJump) or
+           not MatchInstruction(Compare,A_COMISD,[]) or
+           (taicpu(Compare).ops<>2) or
+           (taicpu(Compare).oper[0]^.typ<>top_ref) or
+           (taicpu(Compare).oper[1]^.typ<>top_reg) or
+           not MatchInstruction(NextJump,A_Jcc,[]) or
+           (taicpu(NextJump).ops<>1) or
+           (taicpu(NextJump).oper[0]^.typ<>top_ref) or
+           not (taicpu(NextJump).condition in [C_BE,C_NA]) or
+           not MatchOperand(taicpu(p).oper[0]^,taicpu(NextJump).oper[0]^) then
+          Exit;
+        Store:=tai(NextJump.Next);
+        while Assigned(Store) and
+          ((Store.typ in Metadata) or
+           ((Store.typ=ait_label) and
+            (tai_label(Store).labsym.labeltype=alt_jump) and
+            (tai_label(Store).labsym.bind=AB_LOCAL) and
+            (tai_label(Store).labsym.getrefs=0))) do
+          Store:=tai(Store.Next);
+        if not Assigned(Store) or
+           not MatchInstruction(Store,A_MOVSD,[]) or
+           (taicpu(Store).ops<>2) or
+           (taicpu(Store).oper[0]^.typ<>top_reg) or
+           (taicpu(Store).oper[1]^.typ<>top_ref) or
+           not MatchOperand(taicpu(Compare).oper[0]^,taicpu(Store).oper[1]^) or
+           not MatchOperand(taicpu(Compare).oper[1]^,taicpu(Store).oper[0]^) then
+          Exit;
+        { COMISD sets CF=PF=ZF=1 for NaN, so JBE covers JP. }
+        TAsmLabel(taicpu(p).oper[0]^.ref^.symbol).DecRefs;
+        RemoveCurrentP(p,NextJump);
+        Result:=True;
+      end;
 
     function TCpuAsmOptimizer.PostSelectWidth(var p: tai): Boolean;
       const
@@ -900,7 +953,11 @@ uses
                       Result:=PostPeepholeOptMov(p);
                   end;
                 A_Jcc:
-                  Result:=PostSelectWidth(p);
+                  begin
+                    Result:=PostFloatParity(p);
+                    if not Result then
+                      Result:=PostSelectWidth(p);
+                  end;
                 A_AND:
                   Result:=PostPeepholeOptAnd(p);
                 A_MOVSX,

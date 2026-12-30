@@ -26,6 +26,12 @@ begin
   Result := P^;
 end;
 
+function MaybeSetFloatMax(P: PDouble; A: Double): Double; noinline;
+begin
+  If A > P^ then P^ := A;
+  Result := P^;
+end;
+
 function Local(A, B: Int64): Int64; noinline;
 var X: Int64;
 begin
@@ -67,10 +73,14 @@ var
   Memory: Pointer;
   Data: PData;
   Values: array[0..1] of Int64;
+  NaNBits: QWord;
+  NaNValue: Double;
 {$ifdef Windows}
   OldProtect: Cardinal;
 {$endif}
 begin
+  NaNBits := $7ff8000000000001;
+  Move(NaNBits, NaNValue, SizeOf(NaNValue));
 {$ifdef Windows}
   Memory := VirtualAlloc(nil, 4096, MEM_COMMIT or MEM_RESERVE, PAGE_READWRITE);
   If Memory = nil then Halt(2);
@@ -91,6 +101,8 @@ begin
   try
     If (MaybeSetInt(@Data^.I, 9) <> 7) or
       (MaybeSetFloat(@Data^.F, 9.0) <> 7.0) or
+      (MaybeSetFloatMax(@Data^.F, 5.0) <> 7.0) or
+      (MaybeSetFloatMax(@Data^.F, NaNValue) <> 7.0) or
       (ArrayArg(Data^.A, 0, 9) <> 7) then Halt(4);
   except
     on E: EAccessViolation do begin
@@ -105,6 +117,7 @@ begin
 {$endif}
   If (MaybeSetInt(@Data^.I, 5) <> 5) or
     (MaybeSetFloat(@Data^.F, 5.0) <> 5.0) or
+    (MaybeSetFloatMax(@Data^.F, 9.0) <> 9.0) or
     (Local(9, 7) <> 7) or (Local(5, 7) <> 5) or
     (LocalRecord(9, 7) <> 7) or (LocalRecord(5, 7) <> 5) or
     (LocalArray(0, 9) <> 7) or (LocalArray(1, 5) <> 5) then Halt(7);

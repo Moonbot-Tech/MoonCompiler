@@ -48,6 +48,9 @@ def main():
         if level != "O-":
             run([*command[:-1], "-al", str(SOURCE)], directory, "compile-asm")
             asm = (directory / (SOURCE.stem + ".s")).read_text()
+            float_max = body(asm, "MAYBESETFLOATMAX")
+            if re.search(r"\tjp\s+", float_max) or not re.search(r"\tj(?:be|na)\s+", float_max):
+                raise RuntimeError(f"{level}: float max retained redundant parity branch")
             for name in ("LOCAL", "LOCALARRAY", "LOCALRECORD", "EXPLICITBOTH"):
                 if not re.search(r"\tcmov\w+q", body(asm, name)):
                     raise RuntimeError(f"{level}: {name} lost its CMOV")
