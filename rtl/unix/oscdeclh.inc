@@ -44,8 +44,8 @@ const
 
     function  FPSigProcMask(how:cint;nset : psigset;oset : psigset):cint;cdecl; external clib name 'sigprocmask';
     function  FPSigProcMask(how:cint;const nset : sigset;var oset : sigset):cint;cdecl; external clib name 'sigprocmask';
-    Function  FpSigPending   (var nset : sigset): cInt; external clib name 'sigpending';
-    Function  FpSigSuspend   (constref sigmask : TSigSet): cInt; external clib name 'sigsuspend';
+    Function  FpSigPending   (var nset : sigset): cInt; {$ifdef darwin}cdecl; {$endif}external clib name 'sigpending';
+    Function  FpSigSuspend   (constref sigmask : TSigSet): cInt; {$ifdef darwin}cdecl; {$endif}external clib name 'sigsuspend';
 {$if not defined(darwin) and not defined(haiku) and not defined(beos)}
     Function  FpSigTimedWait (Constref sigset : TSigSet; info : Psiginfo; timeout:Ptimespec): cInt; cdecl; external clib name 'sigtimedwait';
 {$endif}
@@ -63,7 +63,7 @@ const
 
     Function  FpAlarm      (seconds : cuint) : cuint; cdecl;external clib name 'alarm';
     Function  FpPause   : cInt; cdecl; external clib name 'pause';
-    Function  FpSleep      (seconds : cuint): cuint; external clib name 'sleep';
+    Function  FpSleep      (seconds : cuint): cuint; {$ifdef darwin}cdecl; {$endif}external clib name 'sleep';
 
     Function  FpGetpid  : TPid; cdecl;external clib name 'getpid';
     Function  FpGetppid : TPid;cdecl;external clib name 'getppid';

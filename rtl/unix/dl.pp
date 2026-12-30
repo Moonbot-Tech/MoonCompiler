@@ -110,11 +110,8 @@ type
     {Plus additional fields private to the implementation }
   end;
 
-{$if defined(BSD) or defined(LINUX)}
+{$if (defined(BSD) and not defined(DARWIN)) or defined(LINUX)}
 function dlinfo(Lib:pointer;request:longint;info:pointer):longint;cdecl;external Libdl;
-{$else}
-{ Fortunately investigating the sources of open source projects brought the understanding, that
-  `handle` is just a `struct link_map*` that contains full library name.}
 {$endif}
 
 

@@ -68,7 +68,7 @@ cp -R "$root/runtime/mormot" "$root/runtime/moonormot.need.inc" "$dest/runtime/"
 mkdir -p "$dest/runtime/reporting/native"
 cp runtime/reporting/{*.pas,moon_diagnostics_darwin.inc,LICENSE.md} "$dest/runtime/reporting/"
 cp runtime/reporting/native/moon_diagnostics_darwin.c "$dest/runtime/reporting/native/"
-clang -O2 -Wall -Werror -arch arm64 -c "$root/runtime/reporting/native/moon_diagnostics_darwin.c" -o "$dest/runtime/reporting/native/moon_diagnostics_darwin.o"
+clang -O2 -Wall -Werror -arch arm64 -mmacosx-version-min=11.0 -c "$root/runtime/reporting/native/moon_diagnostics_darwin.c" -o "$dest/runtime/reporting/native/moon_diagnostics_darwin.o"
 echo "-XR$(xcrun --sdk macosx --show-sdk-path)" > "$dest/etc/moon-base.cfg"
 cat >> "$dest/etc/moon-base.cfg" <<'MC'
 -Fu$FPCBINDIR/../lib/fpc/@VERSION@/units/$FPCTARGET

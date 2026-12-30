@@ -57,6 +57,16 @@ def rtl_imports(sdk: Path) -> set[str]:
 
         # Resolve unit-to-unit imports first. Startup supplies these two symbols in the executable.
         found = symbols("-uj") - symbols("-gUj") - {"PASCALMAIN", "_stklen"}
+        # Interface-only imports have no relocation until a client calls them.
+        for unit, required in (("dl", {"dlopen", "dlclose", "dlsym", "dlerror"}),
+                               ("baseunix", {"sleep", "sigpending", "sigsuspend"})):
+            declared = subprocess.check_output(
+                [sdk / "bin/ppudump", "-VI", folder / f"rtl/{unit}.ppu"], text=True, timeout=30)
+            imports = re.findall(r"^\s+(\S+) as (\S+)\(OrdNr:", declared, re.M)
+            bindings = {name for name, symbol in imports if symbol == "_" + name}
+            if not required <= bindings or len(bindings) != len(set(imports)):
+                raise SystemExit(f"Invalid Darwin import spelling in {profile}/{unit}")
+            found.update(bindings)
         if len(found) < 170:
             raise SystemExit(f"Unexpected RTL inventory for {profile}: {len(found)}")
         names.update(found)
