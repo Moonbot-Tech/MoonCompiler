@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Preserve conditional memory writes while keeping private Min/Max fast paths."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+
+
+SOURCE = Path(__file__).with_name("conditional_store.pas")
+
+
+def run(command, directory, label):
+    result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=120)
+    (directory / f"{label}.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    if result.returncode:
+        raise RuntimeError(f"{label} exited {result.returncode}; see {directory / (label + '.log')}")
+    return result.stdout
+
+
+def body(asm, name):
+    match = re.search(rf"^P\$CONDITIONAL_STORE_\$\$_{name}\$[^:]+:$", asm, re.M)
+    if match is None:
+        raise RuntimeError(f"missing {name} in assembly")
+    return asm[match.end():asm.index("\tret", match.end())]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    compiler = args.compiler.resolve()
+    config = args.config.resolve()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    for level in ("O-", "O2", "O3"):
+        directory = output / level
+        directory.mkdir()
+        command = [str(compiler), "-n", "@" + str(config), "-" + level,
+                   "-FU" + str(directory), "-FE" + str(directory), str(SOURCE)]
+        run(command, directory, "compile")
+        executable = directory / (SOURCE.stem + (".exe" if os.name == "nt" else ""))
+        if run([str(executable)], directory, "run").strip() != "COND_MINMAX_PASS":
+            raise RuntimeError(f"{level}: wrong result")
+        if level != "O-":
+            run([*command[:-1], "-al", str(SOURCE)], directory, "compile-asm")
+            asm = (directory / (SOURCE.stem + ".s")).read_text()
+            for name in ("LOCAL", "LOCALARRAY", "LOCALRECORD", "EXPLICITBOTH"):
+                if not re.search(r"\tcmov\w+q", body(asm, name)):
+                    raise RuntimeError(f"{level}: {name} lost its CMOV")
+    print("COND_MINMAX_PASS O- O2 O3: conditional external store; private and explicit-write CMOV")
+
+
+if __name__ == "__main__":
+    main()

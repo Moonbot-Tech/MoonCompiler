@@ -1780,6 +1780,21 @@ implementation
 
     function tifnode.internalsimplify(warn: boolean) : tnode;
 {$if defined(HAS_MINMAX_INTRINSICS)}
+      { A one-arm Min/Max adds a store on the skipped path. Only unescaped
+        routine storage can absorb that store, including fixed aggregates. }
+      function minmax_target_is_private(target: tnode): boolean;
+        begin
+          target:=actualtargetnode(@target)^;
+          if (target.nodetype=vecn) and
+             is_normal_array(tvecnode(target).left.resultdef) then
+            result:=minmax_target_is_private(tvecnode(target).left)
+          else if (target.nodetype=subscriptn) and
+                  (tsubscriptnode(target).left.resultdef.typ=recorddef) then
+            result:=minmax_target_is_private(tsubscriptnode(target).left)
+          else
+            result:=node_is_private_routine_storage(target);
+        end;
+
       var
         thenstmnt, elsestmnt: tnode;
         in_nr: tinlinenumber;
@@ -1844,6 +1859,7 @@ implementation
           (thenstmnt.nodetype=assignn) and ((t1=nil) or (elsestmnt.nodetype=assignn)) and
           not might_have_sideeffects(left,[]) and
           not might_have_sideeffects(tassignmentnode(thenstmnt).left,[]) and
+           ((t1<>nil) or minmax_target_is_private(tassignmentnode(thenstmnt).left)) and
           ((t1=nil) or tassignmentnode(thenstmnt).left.isequal(tassignmentnode(elsestmnt).left)) and
 {$if defined(i386) or defined(x86_64)}
 {$ifdef i386}
