@@ -204,6 +204,9 @@ jobs:
           python3 qualification/optimizer-core/setcc-compare/run_ir_gate.py \
             --compiler "$pp" --config toolchain/ide/etc/fpc.cfg \
             --output .qualification/ci-linux-setcc-ir
+          python3 qualification/optimizer-core/cmov-reorder/run_ir_gate.py \
+            --compiler "$pp" --config toolchain/ide/etc/fpc.cfg \
+            --output .qualification/ci-linux-cmov-reorder-ir
           python3 qualification/optimizer-core/value-in-register/run_ir_gate.py \
             --compiler "$pp" --config toolchain/ide/etc/fpc.cfg \
             --output .qualification/ci-linux-value-forward-ir
@@ -619,6 +622,10 @@ jobs:
             --compiler $Compiler --config .\toolchain\ide\bin\x86_64-win64\fpc.cfg `
             --output .\.qualification\ci-win64-setcc-ir
           If ($LASTEXITCODE -ne 0) { throw 'SETcc IR gate failed' }
+          python .\qualification\optimizer-core\cmov-reorder\run_ir_gate.py `
+            --compiler $Compiler --config .\toolchain\ide\bin\x86_64-win64\fpc.cfg `
+            --output .\.qualification\ci-win64-cmov-reorder-ir
+          If ($LASTEXITCODE -ne 0) { throw 'CMOV reorder IR gate failed' }
           python .\qualification\optimizer-core\value-in-register\run_ir_gate.py `
             --compiler $Compiler --config .\toolchain\ide\bin\x86_64-win64\fpc.cfg `
             --output .\.qualification\ci-win64-value-forward-ir

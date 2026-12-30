@@ -3067,6 +3067,8 @@ unit aoptx86;
             MatchOperand(taicpu(hp1).oper[0]^, taicpu(p).oper[1]^.reg) and
             MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) do
             begin
+              { Swapping the CMOV writes its source earlier. }
+              if RegUsedBetween(taicpu(p).oper[0]^.reg,p,hp1) then Break;
               TransferUsedRegs(TmpUsedRegs);
               UpdateUsedRegsBetween(TmpUsedRegs, p, hp1);
               if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) then
@@ -12894,7 +12896,9 @@ unit aoptx86;
       }
       hp1 := p;
       while GetNextInstruction(hp1, hp1) and
-        MatchInstruction(hp1, A_MOV, A_CMOVcc, []) do { loop };
+        MatchInstruction(hp1, A_MOV, A_CMOVcc, []) do
+        { Turning the CMOV into a MOV changes the value seen here. }
+        if RegReadByInstruction(taicpu(p).oper[1]^.reg,hp1) then Exit;
 
       if (hp1.typ = ait_instruction) and
         (taicpu(hp1).opcode = A_Jcc) and
