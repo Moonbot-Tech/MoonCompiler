@@ -8,6 +8,7 @@ type
   end;
   TProbe = class(TCpuAsmOptimizer)
     function Run(var P: tai): Boolean;
+    function RunShift(var P: tai): Boolean;
   end;
 var BeforeHeap,AfterHeap:THeapStatus; I:LongInt;
 constructor TProbeProc.Create(ParentInfo: tprocinfo);
@@ -17,6 +18,28 @@ end;
 function TProbe.Run(var P: tai): Boolean;
 begin
   Result:=PeepHoleOptPass2Cpu(P);
+end;
+function TProbe.RunShift(var P: tai): Boolean;
+begin
+  Result:=PeepHoleOptPass1Cpu(P);
+end;
+procedure CheckShift(Op: TAsmOp; ShiftFirst, ShouldFold: Boolean);
+var L:TAsmList; O:TProbe; P:tai; Shift,Use:taicpu;
+begin
+  L:=TAsmList.Create;
+  Shift:=taicpu.op_reg_reg_const(A_LSL,NR_X10,NR_X0,1);
+  L.Concat(Shift);
+  if ShiftFirst then
+    Use:=taicpu.op_reg_reg_reg(Op,NR_X2,NR_X10,NR_X1)
+  else
+    Use:=taicpu.op_reg_reg_reg(Op,NR_X2,NR_X1,NR_X10);
+  L.Concat(Use);
+  L.Concat(tai_regalloc.DeAlloc(NR_X10,nil));
+  O:=TProbe.Create(L);
+  P:=Shift;
+  if O.RunShift(P)<>ShouldFold then Halt(7);
+  O.Free;
+  L.Free;
 end;
 procedure CheckCase(FirstDuplicate,SecondRead: Boolean);
 var L:TAsmList; O:TProbe; P:tai; A,B,J0,J1,J2:taicpu;
@@ -73,6 +96,11 @@ begin
   CheckCase(True,False);
   CheckCase(False,True);
   CheckCase(False,False);
+  CheckShift(A_BIC,True,False);
+  CheckShift(A_ORN,True,False);
+  CheckShift(A_BIC,False,True);
+  CheckShift(A_AND,True,True);
+  CheckShift(A_EON,True,True);
   BeforeHeap:=GetHeapStatus;
   for I:=1 to 1024 do CheckCase(False,False);
   AfterHeap:=GetHeapStatus;

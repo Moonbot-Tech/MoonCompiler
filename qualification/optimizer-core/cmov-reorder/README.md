@@ -23,3 +23,6 @@ overwrite. These checks exercise the optimizer's instruction lists; they do
 not require an AArch64 runtime or claim Pascal reachability of each list.
 Repeating the AArch64 case also checks that its heap-allocated tracking object
 is released; the former `New` followed by `Done` leaked that object.
+The AArch64 Pass1 checks that a shifted first source is not swapped with the
+second source of BIC or ORN. A shifted last source and commutative AND/EON
+remain foldable.
