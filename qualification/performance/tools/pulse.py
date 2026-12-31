@@ -24,6 +24,7 @@ from pathlib import Path
 PERF_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PERF_ROOT.parents[1]
 COMMON = PERF_ROOT / "common"
+MINMAX_CONFIG = Path(__file__).with_name("pulse_minmax.cfg")
 RESULTS = PERF_ROOT / "results" / "pulse"
 IS_WINDOWS = os.name == "nt"
 PULSE_THREAD_WORKER_CPUS = 8
@@ -328,6 +329,7 @@ def moon_toolchain_identity(toolchain: Path) -> dict[str, object]:
         "fpc_sha256": sha256(moon_fpc),
         "config": str(moon_cfg.resolve()),
         "config_sha256": sha256(moon_cfg),
+        "minmax_config_sha256": sha256(MINMAX_CONFIG),
         "backend": str(backend),
         "backend_sha256": sha256(backend),
     }
@@ -412,6 +414,7 @@ def build_moon(
         # The release's build/build.ps1 supplied the application's full profile.
         *([] if moon_cfg.with_name("moon-base.cfg").is_file() else
           [f"@{Path(__file__).with_name('pulse_legacy_release.cfg')}"]),
+        f"@{MINMAX_CONFIG}",
         "-B",
         # Pulse inspects static symbols; ordinary releases may strip them.
         "-Xs-",

@@ -30,6 +30,15 @@ language or Release profile. For old toolchains without `moon-base.cfg`,
 release's build driver, after its template config. Both configuration inputs
 are included in the recorded identity.
 
+Pulse uses the **application Release default** on Windows, Linux and macOS.
+After the SDK options, [pulse_minmax.cfg](tools/pulse_minmax.cfg) requests
+`-OoMINMAXSTORE` on both sides when supported, as in MoonBot, Arbitrage and
+MoonBacktest. Its hash is recorded with the build. The switch permits writing
+back an unchanged value on a skipped Min/Max update. A standalone comparison
+can override it with `--moon-extra-option=-OoNOMINMAXSTORE` on supporting SDKs.
+The [compiler default](../../doc/OPTIMIZER.md#conditional-minmax-stores)
+preserves conditional writes to exposed memory.
+
 `test_pulse_profile.py` checks the effective language, Unicode, namespace,
 defines and runtime checks with a real compiler when `PULSE_TEST_TOOLCHAIN`
 names an installed toolchain. `PULSE_TEST_MM_SOURCE` optionally selects its

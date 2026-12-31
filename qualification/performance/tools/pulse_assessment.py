@@ -310,6 +310,8 @@ def write_report(output: Path, machines: dict[str, dict | None]) -> None:
             lines.append(f"{machine}: нет завершённого замера.")
             continue
         lines.append(f"{machine}: {result.get('machine', {}).get('cpu_work_unit', 'единицы в отчёте машины')}.")
+        if result.get("candidate_toolchain", {}).get("minmax_config_sha256"):
+            lines.append(f"На {machine} для обеих сборок выбран Release с `-OoMINMAXSTORE` там, где SDK поддерживает ключ.")
         if result.get("elapsed_seconds"):
             lines.append(f"{machine}: проход занял {result['elapsed_seconds'] / 60:.1f} мин, из них замер "
                          f"{result.get('measurement_seconds', 0) / 60:.1f} мин (остальное — сборка программ и разбор).")

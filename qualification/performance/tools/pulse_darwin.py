@@ -17,7 +17,7 @@ def build(name, source, sdk, orm, output):
     if name in ("heartbeat", "mormot-json", "zlib"):
         paths += [orm / d for d in ("core", "lib", "net", "crypt", "db", "rest", "orm", "app")]
         paths += [sdk / "runtime/mormot"]
-    cmd = [sdk / "bin/fpc", "-B", "-vew", "-dRELEASE", "-O3", "-Xs-",
+    cmd = [sdk / "bin/fpc", "-B", "-vew", "-dRELEASE", "-O3", f"@{pulse.MINMAX_CONFIG}", "-Xs-",
            "-dPULSE_DARWIN_ARM64", f"-FE{dest}", f"-FU{dest}"]
     if name == "threads":
         cmd += ["-dFPCMM_SMALLPOOL_REUSE_TEST", "-dFPCMM_MEDIUMLASTFREE_TEST"]
@@ -99,6 +99,7 @@ def main():
     system, = (sdk / "lib/fpc").glob("*/units/aarch64-darwin/rtl/system.o")
     files = [sdk / "bin/ppca64", sdk / "etc/fpc.cfg", sdk / "runtime/mm/mormot.core.fpcx64mm.pas", system]
     results = {"sdk": str(sdk), "orm": str(orm), "macos": platform.mac_ver()[0],
+               "minmax_config_sha256": pulse.sha256(pulse.MINMAX_CONFIG),
                "sha256": {str(p.relative_to(sdk)): pulse.sha256(p) for p in files}, "programs": {}, "errors": {}}
     for name, source in pulse.PROGRAMS.items():
         try:

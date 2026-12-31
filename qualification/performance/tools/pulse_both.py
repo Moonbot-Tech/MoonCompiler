@@ -29,6 +29,7 @@ SYNC_FILES = (
     "qualification/performance/move/pulse_move.dpr",
     "qualification/performance/pulse_l2_misses.json",
     "qualification/performance/tools/pulse.py",
+    "qualification/performance/tools/pulse_minmax.cfg",
     "qualification/performance/tools/pulse_full.py",
     "qualification/performance/tools/pulse_assessment.py",
     "qualification/performance/tools/pulse_checkpoint.py",

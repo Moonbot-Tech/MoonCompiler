@@ -49,6 +49,7 @@ class PulseBothTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(BOTH.ROOT / relative, target)
             tools = directory / "qualification/performance/tools"
+            self.assertTrue((tools / "pulse_minmax.cfg").is_file())
             subprocess.run([sys.executable, "-I", "-c",
                             "import sys; sys.path.insert(0,sys.argv[1]); import pulse_full",
                             str(tools)], check=True, capture_output=True, text=True)
@@ -111,7 +112,9 @@ class PulseBothTests(unittest.TestCase):
 
     def test_report_explains_effects_without_count_verdict(self) -> None:
         cases = {"heartbeat/end-to-end-100": "BETTER", "rtl/strtofloat-double": "WORSE"}
-        merged = BOTH.merge_results(result("WORSE", cases), result("WORSE", cases), 1, 1)
+        current = result("WORSE", cases)
+        current["candidate_toolchain"] = {"minmax_config_sha256": "a" * 64}
+        merged = BOTH.merge_results(current, result("WORSE", cases), 1, 1)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             BOTH.write_report(path, merged)
@@ -119,6 +122,7 @@ class PulseBothTests(unittest.TestCase):
             self.assertIn("Хуже: топ-10 для TODO", report)
             self.assertIn("Обычные операции", report)
             self.assertIn("CASES.md", report)
+            self.assertEqual(report.count("-OoMINMAXSTORE"), 1)  # No claim for the older report.
             self.assertNotIn("INCONCLUSIVE", report)
             self.assertNotIn("Counts", report)
 

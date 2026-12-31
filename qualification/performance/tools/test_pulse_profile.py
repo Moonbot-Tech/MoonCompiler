@@ -33,6 +33,7 @@ class ReleaseProfileTests(unittest.TestCase):
             self.assertNotIn("-Mdelphi", command)
             self.assertIn("-Xs-", command)
             self.assertGreater(command.index("-Xs-"), command.index(f"@{config}"))
+            self.assertGreater(command.index(f"@{pulse.MINMAX_CONFIG}"), command.index(f"@{config}"))
             if not pulse.IS_WINDOWS:
                 self.assertIn("-k--emit-relocs", command)
                 self.assertIn("-k--compress-debug-sections=none", command)
@@ -52,8 +53,8 @@ class ReleaseProfileTests(unittest.TestCase):
                 pulse.build_moon("abi", False, toolchain=root)
             command = run.call_args.args[0]
             configs = [Path(arg[1:]) for arg in command if arg.startswith("@")]
-            self.assertEqual(len(configs), 2)
-            self.assertEqual(configs[0], config)
+            self.assertEqual(configs, [config, Path(pulse.__file__).with_name("pulse_legacy_release.cfg"),
+                                       pulse.MINMAX_CONFIG])
             profile = configs[1].read_text().splitlines()
             for option in ("-Minlinevars", "-Mfunctionreferences", "-Municodestrings",
                            "-FNSystem", "-UaSystem.SysUtils=SysUtils", "-O3", "-Ci",
@@ -75,6 +76,7 @@ class ReleaseProfileTests(unittest.TestCase):
                 after = pulse.moon_toolchain_identity(root)
             self.assertNotEqual(before, after)
             self.assertEqual(after["base_config_sha256"], pulse.sha256(base))
+            self.assertEqual(after["minmax_config_sha256"], pulse.sha256(pulse.MINMAX_CONFIG))
 
     @unittest.skipUnless(os.environ.get("PULSE_TEST_TOOLCHAIN"), "requires a ready product toolchain")
     def test_product_language_and_release_behavior_with_real_compiler(self):
@@ -85,6 +87,11 @@ class ReleaseProfileTests(unittest.TestCase):
             source = target / "pulse_profile.dpr"
             source.write_text("""program pulse_profile;
 uses mormot.core.fpcx64mm, System.SysUtils;
+procedure UpdateLow(P: PDouble; Price: Double); noinline;
+begin
+  If Price < P^ then P^ := Price;
+end;
+var LowPrice: Double;
 begin
   {$ifndef RELEASE}{$fatal Release define missing}{$endif}
   {$ifdef DEBUG}{$fatal Debug define present}{$endif}
@@ -92,6 +99,10 @@ begin
   {$ifopt R+}{$fatal Range checks enabled}{$endif}
   {$ifopt Q+}{$fatal Overflow checks enabled}{$endif}
   Assert(False);
+  LowPrice := 2;
+  UpdateLow(@LowPrice, 1);
+  If LowPrice <> 1 then Halt(2);
+  {$ifdef MOONCOMPILER_HAS_MINMAXSTORE}Writeln('supports MINMAXSTORE');{$endif}
   for var I := 1 to 1 do Writeln(I, ':', SizeOf(Char));
 end.
 """)
@@ -105,8 +116,15 @@ end.
             with mock.patch.dict(pulse.PROGRAMS, {"profile": source}), \
                  mock.patch.object(pulse, "output_dir", return_value=target), \
                  mock.patch.object(pulse, "run", side_effect=run):
-                exe = pulse.build_moon("profile", False, toolchain=root, mm_source=mm)
-                self.assertEqual(run([str(exe)]).stdout.strip(), "1:2")
+                exe = pulse.build_moon("profile", False, toolchain=root, mm_source=mm, extra_options=["-al"])
+                output = run([str(exe)]).stdout.strip()
+                self.assertIn(output, ("1:2", "supports MINMAXSTORE\n1:2"))
+                if output.startswith("supports"):
+                    asm = target / "pulse_profile.s"
+                    self.assertRegex(asm.read_bytes(), rb"\bv?minsd\b")
+                    pulse.build_moon("profile", False, toolchain=root, mm_source=mm,
+                                     extra_options=["-al", "-OoNOMINMAXSTORE"])
+                    self.assertNotRegex(asm.read_bytes(), rb"\bv?minsd\b")
                 for override in ("-uRELEASE", "-dDEBUG", "-Ci-", "-Sa"):
                     with self.subTest(override=override), self.assertRaises(subprocess.CalledProcessError):
                         exe = pulse.build_moon("profile", False, toolchain=root, mm_source=mm,
