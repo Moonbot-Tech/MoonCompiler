@@ -3202,6 +3202,8 @@ unit optloop;
                           ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil))));
 
                       addstatement(initcodestatements,tempnode);
+                      startvaltemp:=maybereplacewithtemp(currforloop.right,initcode,
+                        initcodestatements,currforloop.right.resultdef.size,true);
                       nn:=currforloop.right.getcopy;
                       { If the calculation is not performed at the end
                         it is needed to adjust the starting value }
@@ -3224,6 +3226,8 @@ unit optloop;
                       n:=ctemprefnode.create(tempnode);
 
                       { ... and add a temp. release node }
+                      if startvaltemp<>nil then
+                        addstatement(deletecodestatements,ctempdeletenode.create(startvaltemp));
                       addstatement(deletecodestatements,ctempdeletenode.create(tempnode));
                     end;
                   { set types }

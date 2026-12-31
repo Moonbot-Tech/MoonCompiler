@@ -237,6 +237,9 @@ jobs:
           python3 qualification/optimizer-core/imm64/run_gate.py --compiler "$pp"
           python3 qualification/optimizer-core/register-width/run_gate.py \
             --compiler "$pp" --output .qualification/ci-linux-register-width
+          python3 qualification/optimizer-core/loop-induction/run_gate.py \
+            --compiler "$pp" --config toolchain/etc/moon-base.cfg \
+            --output .qualification/ci-linux-loop-induction
           python3 qualification/optimizer-core/cmov-volatile/run_gate.py \
             --compiler "$pp" --config toolchain/etc/moon-base.cfg \
             --output .qualification/ci-linux-cmov-volatile
@@ -678,6 +681,7 @@ jobs:
             'qualification\optimizer-core\constructors\run_gate.py',
             'qualification\optimizer-core\imm64\run_gate.py',
             'qualification\optimizer-core\register-width\run_gate.py',
+            'qualification\optimizer-core\loop-induction\run_gate.py',
             'qualification\memory-manager\mm_layout_gate.py',
             'qualification\build-driver\rtl_asm_layout_gate.py')
           foreach ($gate in $gates) {
