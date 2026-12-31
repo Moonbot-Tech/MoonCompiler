@@ -50,6 +50,8 @@ The SynEdit highlighter in Unleashed Pascal IDE mirrors this: only the keyword p
 
 A literal `step 1` is dropped during `simplify`, so the loop reverts to the regular for-loop code path and keeps every existing optimization (range-check elision, unrolling, ...). Only `step N` for `N >= 2`, or a non-constant step, takes the dedicated path.
 
+If inline substitutes a parameter with value 1, including when arithmetic later folds to 1, its runtime-step behavior is retained on an empty range. A source literal `step 1` still follows the regular empty-for path.
+
 ## Generated code
 
 A surviving step lowers the for-loop to a rotated loop measured by physical distance. Step and the remaining distance live in a wide unsigned domain (64-bit, or 128-bit for 128-bit counters/steps), so no combination of counter and step widths can truncate, and the counter is advanced modulo its own width - the loop can neither wrap into an endless run nor trip `$Q`/`$R` on its own arithmetic:

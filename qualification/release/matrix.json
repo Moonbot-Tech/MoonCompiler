@@ -54,7 +54,7 @@
     "register_width": ["qualification/optimizer-core/register-width"],
     "cmov_reorder_ir": ["qualification/optimizer-core/cmov-reorder", "compiler"],
     "float_parity_ir": ["qualification/optimizer-core/minmax-conditional-store", "compiler"],
-    "loop_induction": ["qualification/optimizer-core/loop-induction"],
+    "loop_induction": ["qualification/optimizer-core/loop-induction", "tests/test/tforstep10.pp"],
     "cmov_volatile": ["qualification/optimizer-core/cmov-volatile"],
     "minmax_conditional_store": ["qualification/optimizer-core/minmax-conditional-store"],
     "case_storage": ["qualification/optimizer-core/case-storage"],

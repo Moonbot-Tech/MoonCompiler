@@ -2164,11 +2164,21 @@ implementation
       end;
 
     function tfornode.simplify(forinline : boolean) : tnode;
+      var
+        emptyrange : boolean;
       begin
         result:=nil;
-        { fold step=1 to nil so that the regular for-loop optimizations apply.
-          Negative/zero constants are reported earlier in the parser }
-        if assigned(loopstep) and (loopstep.nodetype=ordconstn) and (tordconstnode(loopstep).value=1) then
+        emptyrange:=(t1.nodetype=ordconstn) and
+          (right.nodetype=ordconstn) and
+          (((lnf_backward in loopflags) and
+            (tordconstnode(right).value<tordconstnode(t1).value)) or
+           (not(lnf_backward in loopflags) and
+            (tordconstnode(right).value>tordconstnode(t1).value)));
+        { Fold a source step=1 to the regular for loop.  A step that survives
+          until simplify(true) must keep its runtime behavior on an empty range. }
+        if assigned(loopstep) and (loopstep.nodetype=ordconstn) and
+           (tordconstnode(loopstep).value=1) and
+           (not emptyrange or not forinline) then
           begin
             loopstep.free;
             loopstep:=nil;
@@ -2188,18 +2198,7 @@ implementation
            ) then
           exclude(loopflags,lnf_testatbegin);
 
-        if (t1.nodetype=ordconstn) and
-           (right.nodetype=ordconstn) and
-           (
-            (
-             (lnf_backward in loopflags) and
-             (tordconstnode(right).value<tordconstnode(t1).value)
-            ) or
-            (
-              not(lnf_backward in loopflags) and
-              (tordconstnode(right).value>tordconstnode(t1).value)
-            )
-           ) then
+        if not assigned(loopstep) and emptyrange then
           result:=cnothingnode.create;
       end;
 

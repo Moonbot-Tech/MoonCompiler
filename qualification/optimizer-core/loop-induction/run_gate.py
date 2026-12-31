@@ -53,6 +53,7 @@ def main():
     compiler = args.compiler.resolve()
     config = args.config.resolve()
     source = HERE / "seed_once.pas"
+    step_source = ROOT / "tests/test/tforstep10.pp"
     unit_source = HERE / "cases" / "ppu_unit" / "BoundChangesStartUnit.pas"
     for mode in ("O-", "O2", "O3", "O4"):
         directory = output / mode
@@ -68,6 +69,16 @@ def main():
         (directory / "run.log").write_text(run.stdout + run.stderr)
         if run.returncode or run.stdout != EXPECTED:
             raise RuntimeError(f"{mode} changed loop semantics: {directory / 'run.log'}")
+        step_cmd = [*cmd[:-1], str(step_source)]
+        run = subprocess.run(step_cmd, cwd=directory, capture_output=True, text=True, timeout=120)
+        (directory / "step-build.log").write_text(run.stdout + run.stderr)
+        if run.returncode:
+            raise RuntimeError(f"{mode} runtime step build failed: {directory / 'step-build.log'}")
+        step_exe = directory / ("tforstep10.exe" if os.name == "nt" else "tforstep10")
+        run = subprocess.run([str(step_exe)], cwd=directory, capture_output=True, text=True, timeout=30)
+        (directory / "step-run.log").write_text(run.stdout + run.stderr)
+        if run.returncode:
+            raise RuntimeError(f"{mode} runtime step changed: {directory / 'step-run.log'}")
         run = subprocess.run([*cmd[:-1], str(unit_source)], cwd=directory,
                              capture_output=True, text=True, timeout=120)
         (directory / "bound-unit-build.log").write_text(run.stdout + run.stderr)
@@ -136,7 +147,7 @@ def main():
                 raise RuntimeError("O3 did not factor the trapping-read test")
     (output / "identity.json").write_text(json.dumps({
         str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (compiler, config, source, unit_source,
+        for path in (compiler, config, source, step_source, unit_source,
                      *(HERE / "cases" / (name + ".dpr") for name in CASES))
     }, indent=2))
     print(f"LOOP INDUCTION GATE: PASS O- O2 O3 O4; evidence {output}")

@@ -38,5 +38,11 @@ to occur, so unchanged old code cannot pass the order test by accident.
 induction adjustment is constructed. Its O3 listing must still use a maintained
 product rather than recomputing multiplication in the loop.
 
+The same gate runs `tests/test/tforstep10.pp` in every mode. A runtime step
+must still be checked on an empty range, including when inline exposes a zero.
+An inline parameter with value one keeps the stepped counter assignment;
+a source literal `step 1` retains the regular empty-for fold. The same applies
+when arithmetic on the inline parameter folds to one after type checking.
+
 `run_gate.py` accepts `--compiler`, `--config` and `--output` for an isolated
 toolchain. The gate is run in Win64 and Linux qualification.
