@@ -176,7 +176,7 @@ def main():
         executable = directory / ("case_stream_bool.exe" if os.name == "nt" else "case_stream_bool")
         if run([str(executable)], directory, "stream-run", 30).strip() != "CASE_STREAM_BOOL_PASS":
             raise RuntimeError("Raw stream or Boolean case contract failed")
-        run(command + [str(boolean_source)], directory, "boolean-compile")
+        run(command + [str(boolean_source)], directory, "boolean-compile", 30)
         executable = directory / ("bool_matrix.exe" if os.name == "nt" else "bool_matrix")
         if run([str(executable)], directory, "boolean-run", 30).strip() != f"BOOL_FORMS_PASS checks={boolean_checks}":
             raise RuntimeError("Boolean labels or selector effects failed")

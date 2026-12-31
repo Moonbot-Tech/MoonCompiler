@@ -16356,7 +16356,8 @@ unit aoptx86;
             Scan: tai;
             Before: tai;
             TargetSym: TAsmLabel;
-            PastInitial, TargetFound: Boolean;
+            TailLabels: array of TAsmLabel;
+            LabelIndex: Int64;
             Cpu: taicpu;
 
           function LowOnlyRead: Boolean;
@@ -16402,6 +16403,24 @@ unit aoptx86;
 
           begin
             Result:=False;
+            { A partial block cannot pass the final tail check. }
+            if Assigned(fOptimizer.BlockEnd) then Exit;
+            { Keep jump labels after the skipped branch.  Label numbers are
+              unique only within one label class, so retain each symbol too. }
+            SetLength(TailLabels,fOptimizer.LabelInfo^.LabelDif);
+            Before:=tai(fInitialJump.Next);
+            while Assigned(Before) do
+              begin
+                if (Before.typ=ait_label) and
+                   (tai_label(Before).labsym.labeltype=alt_jump) then
+                  begin
+                    LabelIndex:=Int64(tai_label(Before).labsym.labelnr)-
+                      fOptimizer.LabelInfo^.LowLabel;
+                    if (LabelIndex>=0) and (LabelIndex<Length(TailLabels)) then
+                      TailLabels[LabelIndex]:=tai_label(Before).labsym;
+                  end;
+                Before:=tai(Before.Next);
+              end;
             Scan:=tai(fInitialJump.Next);
             while Assigned(Scan) and (Scan<>fOptimizer.BlockEnd) do
               begin
@@ -16434,21 +16453,20 @@ unit aoptx86;
                       begin
                         if not IsJumpToLabel(Cpu) then Exit;
                         TargetSym:=TAsmLabel(JumpTargetOp(Cpu)^.ref^.symbol);
-                        Before:=fOptimizer.BlockStart;
-                        PastInitial:=False;
-                        TargetFound:=False;
-                        while Assigned(Before) and (Before<>fOptimizer.BlockEnd) do
+                        LabelIndex:=Int64(TargetSym.labelnr)-fOptimizer.LabelInfo^.LowLabel;
+                        if (LabelIndex<0) or (LabelIndex>=Length(TailLabels)) or
+                           (TailLabels[LabelIndex]<>TargetSym) then
                           begin
-                            if Before=fInitialJump then PastInitial:=True;
-                            if (Before.typ=ait_label) and (tai_label(Before).labsym=TargetSym) then
-                              begin
-                                if not PastInitial then Exit;
-                                TargetFound:=True;
-                                Break;
-                              end;
-                            Before:=tai(Before.Next);
+                            { Other label classes reuse jump-label numbers.
+                              Preserve the exact-symbol check for rare targets
+                              absent from the fast jump-label index. }
+                            Before:=tai(fInitialJump.Next);
+                            while Assigned(Before) and
+                                  ((Before.typ<>ait_label) or
+                                   (tai_label(Before).labsym<>TargetSym)) do
+                              Before:=tai(Before.Next);
+                            if not Assigned(Before) then Exit;
                           end;
-                        if not TargetFound then Exit;
                       end
                     else if is_calljmp(Cpu.opcode) then Exit
                     else if Ch_All in insprop[Cpu.opcode].Ch then Exit
@@ -16456,7 +16474,7 @@ unit aoptx86;
                   end;
                 Scan:=tai(Scan.Next);
               end;
-            Result:=not Assigned(fOptimizer.BlockEnd);
+            Result:=True;
           end;
 
         begin

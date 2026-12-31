@@ -26,6 +26,11 @@ labels must produce their specific frontend diagnostic, never a compiler crash.
 Existing FPC `False..True` ranges remain accepted; numeric range-order checks
 precede normalization to Boolean truth values.
 
+Compiling the Boolean matrix has a 30-second limit in each mode. It exercises
+long runs of conditional moves: the old repeated search for each jump target
+took minutes at O1/O2, while the repaired search finishes in seconds. The
+limit is a regression sentinel, not a cross-machine speed benchmark.
+
 An internal-assembler object check also preserves the established 12/13-label
 linear chains, guarded 37-label table, padded near-full tables, sparse trees,
 grouped membership tests and 64-bit selector width. It needs GNU or LLVM
