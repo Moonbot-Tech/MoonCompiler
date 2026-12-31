@@ -162,24 +162,63 @@ begin
   P:=taicpu.op_reg_reg(A_TEST,S_Q,NR_RCX,NR_RCX);
   Initial:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RDI,NR_RAX);
   Initial.condition:=C_E;
-  If Mode=2 then begin
-    Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_R8,NR_RSI);
-    Middle.condition:=C_NE;
-  end else begin
-    Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RBX);
-    Middle.condition:=C_E;
-  end;
   Last:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RAX);
   Last.condition:=C_NE;
   L.Concat(P);
   L.Concat(Initial);
-  If Mode<>0 then L.Concat(Middle);
+  If Mode<>0 then begin
+    If Mode=2 then begin
+      Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_R8,NR_RSI);
+      Middle.condition:=C_NE;
+    end else begin
+      Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RBX);
+      Middle.condition:=C_E;
+    end;
+    L.Concat(Middle);
+  end;
   L.Concat(Last);
   O:=TProbe.Create(L);
   First:=Initial;
   Check(O.RunOpposed(P,First)=(Mode<>2),'CMOV source motion');
   Check((Last.opcode=A_MOV)=(Mode<>2),'CMOV source condition');
   If Mode<>0 then Check(Middle.opcode=A_CMOVcc,'middle CMOV kept');
+  O.Free;
+  L.Free;
+end;
+function NextInstruction(Node: tai): tai;
+begin
+  Result:=tai(Node.Next);
+  while Assigned(Result) and (Result.typ<>ait_instruction) do
+    Result:=tai(Result.Next);
+end;
+procedure ConstantOrder(ReadTarget,TwoWrites: Boolean);
+var L:TAsmList; O:TProbe; P,First:tai; Initial,Load1,Load2,Last:taicpu;
+begin
+  L:=TAsmList.Create;
+  If ReadTarget then P:=taicpu.op_reg_reg(A_TEST,S_Q,NR_RAX,NR_RAX)
+  else P:=taicpu.op_reg_reg(A_TEST,S_Q,NR_RCX,NR_RCX);
+  Initial:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RDI,NR_RAX);
+  Initial.condition:=C_E;
+  Load1:=taicpu.op_const_reg(A_MOV,S_Q,1,NR_RSI);
+  Last:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RAX);
+  Last.condition:=C_NE;
+  L.Concat(P);
+  L.Concat(Initial);
+  L.Concat(Load1);
+  If TwoWrites then begin
+    Load2:=taicpu.op_const_reg(A_MOV,S_Q,2,NR_RSI);
+    L.Concat(Load2);
+  end;
+  L.Concat(Last);
+  L.Concat(tai_regalloc.DeAlloc(NR_RSI,nil));
+  O:=TProbe.Create(L);
+  First:=Initial;
+  Check(O.RunOpposed(P,First),'constant CMOV rewrite');
+  If TwoWrites then Check(NextInstruction(Load1)=Load2,'constant writes retain order');
+  If ReadTarget then Check(NextInstruction(P)=Load1,'writes follow comparison of target')
+  else If TwoWrites then Check(NextInstruction(Load2)=P,'writes precede independent comparison')
+  else Check(NextInstruction(Load1)=P,'write precedes independent comparison');
+  Check(Load1.oper[1]^.reg=NR_RAX,'constant writes fill destination');
   O.Free;
   L.Free;
 end;
@@ -216,6 +255,9 @@ begin
   SourceMotion(0);
   SourceMotion(1);
   SourceMotion(2);
+  ConstantOrder(True,True);
+  ConstantOrder(False,True);
+  ConstantOrder(True,False);
   WidthRead(False);
   WidthRead(True);
   If Failures<>0 then Halt(1);

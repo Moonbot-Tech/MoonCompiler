@@ -15698,7 +15698,7 @@ unit aoptx86;
 
     function TX86AsmOptimizer.TryCmpCMovOpts(var p, hp1: tai): Boolean;
       var
-        hp2, pCond, pFirstMOV, pLastMOV, pCMOV: tai;
+        hp2, pCond, pFirstMOV, pLastMOV, pCMOV, InsertionPoint: tai;
         TargetReg: TRegister;
         condition, inverted_condition: TAsmCond;
         FoundMOV: Boolean;
@@ -15899,6 +15899,7 @@ unit aoptx86;
                 DebugMsg(SPeepholeOptimization + 'CMovCMov2MovCMov 1', hp1);
 
                 FoundMOV := False;
+                InsertionPoint := pCond;
 
                 { Search for the MOV that sets the target register }
                 hp2 := pFirstMov;
@@ -15921,7 +15922,10 @@ unit aoptx86;
                       Asml.Remove(hp2);
                       if RegInInstruction(TargetReg, pCond) then
                         { Make sure we don't overwrite the register if it's being used in the condition }
-                        Asml.InsertAfter(hp2, pCond)
+                        begin
+                          Asml.InsertAfter(hp2, InsertionPoint);
+                          InsertionPoint := hp2;
+                        end
                       else
                         Asml.InsertBefore(hp2, pCond);
 

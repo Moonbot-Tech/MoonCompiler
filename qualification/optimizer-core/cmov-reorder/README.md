@@ -15,6 +15,8 @@ ordinary Pascal source currently produces those exact machine lists.
 
 The same gate checks x86 branches with different exits, a stable CMOV source
 read between complementary moves, and `MOVSXD RAX,EAX` after a width choice.
+Two constant loads of the same source keep their order when moved after a
+comparison that reads the destination.
 It also rebuilds the AArch64 optimizer as a host test and checks different
 exits, a read before the second arm overwrites a register, and a safe direct
 overwrite. These checks exercise the optimizer's instruction lists; they do
