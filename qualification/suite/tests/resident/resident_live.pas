@@ -39,9 +39,8 @@ implementation
 type
   ELiveSignal = class(Exception);
 
-var
-  { Вызов в чужой юнит компилятору непрозрачен, значит перед ним придётся
-    развезти живые значения по местам. }
+threadvar
+  { Disturb меняет состояние своего потока, пока проверяемые значения остаются живыми. }
   LiveNoise: Int64;
 
 procedure Disturb(Value: Int64);
