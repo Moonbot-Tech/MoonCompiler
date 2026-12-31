@@ -10,6 +10,7 @@ type
     function Run1(var P: tai): Boolean;
     function Run2(var P: tai): Boolean;
     function RunWidth(P, Skipped: tai): Boolean;
+    function RunOpposed(var P, First: tai): Boolean;
   end;
 var Failures: Integer;
 constructor TProbeProc.Create(ParentInfo: tprocinfo);
@@ -23,6 +24,10 @@ end;
 function TProbe.Run2(var P: tai): Boolean;
 begin
   Result:=OptPass2CMOVcc(P);
+end;
+function TProbe.RunOpposed(var P, First: tai): Boolean;
+begin
+  Result:=TryCmpCMovOpts(P, First);
 end;
 function TProbe.RunWidth(P, Skipped: tai): Boolean;
 begin
@@ -104,6 +109,34 @@ begin
   L.Free;
   Symbols.Free;
 end;
+procedure SourceMotion(Mode: Integer);
+var L:TAsmList; O:TProbe; P,First:tai; Initial,Middle,Last:taicpu;
+begin
+  L:=TAsmList.Create;
+  P:=taicpu.op_reg_reg(A_TEST,S_Q,NR_RCX,NR_RCX);
+  Initial:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RDI,NR_RAX);
+  Initial.condition:=C_E;
+  If Mode=2 then begin
+    Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_R8,NR_RSI);
+    Middle.condition:=C_NE;
+  end else begin
+    Middle:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RBX);
+    Middle.condition:=C_E;
+  end;
+  Last:=taicpu.op_reg_reg(A_CMOVcc,S_Q,NR_RSI,NR_RAX);
+  Last.condition:=C_NE;
+  L.Concat(P);
+  L.Concat(Initial);
+  If Mode<>0 then L.Concat(Middle);
+  L.Concat(Last);
+  O:=TProbe.Create(L);
+  First:=Initial;
+  Check(O.RunOpposed(P,First)=(Mode<>2),'CMOV source motion');
+  Check((Last.opcode=A_MOV)=(Mode<>2),'CMOV source condition');
+  If Mode<>0 then Check(Middle.opcode=A_CMOVcc,'middle CMOV kept');
+  O.Free;
+  L.Free;
+end;
 procedure WidthRead(WideBefore: Boolean);
 var L:TAsmList; O:TProbe; P:tai; S:TAsmLabel; Symbols:TFPHashObjectList;
 begin
@@ -133,6 +166,9 @@ begin
   Pass2(False,False);
   Pass2(True,False);
   Pass2(True,True);
+  SourceMotion(0);
+  SourceMotion(1);
+  SourceMotion(2);
   WidthRead(False);
   WidthRead(True);
   If Failures<>0 then Halt(1);

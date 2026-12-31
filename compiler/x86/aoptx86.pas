@@ -15741,7 +15741,7 @@ unit aoptx86;
           if Rewritten then
             Result:=Assigned(FindRegDealloc(SourceReg,tai(pCMOV.Next)))
           else
-            Result:=not RegUsedBetween(SourceReg,pCond,pCMOV);
+            Result:=not RegModifiedBetween(SourceReg,pCond,pCMOV);
         end;
 
       begin
