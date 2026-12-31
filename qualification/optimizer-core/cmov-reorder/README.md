@@ -21,3 +21,5 @@ It also rebuilds the AArch64 optimizer as a host test and checks different
 exits, a read before the second arm overwrites a register, and a safe direct
 overwrite. These checks exercise the optimizer's instruction lists; they do
 not require an AArch64 runtime or claim Pascal reachability of each list.
+Repeating the AArch64 case also checks that its heap-allocated tracking object
+is released; the former `New` followed by `Done` leaked that object.

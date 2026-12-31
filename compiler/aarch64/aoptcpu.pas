@@ -1142,7 +1142,7 @@ Implementation
               Result := True;
             end;
 
-          CSELTracking^.Done;
+          Dispose(CSELTracking,Done);
         end;
     end;
 

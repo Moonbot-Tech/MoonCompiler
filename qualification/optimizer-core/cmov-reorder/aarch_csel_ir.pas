@@ -9,6 +9,7 @@ type
   TProbe = class(TCpuAsmOptimizer)
     function Run(var P: tai): Boolean;
   end;
+var BeforeHeap,AfterHeap:THeapStatus; I:LongInt;
 constructor TProbeProc.Create(ParentInfo: tprocinfo);
 begin
   framepointer:=NR_FRAME_POINTER_REG;
@@ -72,5 +73,9 @@ begin
   CheckCase(True,False);
   CheckCase(False,True);
   CheckCase(False,False);
+  BeforeHeap:=GetHeapStatus;
+  for I:=1 to 1024 do CheckCase(False,False);
+  AfterHeap:=GetHeapStatus;
+  If AfterHeap.TotalAllocated>BeforeHeap.TotalAllocated+32768 then Halt(6);
   Writeln('AARCH_CSEL_IR_PASS');
 end.
