@@ -52,10 +52,15 @@
     "imm64": ["qualification/optimizer-core/imm64"],
     "asm_numbers": ["qualification/compiler-asm-numbers"],
     "register_width": ["qualification/optimizer-core/register-width"],
+    "cmov_reorder_ir": ["qualification/optimizer-core/cmov-reorder", "compiler"],
+    "float_parity_ir": ["qualification/optimizer-core/minmax-conditional-store", "compiler"],
+    "loop_induction": ["qualification/optimizer-core/loop-induction"],
+    "cmov_volatile": ["qualification/optimizer-core/cmov-volatile"],
+    "minmax_conditional_store": ["qualification/optimizer-core/minmax-conditional-store"],
     "case_storage": ["qualification/optimizer-core/case-storage"],
     "loop_address": ["qualification/optimizer-core/loop-address"],
     "loop_regvar": ["qualification/optimizer-core/loop-regvar", "tests/test/cg/tloopregvarpromote1.pp", "tests/test/cg/tloopcompareorient1.pp"],
-    "real_folds": ["qualification/optimizer-core/real-folds", "qualification/performance/tools", "tests/test/cg/tfoldruntimereal1.pp", "tests/test/cg/tobservableintrinsics1.pp", "tests/test/cg/tfloatminselect1.pp", "tests/test/cg/tdelphinegativezero1.pp", "tests/test/cg/tifminmaxtarget1.pp"],
+    "real_folds": ["qualification/optimizer-core/real-folds", "qualification/performance/tools", "tests/test/cg/tfoldruntimereal1.pp", "tests/test/cg/tobservableintrinsics1.pp", "tests/test/cg/tfloatminselect1.pp", "tests/test/cg/tdelphinegativezero1.pp", "tests/test/cg/tifminmaxtarget1.pp", "tests/test/cg/tinlineminmaxsnapshot1.pp", "tests/test/cg/uminmaxsnapshot.pas", "tests/test/cg/float_test_status.inc"],
     "analytics": ["qualification/optimizer-core/analytics", "tests/test/cg", "RTL-test/semantic"],
     "fold_guards": ["qualification/optimizer-core/fold-guards", "qualification/performance/tools", "tests/test/cg/tobservablesimplify1.pp", "tests/test/cg/trangefoldobservable1.pp", "tests/test/cg/trotatefold1.pp", "tests/test/cg/tshortboolprune1.pp", "tests/test/cg/tinlinecheckedruntime1.pp"],
     "sqr_fold": ["qualification/optimizer-core/sqr-fold", "qualification/performance/tools"],
@@ -1440,6 +1445,71 @@
       "resource": "constructors",
       "estimated_seconds_by_platform": {"win64": 11, "linux": 5},
       "timeout": 3600
+    },
+    {
+      "id": "cmov_reorder_ir",
+      "mode": "medium",
+      "platforms": ["win64", "linux"],
+      "commands": {
+        "win64": ["{python}", "{root}/qualification/optimizer-core/cmov-reorder/run_ir_gate.py", "--compiler", "{pp}", "--config", "{ide_cfg}", "--output", "{job_dir}/out"],
+        "linux": ["{python}", "{root}/qualification/optimizer-core/cmov-reorder/run_ir_gate.py", "--compiler", "{pp}", "--config", "{ide_cfg}", "--output", "{job_dir}/out"]
+      },
+      "needs": ["build"],
+      "resource": "cmov_reorder_ir",
+      "timeout": 300,
+      "expected": "CMOV REORDER IR GATE: PASS"
+    },
+    {
+      "id": "float_parity_ir",
+      "mode": "medium",
+      "platforms": ["win64", "linux"],
+      "commands": {
+        "win64": ["{python}", "{root}/qualification/optimizer-core/minmax-conditional-store/run_ir_gate.py", "--compiler", "{pp}", "--config", "{ide_cfg}", "--output", "{job_dir}/out"],
+        "linux": ["{python}", "{root}/qualification/optimizer-core/minmax-conditional-store/run_ir_gate.py", "--compiler", "{pp}", "--config", "{ide_cfg}", "--output", "{job_dir}/out"]
+      },
+      "needs": ["build"],
+      "resource": "float_parity_ir",
+      "timeout": 300,
+      "expected": "FLOAT PARITY IR GATE: PASS"
+    },
+    {
+      "id": "loop_induction",
+      "mode": "medium",
+      "platforms": ["win64", "linux"],
+      "commands": {
+        "win64": ["{python}", "{root}/qualification/optimizer-core/loop-induction/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"],
+        "linux": ["{python}", "{root}/qualification/optimizer-core/loop-induction/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"]
+      },
+      "needs": ["build"],
+      "resource": "loop_induction",
+      "timeout": 300,
+      "expected": "LOOP INDUCTION GATE: PASS O- O2 O3"
+    },
+    {
+      "id": "cmov_volatile",
+      "mode": "medium",
+      "platforms": ["win64", "linux"],
+      "commands": {
+        "win64": ["{python}", "{root}/qualification/optimizer-core/cmov-volatile/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"],
+        "linux": ["{python}", "{root}/qualification/optimizer-core/cmov-volatile/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"]
+      },
+      "needs": ["build"],
+      "resource": "cmov_volatile",
+      "timeout": 300,
+      "expected": "CMOV_VOLATILE_GATE_PASS O2 O3"
+    },
+    {
+      "id": "minmax_conditional_store",
+      "mode": "medium",
+      "platforms": ["win64", "linux"],
+      "commands": {
+        "win64": ["{python}", "{root}/qualification/optimizer-core/minmax-conditional-store/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"],
+        "linux": ["{python}", "{root}/qualification/optimizer-core/minmax-conditional-store/run_gate.py", "--compiler", "{pp}", "--config", "{cfg}", "--output", "{job_dir}/out"]
+      },
+      "needs": ["build"],
+      "resource": "minmax_conditional_store",
+      "timeout": 300,
+      "expected": "COND_MINMAX_PASS O- O2 O3 O4 MINMAXSTORE NOMINMAXSTORE"
     },
     {
       "id": "case_storage",

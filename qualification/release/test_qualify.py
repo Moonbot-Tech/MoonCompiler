@@ -453,7 +453,8 @@ class MatrixCommandTests(unittest.TestCase):
     def test_optimizer_and_format_gates_are_in_medium_and_platform_ci(self):
         common = {"effect_model", "effect_identity", "licm", "licm_ppu", "exact_licm", "setcc_compare", "setcc_ir", "machine_facts",
                   "seh_regvar", "address_gvn", "managed_load_cse", "loop_base", "optimizer_ppu", "zeroext", "tail_forwarding",
-                  "value_forward_ir", "value_relations", "value_relations_ir"}
+                  "value_forward_ir", "value_relations", "value_relations_ir", "cmov_reorder_ir", "float_parity_ir",
+                  "loop_induction", "cmov_volatile", "minmax_conditional_store"}
         workflow = (qualify.ROOT / ".github/workflows/qualification.yml").read_text(encoding="utf-8")
         for platform, target, extra in (("linux", "linux-x86-64", {"linux_large_elf"}),
                                          ("win64", "win64-x86-64", {"win_bigobj", "win_stack"})):
@@ -480,7 +481,7 @@ class MatrixCommandTests(unittest.TestCase):
                     self.assertEqual(job["needs"], ["build"])
 
     def test_source_ir_signatures_follow_compiler_sources_even_with_an_unchanged_install(self):
-        names = {"setcc_ir", "value_forward_ir", "value_relations_ir"}
+        names = {"setcc_ir", "value_forward_ir", "value_relations_ir", "cmov_reorder_ir", "float_parity_ir"}
         for platform in ("win64", "linux"):
             jobs = qualify.load_matrix(qualify.MATRIX, platform, "medium")
             light = {job["id"] for job in qualify.load_matrix(qualify.MATRIX, platform, "light")}
@@ -498,7 +499,7 @@ class MatrixCommandTests(unittest.TestCase):
                     self.assertNotEqual(before[name], after[name])
 
     def test_legacy_ppu_compiler_uses_the_bootstrap_install_or_explicit_override(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, LOCALAPPDATA=directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(os, "environ", dict(os.environ, LOCALAPPDATA=directory)):
             os.environ.pop("MOONBOT_BOOTSTRAP_FPC", None)
             win = self.values(Path(directory), "win64", "optimizer_ppu")
             self.assertEqual(Path(win["legacy_fpc"]),
@@ -514,7 +515,7 @@ class MatrixCommandTests(unittest.TestCase):
         PATH can lead to Delphi's MAKE: it answers --version with its usage
         and exit code 0."""
         gate = runpy.run_path(str(qualify.ROOT / "qualification/build-driver/rtl_profile_gate.py"))
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+        with tempfile.TemporaryDirectory() as directory, patch.object(os, "environ", os.environ.copy()):
             base = Path(directory)
             for name in ("MOONBOT_MAKE", "MOONBOT_BOOTSTRAP_FPC"):
                 os.environ.pop(name, None)

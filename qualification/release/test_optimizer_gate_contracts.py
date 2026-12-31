@@ -140,7 +140,8 @@ class OptimizerGateContracts(unittest.TestCase):
     def test_zeroext_explicit_install_overrides_both_lab_roots_and_propagates_failure(self):
         gate = load("qualification/suite/scripts/run_devil_zeroext_gate.py")
         with tempfile.TemporaryDirectory() as directory, \
-                patch.dict(os.environ, MOONBOT_TOOLCHAIN="foreign-backend", DEVIL_TOOLCHAIN_ROOT="foreign-mm"):
+                patch.object(os, "environ", dict(os.environ, MOONBOT_TOOLCHAIN="foreign-backend",
+                                               DEVIL_TOOLCHAIN_ROOT="foreign-mm")):
             installed = str((Path(directory) / "installed").resolve())
             for explicit in (False, True):
                 with self.subTest(explicit=explicit):
@@ -180,15 +181,15 @@ function python { Invoke-GateStub }
             stack.parent.mkdir(parents=True)
             stack.write_text("Invoke-GateStub\n")
             probe = base / "probe.ps1"
-            # First/last foreach iteration and every subsequent command kind.
-            for failure in (0, 1, *range(11, 21)):
+            gate_count = 22
+            for failure in range(gate_count + 1):
                 with self.subTest(failure=failure):
                     probe.write_text(f"$global:GateInvocation = 0\n$global:GateFailure = {failure}\n"
                                      + stub + body + "\nexit $LASTEXITCODE\n")
                     result = subprocess.run(["powershell", "-NoProfile", "-File", str(probe)],
                                             cwd=base, capture_output=True, text=True, timeout=30)
                     calls = [int(value) for value in re.findall(r"INVOKED=(\d+)", result.stdout)]
-                    self.assertEqual(calls, list(range(1, (failure or 20) + 1)), result.stderr)
+                    self.assertEqual(calls, list(range(1, (failure or gate_count) + 1)), result.stderr)
                     self.assertEqual(result.returncode == 0, failure == 0, result.stderr)
 
     @unittest.skipIf(os.name == "nt", "native bash failure propagation")
@@ -207,12 +208,13 @@ python3() {
 }
 """
         with tempfile.TemporaryDirectory() as directory:
-            for failure in (0, 1, *range(11, 20)):
+            gate_count = 21
+            for failure in range(gate_count + 1):
                 with self.subTest(failure=failure):
                     result = subprocess.run(["bash", "-e", "-c", f"failure={failure}\n" + stub + body],
                                             cwd=directory, capture_output=True, text=True, timeout=30)
                     calls = [int(value) for value in re.findall(r"INVOKED=(\d+)", result.stdout)]
-                    self.assertEqual(calls, list(range(1, (failure or 19) + 1)), result.stderr)
+                    self.assertEqual(calls, list(range(1, (failure or gate_count) + 1)), result.stderr)
                     self.assertEqual(result.returncode == 0, failure == 0, result.stderr)
 
 
