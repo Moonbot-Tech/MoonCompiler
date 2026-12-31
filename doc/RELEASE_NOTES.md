@@ -1,3 +1,21 @@
+# MoonCompiler 2.7.1
+
+- Fixed x86-64 conditional moves and integer extensions that could lose high
+  bits, change the order of writes or read memory on a skipped branch.
+- Fixed repeated evaluation of loop bounds and missing runtime step checks.
+  Variant record fields retain their overlap when loaded from compiled units.
+- Min/Max updates keep conditional stores by default. Use
+  [`-OoMINMAXSTORE`](OPTIMIZER.md#conditional-minmax-stores) only where an
+  extra write is safe. Rebuild affected units when changing the option.
+- Reduced the cost of compact diagnostics during linking. Windows binaries
+  preserve their original PE timestamp through compaction.
+- Fixed inverted shift operands and optimizer object cleanup on AArch64.
+  Added a [Windows to macOS ARM64 build](MACOS_ARM64.md) for the documented
+  set of runtime libraries and frameworks.
+- MoonORMot 21 or newer is required. Rebuild application and library units.
+
+---
+
 # MoonCompiler 2.7.0
 
 - Native Apple silicon SDK with Unicode and IDE profiles, a native memory

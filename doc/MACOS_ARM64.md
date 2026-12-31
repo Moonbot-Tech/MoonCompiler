@@ -28,13 +28,13 @@ using MoonORMot or Moon.Diagnostics. Use separate unit directories per target.
 ### Building the preview SDK
 
 Use Python 3.11+, the installed Win64 SDK with its IDE profile, the matching
-[native ARM64 archive](https://github.com/Moonbot-Tech/MoonCompiler/releases/tag/v2.7.0)
+[native ARM64 archive](https://github.com/Moonbot-Tech/MoonCompiler/releases/tag/v2.7.1)
 and [LLVM-MinGW for x64](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215).
 From the source checkout, choose a new output directory.
 
 ```powershell
 python scripts/build-win-macos.py --win toolchain `
-  --mac mooncompiler-toolchain-v2.7.0-macos-arm64.tar.gz `
+  --mac mooncompiler-toolchain-v2.7.1-macos-arm64.tar.gz `
   --llvm llvm-mingw-20261215-ucrt-x86_64.zip --out dist/mac-cross/toolchain
 python qualification/macos-arm64/win_cross.py dist/mac-cross/toolchain
 ```
