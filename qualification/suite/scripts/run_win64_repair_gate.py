@@ -627,15 +627,16 @@ def verify_observable_intrinsics(assembly: Path) -> None:
             raise RuntimeError(f"pure floating Min/Max lost {required}: {marker}")
         if "call" in body:
             raise RuntimeError(f"pure floating Min/Max gained a helper call: {marker}")
-    for marker, required in (
-        ("P$TOBSERVABLEINTRINSICS1_$$_UPDATEOBJECTFIELDMIN$TDOUBLEHOLDER$DOUBLE:", "minsd"),
-        ("P$TOBSERVABLEINTRINSICS1_$$_UPDATEOBJECTFIELDMAX$TDOUBLEHOLDER$DOUBLE:", "maxsd"),
+    for marker in (
+        "P$TOBSERVABLEINTRINSICS1_$$_UPDATEOBJECTFIELDMIN$TDOUBLEHOLDER$DOUBLE:",
+        "P$TOBSERVABLEINTRINSICS1_$$_UPDATEOBJECTFIELDMAX$TDOUBLEHOLDER$DOUBLE:",
     ):
         body = assembly_procedure(text, marker).lower()
-        if required not in body or "comisd" in body:
-            raise RuntimeError(f"stable floating field update lost {required}: {marker}")
+        if ("\tcomisd\t" not in body or not re.search(r"\tj[a-z]+\t", body) or
+                "\tmovsd\t" not in body or "\tminsd\t" in body or "\tmaxsd\t" in body):
+            raise RuntimeError(f"conditional floating field store changed: {marker}")
         if "call" in body:
-            raise RuntimeError(f"stable floating field update gained a helper call: {marker}")
+            raise RuntimeError(f"conditional floating field store gained a helper call: {marker}")
     effectful = assembly_procedure(
         text,
         "P$TOBSERVABLEINTRINSICS1_$$_UPDATEOBJECTFIELDEFFECTFUL$TDOUBLEHOLDER:",
@@ -653,13 +654,13 @@ def verify_observable_intrinsics(assembly: Path) -> None:
         ("P$TOBSERVABLEINTRINSICS1_$$_UPDATEINTEGERFIELDMAX$TINTEGERHOLDER$LONGINT:", False),
     ):
         body = assembly_procedure(text, marker).lower()
-        if "\tcmov" not in body:
-            raise RuntimeError(f"integer update through a raising operand lost cmov: {marker}")
+        if "\tcmov" in body or not re.search(
+            r"\tcmp[a-z]*\t[^\n]*\([^)]*\)[^\n]*\n\s*j[a-z]+\t", body
+        ):
+            raise RuntimeError(f"conditional integer store changed: {marker}")
         if checked:
             if "call\tfpc_rangeerror" not in body:
                 raise RuntimeError(f"integer element update lost its range check: {marker}")
-        elif re.search(r"\tj[a-z]+\t", body):
-            raise RuntimeError(f"integer update through a raising operand branches: {marker}")
     effectful_integer = assembly_procedure(
         text,
         "P$TOBSERVABLEINTRINSICS1_$$_UPDATEELEMENTEFFECTFUL$TDISTANCES$LONGINT:",
