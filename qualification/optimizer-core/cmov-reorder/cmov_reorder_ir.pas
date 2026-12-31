@@ -11,6 +11,7 @@ type
     function Run2(var P: tai): Boolean;
     function RunWidth(P, Skipped: tai): Boolean;
     function RunOpposed(var P, First: tai): Boolean;
+    function RunJcc(var P: tai): Boolean;
   end;
 var Failures: Integer;
 constructor TProbeProc.Create(ParentInfo: tprocinfo);
@@ -24,6 +25,10 @@ end;
 function TProbe.Run2(var P: tai): Boolean;
 begin
   Result:=OptPass2CMOVcc(P);
+end;
+function TProbe.RunJcc(var P: tai): Boolean;
+begin
+  Result:=OptPass2Jcc(P);
 end;
 function TProbe.RunOpposed(var P, First: tai): Boolean;
 begin
@@ -109,6 +114,47 @@ begin
   L.Free;
   Symbols.Free;
 end;
+procedure DifferentExits;
+var L:TAsmList; O:TProbe; P:tai; A,CopyA,B,ElseCopy,J0,J1,J2:taicpu;
+    L1,M,N:TAsmLabel; Symbols:TFPHashObjectList;
+begin
+  L:=TAsmList.Create;
+  Symbols:=TFPHashObjectList.Create(True);
+  L1:=TAsmLabel.CreateLocal(Symbols,1,alt_jump);
+  M:=TAsmLabel.CreateLocal(Symbols,2,alt_jump);
+  N:=TAsmLabel.CreateLocal(Symbols,3,alt_jump);
+  L.Concat(taicpu.op_reg_reg(A_TEST,S_B,NR_CL,NR_CL));
+  J0:=taicpu.op_cond_sym(A_Jcc,C_NE,S_NO,L1);
+  J0.is_jmp:=True;
+  L.Concat(J0);
+  A:=taicpu.op_reg_reg(A_MOV,S_Q,NR_RDI,NR_RAX);
+  CopyA:=taicpu.op_reg_reg(A_MOV,S_Q,NR_RAX,NR_R8);
+  B:=taicpu.op_reg_reg(A_MOV,S_Q,NR_RSI,NR_RAX);
+  L.Concat(A);
+  L.Concat(CopyA);
+  L.Concat(B);
+  J1:=taicpu.op_sym(A_JMP,S_NO,M);
+  J1.is_jmp:=True;
+  L.Concat(J1);
+  L.Concat(tai_label.Create(L1));
+  ElseCopy:=taicpu.op_reg_reg(A_MOV,S_Q,NR_RAX,NR_RDX);
+  L.Concat(ElseCopy);
+  J2:=taicpu.op_sym(A_JMP,S_NO,N);
+  J2.is_jmp:=True;
+  L.Concat(J2);
+  L.Concat(tai_label.Create(N));
+  L.Concat(tai_label.Create(M));
+  O:=TProbe.Create(L);
+  P:=J0;
+  Check(O.RunJcc(P),'different exits optimized');
+  Check((A.opcode=A_CMOVcc) and (CopyA.opcode=A_CMOVcc) and
+    (B.opcode=A_CMOVcc),'first-arm writes remain conditional');
+  Check((J1.opcode=A_Jcc) and (ElseCopy.opcode=A_MOV),
+    'other exit keeps the old value');
+  O.Free;
+  L.Free;
+  Symbols.Free;
+end;
 procedure SourceMotion(Mode: Integer);
 var L:TAsmList; O:TProbe; P,First:tai; Initial,Middle,Last:taicpu;
 begin
@@ -166,6 +212,7 @@ begin
   Pass2(False,False);
   Pass2(True,False);
   Pass2(True,True);
+  DifferentExits;
   SourceMotion(0);
   SourceMotion(1);
   SourceMotion(2);

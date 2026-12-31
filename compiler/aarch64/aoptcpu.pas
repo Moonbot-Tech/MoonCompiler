@@ -2334,9 +2334,14 @@ Implementation
                     taicpu(hp1).loadconditioncode(3, condition);
                   end;
 
-                { Store these writes to search for duplicates later on }
-                RegWrites[Writes] := taicpu(hp1).oper[0]^.reg;
-                Inc(Writes);
+                { The opposite arm may prefill this register only if its old
+                  value has not been read here. }
+                if not fOptimizer.RegInOp(taicpu(hp1).oper[0]^.reg,taicpu(hp1).oper[1]^) and
+                  not fOptimizer.RegUsedBetween(taicpu(hp1).oper[0]^.reg,fMidLabel,hp1) then
+                  begin
+                    RegWrites[Writes] := taicpu(hp1).oper[0]^.reg;
+                    Inc(Writes);
+                  end;
               end;
 
             fOptimizer.GetNextInstruction(hp1, hp1);
@@ -2420,12 +2425,8 @@ Implementation
               taicpu(hp1).loadreg(2, taicpu(hp1).oper[0]^.reg);
               taicpu(hp1).loadconditioncode(3, inverted_condition);
 
-            if (fState = tsDoubleBranchDifferent) then
-              begin
-                { Store these writes to search for duplicates later on }
-                RegWrites[Writes] := taicpu(hp1).oper[0]^.reg;
-                Inc(Writes);
-              end;
+            { With different exits, writes in this arm cannot prefill later
+              writes in the same arm. }
           end;
 
         fOptimizer.GetNextInstruction(hp1, hp1);

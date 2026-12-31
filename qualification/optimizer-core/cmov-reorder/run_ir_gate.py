@@ -40,12 +40,28 @@ def main():
     assert (units / "aoptx86.ppu").exists(), "peephole was not rebuilt from source"
     cp = subprocess.run([str(exe)], cwd=out, capture_output=True, text=True, timeout=30)
     (out / "run.log").write_text(cp.stdout + cp.stderr)
-    witnesses = [args.compiler, args.config, source / "x86/aoptx86.pas", HERE / "cmov_reorder_ir.pas", exe]
+    assert cp.returncode == 0 and "CMOV_REORDER_IR_PASS\n" in cp.stdout, f"IR failed: {out / 'run.log'}"
+    arm_units = Path(tempfile.mkdtemp(prefix="arm-units-", dir=out))
+    arm_exe = out / ("aarch_csel_ir.exe" if os.name == "nt" else "aarch_csel_ir")
+    arm_cmd = [str(args.compiler.resolve()), "-n", "@" + str(args.config.resolve()),
+               "-O2", "-daarch64", "-dRELEASE", "-dMOONCOMPILER_PRODUCT_RUNTIME",
+               "-dMOONCOMPILER_VANILLA_RUNTIME", f"-FU{arm_units}", f"-FE{out}", f"-o{arm_exe}"]
+    arm_cmd += [f"-Fu{source / part}" for part in ("aarch64", "armgen", "systems", ".")]
+    arm_cmd += [f"-Fi{source / part}" for part in ("aarch64", "armgen", ".")]
+    arm_cmd.append(str(HERE / "aarch_csel_ir.pas"))
+    cp = subprocess.run(arm_cmd, cwd=out, capture_output=True, text=True, timeout=180)
+    (out / "arm-build.log").write_text(cp.stdout + cp.stderr)
+    assert cp.returncode == 0 and (arm_units / "aoptcpu.ppu").exists(), f"ARM IR build failed: {out / 'arm-build.log'}"
+    cp = subprocess.run([str(arm_exe)], cwd=out, capture_output=True, text=True, timeout=30)
+    (out / "arm-run.log").write_text(cp.stdout + cp.stderr)
+    assert cp.returncode == 0 and "AARCH_CSEL_IR_PASS\n" in cp.stdout, f"ARM IR failed: {out / 'arm-run.log'}"
+    witnesses = [args.compiler, args.config, source / "x86/aoptx86.pas",
+                 source / "aarch64/aoptcpu.pas", HERE / "cmov_reorder_ir.pas",
+                 HERE / "aarch_csel_ir.pas", exe, arm_exe]
     (out / "identity.json").write_text(json.dumps({
-        "argv": cmd, "elapsed_seconds": time.monotonic() - started,
+        "argv": [cmd, arm_cmd], "elapsed_seconds": time.monotonic() - started,
         "sha256": {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in witnesses},
     }, indent=2))
-    assert cp.returncode == 0 and "CMOV_REORDER_IR_PASS\n" in cp.stdout, f"IR failed: {out / 'run.log'}"
     print(f"CMOV REORDER IR GATE: PASS; evidence {out}")
 
 

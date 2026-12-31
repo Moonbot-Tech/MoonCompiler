@@ -17114,12 +17114,8 @@ unit aoptx86;
               taicpu(hp1).opcode := A_CMOVcc;
               taicpu(hp1).condition := inverted_condition;
 
-              if (fState = tsDoubleBranchDifferent) then
-                begin
-                  { Store these writes to search for duplicates later on }
-                  RegWrites[Writes] := taicpu(hp1).oper[1]^.reg;
-                  Inc(Writes);
-                end;
+              { Writes in this arm cannot make a later write in the same arm
+                unconditional: the other arm has a different exit. }
             end;
 
           fOptimizer.GetNextInstruction(hp1, hp1);
