@@ -4375,8 +4375,13 @@ unit aoptx86;
           for I:=0 to taicpu(Ins).ops-1 do
             case taicpu(Ins).oper[I]^.typ of
               top_reg:
-                if SuperRegistersEqual(taicpu(Ins).oper[I]^.reg,reg) and
-                  (getsubreg(taicpu(Ins).oper[I]^.reg)=R_SUBQ) then Exit;
+                begin
+                  if (I=1) and ((taicpu(Ins).opcode=A_MOVSX) or
+                    (taicpu(Ins).opcode=A_MOVZX) or
+                    (taicpu(Ins).opcode=A_MOVSXD)) then Continue;
+                  if SuperRegistersEqual(taicpu(Ins).oper[I]^.reg,reg) and
+                    (getsubreg(taicpu(Ins).oper[I]^.reg)=R_SUBQ) then Exit;
+                end;
               top_ref:
                 if RegInRef(reg,taicpu(Ins).oper[I]^.ref^) then Exit;
               else ;

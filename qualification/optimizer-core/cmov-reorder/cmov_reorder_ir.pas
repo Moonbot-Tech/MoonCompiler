@@ -1,7 +1,7 @@
 program cmov_reorder_ir;
 {$mode objfpc}
 uses cclasses, procinfo, cgbase, cgutils, globtype, globals, cpubase, aasmbase, aasmtai,
-  aasmcpu, aasmdata, aoptobj, aoptcpu;
+  aasmcpu, aasmdata, aoptobj, aoptcpu, cpuinfo;
 type
   TProbeProc = class(tprocinfo)
     constructor Create(ParentInfo: tprocinfo); override;
@@ -9,6 +9,7 @@ type
   TProbe = class(TCpuAsmOptimizer)
     function Run1(var P: tai): Boolean;
     function Run2(var P: tai): Boolean;
+    function RunWidth(P, Skipped: tai): Boolean;
   end;
 var Failures: Integer;
 constructor TProbeProc.Create(ParentInfo: tprocinfo);
@@ -22,6 +23,10 @@ end;
 function TProbe.Run2(var P: tai): Boolean;
 begin
   Result:=OptPass2CMOVcc(P);
+end;
+function TProbe.RunWidth(P, Skipped: tai): Boolean;
+begin
+  Result:=CanDrop32BitZeroExtend(P,NR_RAX,Skipped);
 end;
 procedure Check(Ok: Boolean; const Name: string);
 begin
@@ -99,8 +104,28 @@ begin
   L.Free;
   Symbols.Free;
 end;
+procedure WidthRead(WideBefore: Boolean);
+var L:TAsmList; O:TProbe; P:tai; S:TAsmLabel; Symbols:TFPHashObjectList;
+begin
+  L:=TAsmList.Create;
+  Symbols:=TFPHashObjectList.Create(True);
+  S:=TAsmLabel.CreateLocal(Symbols,1,alt_jump);
+  P:=taicpu.op_reg_reg(A_TEST,S_B,NR_CL,NR_CL);
+  L.Concat(P);
+  L.Concat(tai_label.Create(S));
+  If WideBefore then L.Concat(taicpu.op_reg_reg(A_MOV,S_Q,NR_RAX,NR_RDX));
+  L.Concat(taicpu.op_reg_reg(A_MOVSXD,S_LQ,NR_EAX,NR_RAX));
+  L.Concat(tai_regalloc.DeAlloc(NR_RAX,nil));
+  O:=TProbe.Create(L);
+  Check(O.RunWidth(P,tai(P.Next))=not WideBefore,
+    'MOVSXD reads low EAX but not old high RAX');
+  O.Free;
+  L.Free;
+  Symbols.Free;
+end;
 begin
   current_procinfo:=TProbeProc.Create(nil);
+  current_settings.cputype:=cpu_x86_64;
   current_settings.optimizerswitches:=[cs_opt_level3,cs_opt_peephole];
   Pass1(False,False);
   Pass1(True,False);
@@ -108,6 +133,8 @@ begin
   Pass2(False,False);
   Pass2(True,False);
   Pass2(True,True);
+  WidthRead(False);
+  WidthRead(True);
   If Failures<>0 then Halt(1);
   WriteLn('CMOV_REORDER_IR_PASS');
 end.
