@@ -28,6 +28,11 @@ reads. A custom `Finalize` may read any written field. Both are relevant only
 if the loop can raise an exception or has an `Exit`. A handler or a `finally`
 block inside the loop on Linux is part of the loop and reads the temps.
 
+The gate also compiles a variant record into a separate PPU, then compiles a
+client without the unit source in its search path. The imported record must
+retain the overlapping-field flag: after incrementing `Lo`, a read of `Whole`
+inside the loop must observe the new word.
+
 `record_fields.dpr` is both halves of the proof.
 
 Its `Check` calls are the semantic matrix. Around the loop: a handler which

@@ -145,6 +145,21 @@ def main():
                 ['-FE' + str(out), '-FU' + str(out), str(SOURCE)], out, out / 'build.log')
         if execute([str(out / binary_name)], out, out / 'run.log').strip() != PASS_LINE:
             fail(f'{mode}: the program did not pass\n' + (out / 'run.log').read_text()[-3000:])
+    ppu_units = args.output / 'ppu-units'
+    ppu_units.mkdir()
+    execute([str(args.compiler.resolve()), '-n', '@' + str(args.config.resolve()), '-O2',
+             '-FU' + str(ppu_units), '-FE' + str(ppu_units),
+             str(HERE / 'ppu_unit' / 'OverlayUnit.pas')], ppu_units, ppu_units / 'build.log')
+    for mode in ('O-', 'O2', 'O3', 'O4'):
+        out = args.output / ('ppu-' + mode)
+        out.mkdir()
+        execute([str(args.compiler.resolve()), '-n', '@' + str(args.config.resolve()), '-' + mode,
+                 '-Fu' + str(ppu_units), '-FU' + str(out), '-FE' + str(out),
+                 str(HERE / 'ppu_client' / 'OverlayClient.dpr')], out, out / 'build.log')
+        actual = execute([str(out / ('OverlayClient.exe' if os.name == 'nt' else 'OverlayClient'))],
+                         out, out / 'run.log')
+        if actual != '0\n65539\n131079\n65539\n':
+            fail(f'{mode}: imported variant record changed: {out / "run.log"}')
     # the objdump of the toolchain reads the relocations of its own COFF objects, which a MinGW objdump rejects
     beside = args.compiler.resolve().parent / 'objdump.exe'
     objdump = (os.environ.get('MOON_OBJDUMP') or (str(beside) if beside.is_file() else None)

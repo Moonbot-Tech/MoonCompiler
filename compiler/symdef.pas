@@ -5945,6 +5945,22 @@ implementation
 
     constructor trecorddef.ppuload(ppufile:tcompilerppufile);
 
+      function has_union_field : boolean;
+        var
+          i : longint;
+          sym : tsym;
+        begin
+          result:=false;
+          for i:=0 to symtable.symlist.count-1 do
+            begin
+              sym:=tsym(symtable.symlist[i]);
+              if (sym.typ=fieldvarsym) and
+                 not(sp_static in sym.symoptions) and
+                 (vo_is_first_field in tfieldvarsym(sym).varoptions) then
+                exit(true);
+            end;
+        end;
+
       procedure readvariantrecdesc(var variantrecdesc : pvariantrecdesc);
         var
           i,j : longint;
@@ -5968,6 +5984,7 @@ implementation
 
       begin
          inherited ppuload(recorddef,ppufile);
+         isunion:=false;
          if df_copied_def in defoptions then
            begin
              ppufile.getderef(cloneddefderef);
@@ -5989,6 +6006,7 @@ implementation
                to position of writeentry in ppuwrite method }
              ppuload_platform(ppufile);
              trecordsymtable(symtable).ppuload(ppufile);
+             isunion:=has_union_field;
              { the variantrecdesc is needed only for iso-like new statements new(prec,1,2,3 ...);
                but because iso mode supports no units, there is no need to store the variantrecdesc
                in the ppu
@@ -5997,7 +6015,6 @@ implementation
              { requires usefieldalignment to be set }
              symtable.defowner:=self;
            end;
-         isunion:=false;
       end;
 
 
@@ -6081,6 +6098,7 @@ implementation
          if df_copied_def in defoptions then
            begin
              cloneddef:=trecorddef(cloneddefderef.resolve);
+             isunion:=trecorddef(cloneddef).isunion;
              if symtable<>cloneddef.symtable then
                begin
                  symtable.free;
