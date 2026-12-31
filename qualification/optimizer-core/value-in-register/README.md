@@ -117,6 +117,11 @@ It builds fresh dependencies and covers known/unknown widths, partial and
 conditional writes, both sides of copy lifetime, branch entries, metadata,
 legal and illegal high-byte substitutions, absolute/RIP/PIC indexed addresses,
 growth limits and observable accesses. Success is `VALUE FORWARD IR GATE: PASS`.
+After an already executed 32-bit CMOV and `MOV EDX,EAX`, both full registers
+agree, so index forwarding is valid. A 16-bit CMOV is the negative control:
+its old upper bits can still differ. This is separate from creating a CMOV
+where the original path skipped an ordinary MOV.
+
 The installed gate's `StoreThenAdd` bounds are now Linux24/4 and Win64 34/10;
 the earlier current compiler produces28/5 and39/12 respectively.
 

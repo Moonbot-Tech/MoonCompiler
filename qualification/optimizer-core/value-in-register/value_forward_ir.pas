@@ -170,6 +170,12 @@ begin
       Ins.SetCondition(C_E);
       L.Concat(Ins);
     end;
+    10: begin
+      L.Concat(taicpu.op_const_reg(A_MOV,S_Q,$100000007,NR_RAX));
+      Ins:=taicpu.op_reg_reg(A_CMOVcc,S_W,NR_DX,NR_AX);
+      Ins.SetCondition(C_E);
+      L.Concat(Ins);
+    end;
     8: L.Concat(taicpu.op_reg_reg(A_SHL,S_L,NR_CL,NR_EAX));
     9: begin
       L.Concat(taicpu.op_const_reg(A_MOV,S_L,7,NR_EAX));
@@ -409,7 +415,8 @@ begin
   Probe('label-before',4,0,false);
   Probe('call-before',5,0,false);
   Probe('opaque-before',6,0,false);
-  Probe('conditional-before',7,0,false);
+  Probe('conditional-before',7,0,true);
+  Probe('conditional-word',10,0,false);
   Probe('shift-before',8,0,true);
   Probe('metadata-before',9,0,true);
   Probe('source-low-change',0,1,false);
