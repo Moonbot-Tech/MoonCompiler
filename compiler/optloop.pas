@@ -1753,6 +1753,19 @@ unit optloop;
         end;
       end;
 
+    function heaparrayunchanged(loop : tfornode) : boolean;
+      var
+        e : teffect;
+      begin
+        effect_init(e);
+        try
+          tree_effect(loop.t2,e);
+          result:=not(ac_heapelem in e.wclasses);
+        finally
+          effect_done(e);
+        end;
+      end;
+
 
     function scalarloadisloopinvariant(loop : tfornode;expr : tloadnode) : boolean;
       var
@@ -1807,6 +1820,8 @@ unit optloop;
               result:=((tvecnode(expr).left.nodetype=loadn) or is_loop_invariant(loop,tvecnode(expr).left)) and
                 (expr.flags*[nf_write,nf_modify,nf_address_taken]=[]) and
                 is_loop_invariant(loop,tvecnode(expr).right) and
+                (not is_dynamic_array(tvecnode(expr).left.resultdef) or
+                 heaparrayunchanged(tfornode(loop))) and
                 not(foreachnodestatic(pm_preprocess,tfornode(loop).t2,
                   @invalidatesinvariantvector,@vectorcontext));
             end;
@@ -1832,6 +1847,8 @@ unit optloop;
     type
       tloopinvariantinitkind = (liik_invalid,liik_unconditional,liik_guarded);
 
+    function evaluated_first_in_body(body,target : tnode) : boolean; forward;
+
     { Classify where an invariant may be evaluated.  A pure invariant may be
       seeded before the loop.  A read that can only trap is still movable, but
       only behind the loop-entry gate.  Writes, synchronization and managed
@@ -1849,12 +1866,9 @@ unit optloop;
           if (e.wclasses<>[]) or
             (e.ieffects-[ie_trap]<>[]) then
             exit;
-          if (e.ieffects=[]) or
-            not(lnf_testatbegin in tfornode(loop).loopflags) then
+          if e.ieffects=[] then
             result:=liik_unconditional
-          else if not has_conditional_nodes(tfornode(loop).t2) and
-            not has_node_of_type(tfornode(loop).t2,
-              [casen,tryfinallyn,onn,exitn,breakn,continuen,goton,labeln]) then
+          else if evaluated_first_in_body(tfornode(loop).t2,expr) then
             result:=liik_guarded;
         finally
           effect_done(e);
@@ -2559,8 +2573,6 @@ unit optloop;
       end;
 
 
-    function evaluated_first_in_body(body,target : tnode) : boolean; forward;
-
     function other_access_may_trap(var n : tnode;arg : pointer) : foreachnoderesult;
       var
         e : teffect;
@@ -2853,6 +2865,9 @@ unit optloop;
     type
       toptimizeinductionvariablescontext = object
         currforloop : tfornode;
+        startvaltemp : ttempcreatenode;
+        boundeffect : teffect;
+        boundeffectready : boolean;
         initcode,
         guardedinitcode,
         calccode,
@@ -2879,10 +2894,15 @@ unit optloop;
         function findpreviousstrengthreduction(var n: tnode): boolean;
         procedure addinduction(temp : ttempcreatenode; expr : tnode);
         procedure addinvariantseed(kind : tloopinvariantinitkind; n : tnode);
+        procedure ensureboundeffect;
+        function seedcanprecedebounds(n : tnode) : boolean;
+        function start_survives_counter_write : boolean;
+        procedure capturestart;
         function strip_proven_open_array_rangecheck(var n: tnode): foreachnoderesult;
         function field_seed_is_evaluated(n : tnode) : boolean;
         procedure collect_field_facts;
         function collect_first_access(var n: tnode): foreachnoderesult;
+        function factor_induction_sum(var n: tnode): foreachnoderesult;
         function dostrengthreductiontest(var n: tnode): foreachnoderesult;
         procedure optimizeinductionvariablessingleforloop(var n: tnode);
       end;
@@ -2958,6 +2978,98 @@ unit optloop;
           else
             internalerror(2026091301);
         end;
+      end;
+
+
+    procedure toptimizeinductionvariablescontext.ensureboundeffect;
+      begin
+        if boundeffectready then
+          exit;
+        { A seed can be invariant in the body but changed while evaluating
+          either bound.  Record the original bounds before capturing the start. }
+        effect_init(boundeffect);
+        tree_effect(currforloop.right,boundeffect);
+        tree_effect(currforloop.t1,boundeffect);
+        boundeffectready:=true;
+      end;
+
+
+    function toptimizeinductionvariablescontext.seedcanprecedebounds(n : tnode) : boolean;
+      var
+        e : teffect;
+      begin
+        if is_constnode(n) then
+          exit(true);
+        ensureboundeffect;
+        effect_init(e);
+        try
+          tree_effect(n,e);
+          result:=not effects_conflict(e,boundeffect);
+        finally
+          effect_done(e);
+        end;
+      end;
+
+
+    function toptimizeinductionvariablescontext.start_survives_counter_write : boolean;
+      var
+        sourceeffect,countereffect : teffect;
+      begin
+        effect_init(sourceeffect);
+        effect_init(countereffect);
+        try
+          tree_effect(currforloop.right,sourceeffect);
+          { The for node's own effect is the counter write, without its
+            bounds and body.  It also covers aliases through var parameters. }
+          node_effect(currforloop,countereffect);
+          { Distinct direct statics have distinct storage even though the
+            general effect model groups all globals in one alias class. }
+          if (sourceeffect.ieffects=[]) and (countereffect.ieffects=[]) and
+             (currforloop.right.nodetype=loadn) and
+             (currforloop.left.nodetype=loadn) and
+             (tloadnode(currforloop.right).symtableentry.typ=staticvarsym) and
+             (tloadnode(currforloop.left).symtableentry.typ=staticvarsym) and
+             (tstaticvarsym(tloadnode(currforloop.right).symtableentry).varoptions*
+               [vo_is_external,vo_is_dll_var,vo_is_public]=[]) and
+             (tstaticvarsym(tloadnode(currforloop.left).symtableentry).varoptions*
+               [vo_is_external,vo_is_dll_var,vo_is_public]=[]) and
+             (tloadnode(currforloop.right).symtableentry<>
+              tloadnode(currforloop.left).symtableentry) then
+            result:=true
+          else
+            result:=not effects_conflict(sourceeffect,countereffect);
+        finally
+          effect_done(sourceeffect);
+          effect_done(countereffect);
+        end;
+      end;
+
+
+    procedure toptimizeinductionvariablescontext.capturestart;
+      var
+        original : tnode;
+      begin
+        if assigned(startvaltemp) or is_constnode(currforloop.right) or
+          ((node_complexity(currforloop.right)<=4) and
+           not might_have_sideeffects(currforloop.right,[mhs_exceptions,mhs_memory_reads]) and
+           (not might_have_sideeffects(currforloop.t1,[mhs_exceptions,mhs_memory_reads]) or
+            ((currforloop.right.nodetype=loadn) and
+             node_is_private_routine_storage(currforloop.right) and
+             seedcanprecedebounds(currforloop.right))) and
+           start_survives_counter_write) then
+          exit;
+        { A tempinitcode runs at its first read, which may be after the end.
+          Assign explicitly here to preserve the source evaluation order. }
+        ensureboundeffect;
+        original:=currforloop.right;
+        startvaltemp:=ctempcreatenode.create(original.resultdef,original.resultdef.size,
+          tt_persistent,true);
+        currforloop.right:=ctemprefnode.create(startvaltemp);
+        typecheckpass(currforloop.right);
+        addstatement(initcodestatements,startvaltemp);
+        addstatement(initcodestatements,cassignmentnode.create_internal(
+          ctemprefnode.create(startvaltemp),original));
+        addstatement(deletecodestatements,ctempdeletenode.create(startvaltemp));
       end;
 
 
@@ -3138,15 +3250,121 @@ unit optloop;
       end;
 
 
+    { Combine a chain of counter products before the individual products are
+      turned into separate induction variables.  Keep potentially trapping
+      coefficient reads in their original order, after the loop entry. }
+    function toptimizeinductionvariablescontext.factor_induction_sum(var n: tnode): foreachnoderesult;
+      var
+        cursor,base,coeff,replacement,oldn : tnode;
+        terms : array of tnode;
+        product : taddnode;
+        e : teffect;
+        count,i,firstcomplexity : longint;
+      begin
+        result:=fen_false;
+        if (n.nodetype<>addn) or not is_64bitint(n.resultdef) or
+           (cs_check_overflow in n.localswitches) or
+           (taddnode(n).left.nodetype<>addn) or
+           (taddnode(n).right.nodetype<>muln) then
+          exit;
+        cursor:=n;
+        count:=0;
+        while (cursor.nodetype=addn) and (taddnode(cursor).right.nodetype=muln) do
+          begin
+            product:=taddnode(taddnode(cursor).right);
+            if (cursor.resultdef<>n.resultdef) or
+               (product.resultdef<>n.resultdef) or
+               (product.left.resultdef<>n.resultdef) or
+               (product.right.resultdef<>n.resultdef) or
+               (product.left.nodetype<>loadn) or
+               not product.left.isequal(currforloop.left) or
+               (product.left.flags*[nf_write,nf_modify]<>[]) or
+               (cs_check_overflow in cursor.localswitches) or
+               (cs_check_overflow in product.localswitches) then
+              exit;
+            inc(count);
+            cursor:=taddnode(cursor).left;
+          end;
+        if (count<2) or (cursor.resultdef<>n.resultdef) or
+           not evaluated_first_in_body(currforloop.t2,n) then
+          exit;
+        firstcomplexity:=node_complexity(product.right);
+        base:=cursor;
+        effect_init(e);
+        try
+          tree_effect(base,e);
+          if (e.wclasses<>[]) or (e.ieffects<>[]) or
+             (node_resources_fpu(base)<>0) then
+            exit;
+        finally
+          effect_done(e);
+        end;
+
+        cursor:=n;
+        while cursor<>base do
+          begin
+            product:=taddnode(taddnode(cursor).right);
+            { With integer-only terms no more complex than the first one,
+              firstcomplex keeps the left prefix before each new right term. }
+            if (node_resources_fpu(product.right)<>0) or
+               (node_complexity(product.right)>firstcomplexity) or
+               not is_loop_invariant(currforloop,product.right) then
+              exit;
+            effect_init(e);
+            try
+              tree_effect(product.right,e);
+              if (e.wclasses<>[]) or (e.ieffects-[ie_trap]<>[]) then
+                exit;
+            finally
+              effect_done(e);
+            end;
+            cursor:=taddnode(cursor).left;
+          end;
+
+        cursor:=n;
+        SetLength(terms,count);
+        for i:=count-1 downto 0 do
+          begin
+            product:=taddnode(taddnode(cursor).right);
+            terms[i]:=product.right;
+            product.right:=nil;
+            cursor:=taddnode(cursor).left;
+          end;
+        coeff:=terms[0];
+        for i:=1 to count-1 do
+          begin
+            coeff:=caddnode.create_internal(addn,coeff,terms[i]);
+            coeff.localswitches:=n.localswitches;
+          end;
+        product:=taddnode(taddnode(n).right);
+        replacement:=caddnode.create_internal(addn,base.getcopy,
+          caddnode.create_internal(muln,product.left.getcopy,coeff));
+        replacement.localswitches:=n.localswitches;
+        taddnode(replacement).right.localswitches:=product.localswitches;
+        oldn:=n;
+        n:=replacement;
+        oldn.free;
+        do_firstpass(n);
+        changedforloop:=true;
+        result:=fen_norecurse_false;
+      end;
+
+
+    function factor_induction_sum_callback(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        result:=toptimizeinductionvariablescontext(arg^).factor_induction_sum(n);
+      end;
+
+
     { checks if the strength of n can be reduced, currforloop is the tforloop being considered }
     function toptimizeinductionvariablescontext.dostrengthreductiontest(var n: tnode): foreachnoderesult;
       var
-        tempnode,startvaltemp : ttempcreatenode;
-        nn : tnode;
+        tempnode : ttempcreatenode;
+        coeftemp : ttempcreatenode;
+        coeff,nn : tnode;
         nt : tnodetype;
         nflags : tnodeflags;
         invariantkind : tloopinvariantinitkind;
-        fieldseed : boolean;
       begin
         result:=fen_false;
         nflags:=n.flags;
@@ -3191,19 +3409,8 @@ unit optloop;
                       tempnode:=ctempcreatenode.create(n.resultdef,n.resultdef.size,tt_persistent,
                         tstoreddef(n.resultdef).is_intregable or tstoreddef(n.resultdef).is_fpuregable);
                       addinduction(tempnode,n);
-
-                      if lnf_backward in currforloop.loopflags then
-                        addstatement(calccodestatements,
-                          geninlinenode(in_dec_x,false,
-                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil))))
-                      else
-                        addstatement(calccodestatements,
-                          geninlinenode(in_inc_x,false,
-                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil))));
-
                       addstatement(initcodestatements,tempnode);
-                      startvaltemp:=maybereplacewithtemp(currforloop.right,initcode,
-                        initcodestatements,currforloop.right.resultdef.size,true);
+                      capturestart;
                       nn:=currforloop.right.getcopy;
                       { If the calculation is not performed at the end
                         it is needed to adjust the starting value }
@@ -3216,9 +3423,33 @@ unit optloop;
                           nn:=caddnode.create_internal(nt,nn,
                              cordconstnode.create(1,nn.resultdef,false));
                         end;
+                      if (invariantkind=liik_unconditional) and
+                        not seedcanprecedebounds(taddnode(n).right) then
+                        invariantkind:=liik_guarded;
+
+                      coeff:=taddnode(n).right.getcopy;
+                      if coeff.nodetype=addn then
+                        begin
+                          invariantkind:=liik_guarded;
+                          coeftemp:=ctempcreatenode.create(coeff.resultdef,coeff.resultdef.size,
+                            tt_persistent,tstoreddef(coeff.resultdef).is_intregable);
+                          addstatement(initcodestatements,coeftemp);
+                          addinvariantseed(invariantkind,cassignmentnode.create(
+                            ctemprefnode.create(coeftemp),coeff));
+                          coeff:=ctemprefnode.create(coeftemp);
+                          addstatement(deletecodestatements,ctempdeletenode.create(coeftemp));
+                        end;
+                      if lnf_backward in currforloop.loopflags then
+                        addstatement(calccodestatements,
+                          geninlinenode(in_dec_x,false,
+                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(coeff.getcopy,nil))))
+                      else
+                        addstatement(calccodestatements,
+                          geninlinenode(in_inc_x,false,
+                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(coeff.getcopy,nil))));
                       addinvariantseed(invariantkind,cassignmentnode.create(ctemprefnode.create(tempnode),
                           caddnode.create(muln,nn,
-                            taddnode(n).right.getcopy)
+                            coeff)
                           )
                         );
 
@@ -3226,8 +3457,6 @@ unit optloop;
                       n:=ctemprefnode.create(tempnode);
 
                       { ... and add a temp. release node }
-                      if startvaltemp<>nil then
-                        addstatement(deletecodestatements,ctempdeletenode.create(startvaltemp));
                       addstatement(deletecodestatements,ctempdeletenode.create(tempnode));
                     end;
                   { set types }
@@ -3255,6 +3484,9 @@ unit optloop;
                       tempnode:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
                       addinduction(tempnode,n);
                       addstatement(initcodestatements,tempnode);
+                      if (invariantkind=liik_unconditional) and
+                        not seedcanprecedebounds(n) then
+                        invariantkind:=liik_guarded;
                       addinvariantseed(invariantkind,cassignmentnode.create(
                         ctemprefnode.create(tempnode),
                         { This is the address of the element storage, also for
@@ -3292,7 +3524,6 @@ unit optloop;
                   (not is_field_vector(n) or
                    field_seed_is_evaluated(n)))) then
                 begin
-                  fieldseed:=is_field_vector(n);
                   changedforloop:=true;
                   { did we use the same expression before already? }
                   if not(findpreviousstrengthreduction(n)) then
@@ -3318,8 +3549,7 @@ unit optloop;
                           cordconstnode.create(tcgvecnode(n).get_mul_size,sizeuinttype,false),nil))));
 
                       addstatement(initcodestatements,tempnode);
-
-                      startvaltemp:=maybereplacewithtemp(currforloop.right,initcode,initcodestatements,currforloop.right.resultdef.size,true);
+                      capturestart;
                       { The maintained pointer is an address cursor, not a
                         source-level element access.  A guarded loop may start
                         before or after the array's declared slice and only
@@ -3348,20 +3578,18 @@ unit optloop;
                              ctypeconvnode.create_internal(nn,voidpointertype),
                              cordconstnode.create(tcgvecnode(n).get_mul_size,sizeuinttype,false));
                         end;
-                      if fieldseed and (lnf_testatbegin in currforloop.loopflags) then
-                        { the pointer is read from a field of an object: the
-                          read stands where the first iteration would do it }
-                        addinvariantseed(liik_guarded,
-                          cassignmentnode.create(ctemprefnode.create(tempnode),nn))
+                      if is_field_vector(n) or
+                        not seedcanprecedebounds(tvecnode(n).left) then
+                        invariantkind:=liik_guarded
                       else
-                        addstatement(initcodestatements,cassignmentnode.create(ctemprefnode.create(tempnode),nn));
+                        invariantkind:=liik_unconditional;
+                      addinvariantseed(invariantkind,
+                        cassignmentnode.create(ctemprefnode.create(tempnode),nn));
 
                       { finally replace the node by a temp. ref }
                       n:=ctypeconvnode.create_internal(cderefnode.create(ctemprefnode.create(tempnode)),n.resultdef);
 
                       { ... and add a temp. release node }
-                      if startvaltemp<>nil then
-                        addstatement(deletecodestatements,ctempdeletenode.create(startvaltemp));
                       addstatement(deletecodestatements,ctempdeletenode.create(tempnode));
                     end;
                   { Copy the nf_write,nf_modify flags to the new deref node of the temp.
@@ -3403,6 +3631,8 @@ unit optloop;
             CalcDefSum(tfornode(n).t2);
           end;
         currforloop:=tfornode(n);
+        startvaltemp:=nil;
+        boundeffectready:=false;
         initcode:=nil;
         guardedinitcode:=nil;
         calccode:=nil;
@@ -3415,15 +3645,18 @@ unit optloop;
         docalcatend:=false;
         { Recover the direct vector form hidden by the open-array range-check
           lowering before looking for induction expressions. }
-        foreachnodestatic(pm_postprocess,n,
+        foreachnodestatic(pm_postprocess,currforloop.t2,
           @strip_proven_open_array_rangecheck_callback,@self);
         collect_field_facts;
+        foreachnodestatic(pm_postprocess,currforloop.t2,@factor_induction_sum_callback,@self);
         { find all expressions being candidates for strength reduction
           and replace them }
-        foreachnodestatic(pm_postprocess,n,@dostrengthreductiontest_callback,@self);
+        foreachnodestatic(pm_postprocess,currforloop.t2,@dostrengthreductiontest_callback,@self);
         for i:=0 to nfirstaccesses-1 do
           firstaccesses[i].free;
         nfirstaccesses:=0;
+        if boundeffectready then
+          effect_done(boundeffect);
 
         { clue everything together }
         if assigned(initcode) then

@@ -45,6 +45,8 @@ Its shapes are counted in the `-O3` object:
 - the innermost loop of `ShapeBlockLoop`, `ShapeBlockDouble`, `TBook.Sum` and
   `TBook.Levels` (bodies of routines of a trading program) reads and writes no
   frame slot;
+- `TBook.Levels` also uses different prices for successive starts, including
+  an empty inner loop, so a wrong pointer seed changes the checked result;
 - `ShapeBlockLoop` and `ShapeBlockDouble`, with their locals declared in the
   block, have the instruction counts of `ShapeTopLoop` and `ShapeTopDouble`,
   with the same locals declared in front of the body: the routine and its

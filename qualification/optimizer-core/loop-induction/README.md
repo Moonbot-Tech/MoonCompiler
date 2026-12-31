@@ -1,20 +1,42 @@
-# One evaluation of an induction seed
+# For-loop induction seeds and bounds
 
-At O3, strength reduction used to copy the source expression for the initial
-`I * K`. With `I := TakeStart()`, the copied call ran before the loop and the
-original ran again for the loop bound. The gate checks the sum, call count and
-evaluation order, including a loop with no body executions.
+At O3, strength reduction maintains `I * K` or an array address by adding a
+fixed step on each iteration. Its initial value must use the same start as the
+counter, after both bounds have been evaluated. The start itself must be read
+once before the end. A body expression must not be substituted in a bound,
+where the old counter value is still live.
 
-`tlooppreheadersemantics1.pp` covered empty loops and checked products, but
-its starts were constants or value parameters. It could not reveal a copied
-call in the start expression. This gate varies that missing input and observes
-actions as well as the final sum.
+`tlooppreheadersemantics1.pp` covered empty loops and checked products, but its
+starts were constants or value parameters. The original `seed_once.pas` then
+checked a repeated call but could pass with STRENGTH disabled. The O3 assembly
+check now requires a seed before the loop and an increment inside it.
 
-It also checks two induction expressions, a start value in memory changed by
-the end expression, and a plain integer start. The O3 assembly must still use
-an incremented product with one call to `TakeStart`, rather than losing the
-strength reduction. The earlier compiler fails the runtime check at O3; O-
-and O2 are controls.
+The `cases/` programs check both directions, a bound that changes the start or
+multiplier, the old counter in a bound or in its own start, a `var` alias of
+the counter used as the start, two external names of one counter, a dynamic
+array base changed by the end, a conditional read that can trap, two dynamic
+array names sharing the same elements, and
+nested loops. O-, O2, O3 and O4 must agree on
+exact results and call counts. The former O3 fails the new cases; normal
+`Plain` and `OneInduction`
+retain their previous machine instructions after the repair.
+
+`BoundChangesStart` keeps the start from a private local or value parameter
+when the end merely reads a field. Its `var` callee, local inline callee and
+PPU inline callee each change that start and must still give the original
+sum. The O3 assembly check requires the normal call and both inline paths.
+
+`FactorWeights` checks a common counter across two or more products, including
+an empty or short array, checked arithmetic, a write through an array alias,
+changed bounds, `Continue`, and visible intermediate sums. Its O3 listing must
+keep the weights outside the hot loop. `TrapOrderDistinct` gives the two
+potentially failing accesses different exception classes; the first access
+must still fail first. Its O3 assembly check also requires the factorization
+to occur, so unchanged old code cannot pass the order test by accident.
+
+`ContinueInduction` checks that the saved start has a type before an early
+induction adjustment is constructed. Its O3 listing must still use a maintained
+product rather than recomputing multiplication in the loop.
 
 `run_gate.py` accepts `--compiler`, `--config` and `--output` for an isolated
 toolchain. The gate is run in Win64 and Linux qualification.

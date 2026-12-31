@@ -816,6 +816,12 @@ begin
   end;
   Check('book-sum', Trunc(Book.Sum(3.5) * 4096), 360912);
   Check('book-levels', Book.Levels(3), 2585856);
+  Book.Trades[0].Price := 1;
+  Book.Trades[1].Price := 3;
+  Book.Trades[2].Price := 7;
+  Book.Count := 3;
+  Check('book-levels-offset', Book.Levels(3), 41228);
+  Check('book-levels-empty', Book.Levels(4), 4122800);
   Book.Free;
 
   Box := TBox<Integer>.Create;
