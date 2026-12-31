@@ -41,6 +41,11 @@ end.""")
         assert run([image]).strip()=='HELPER_RUNTIME_PASS'
         if not win: image.chmod(0o751)
         original=image.read_bytes()
+        if win:
+            pe=int.from_bytes(original[0x3c:0x40],'little')
+            stamp=pe+8
+            original=original[:stamp]+b'RPRO'+original[stamp+4:]
+            image.write_bytes(original)
         result={}
         raw=image
         if not win:
@@ -60,6 +65,10 @@ end.""")
             assert steps==expected,steps
             calls.unlink()
             assert run([output]).strip()=='HELPER_RUNTIME_PASS'
+            if win:
+                compacted=output.read_bytes()
+                pe=int.from_bytes(compacted[0x3c:0x40],'little')
+                assert compacted[pe+8:pe+12]==b'RPRO','PE timestamp changed'
             result[source.name+'-passes']=steps
         output=work/'noop'
         message=run([helper,raw,output,image],env=dict(os.environ,MC_GATE_OBJCOPY=''))

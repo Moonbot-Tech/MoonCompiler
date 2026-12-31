@@ -535,10 +535,12 @@ begin
   Part('.debug_aranges',Aranges,NewAranges);
 end;
 
-procedure FixPE(var B: TBytes; const S, OriginalSections: TSections);
+procedure FixPE(var B: TBytes; const Original: TBytes; const S, OriginalSections: TSections);
 var I,J,P,PE,Align: SizeInt; NextRVA: QWord; Started: Boolean;
 begin
   PE:=AtN(B,$3c,4); Align:=AtN(B,PE+24+32,4); Need(Align>0,'zero PE alignment');
+  { objcopy clears the linker timestamp, which is part of the PE identity. }
+  Put(B,PE+8,4,AtN(Original,AtN(Original,$3c,4)+8,4));
   Started:=False; NextRVA:=0;
   for I:=0 to High(S) do begin
     { BFD adds COFF object alignment bits to PE image characteristics. Preserve
@@ -606,7 +608,7 @@ var Original,Final: TBytes; Dir: string;
     Final:=Load(Image); After:=Sections(Final,OtherPE,AfterCompressed);
     Need((OtherPE=IsPE) and not AfterCompressed,'unexpected objcopy image format');
     if IsPE then begin
-      FixPE(Final,After,Before);
+      FixPE(Final,Original,After,Before);
       After:=Sections(Final,OtherPE,AfterCompressed);
     end;
     DwarfSections(Final,After,IsPE,daVerify);
