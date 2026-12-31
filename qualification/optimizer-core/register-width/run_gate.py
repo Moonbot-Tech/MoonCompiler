@@ -137,6 +137,14 @@ def main():
                 operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
                 if operations != ["imull", "leal"]:
                     raise RuntimeError(f"{mode}: {name} retained a dead width choice: {operations}")
+            for name in ("SIGNLOWMS", "SIGNLOWSYS"):
+                match = re.search(rf"^P\$SELECT_WIDTH_\$\$_{name}\$[^:]+:$", asm, re.M)
+                if match is None:
+                    raise RuntimeError(f"{mode}: missing {name} assembly")
+                body = asm[match.end():asm.index("\tret", match.end())]
+                operations = re.findall(r"^\t([a-z]\w*)\b", body, re.M)
+                if operations != ["movslq"]:
+                    raise RuntimeError(f"{mode}: {name} retained a dead width choice: {operations}")
             execute([*command[:-1], "-al", str(HERE / "prefill_width.pas")], directory, "compile-prefill", 120)
             prefill = directory / ("prefill_width.exe" if os.name == "nt" else "prefill_width")
             if execute([str(prefill)], directory, "run-prefill", 30).strip() != "PREFILL_PASS":

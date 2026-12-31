@@ -147,18 +147,34 @@ uses
             (getregtype(taicpu(Node).oper[1]^.reg)=R_INTREGISTER);
         end;
 
-      { Both arms leave the same low half. The following 32-bit IMUL
-        replaces the high half and the comparison flags before any use. }
+      { Both arms leave the same low half. A 32-bit IMUL replaces the high
+        half and flags; MOVSXD replaces the high half if flags are dead. }
       function DropDeadWidthChoice: Boolean;
         var
           Next: tai;
         begin
           Next:=NextLocal(Target);
-          Result:=Assigned(Next) and MatchInstruction(Next,A_IMUL,[S_L]) and
-            (taicpu(Next).ops=2) and
-            (taicpu(Next).oper[0]^.typ=top_reg) and
-            MatchOperand(taicpu(Next).oper[1]^,DestReg);
+          Result:=Assigned(Next) and
+            ((MatchInstruction(Next,A_IMUL,[S_L]) and
+              (taicpu(Next).ops=2) and
+              (taicpu(Next).oper[0]^.typ=top_reg) and
+              MatchOperand(taicpu(Next).oper[1]^,DestReg)) or
+             (MatchInstruction(Next,A_MOVSXD,[S_LQ]) and
+              (taicpu(Next).ops=2) and
+              (taicpu(Next).oper[0]^.typ=top_reg) and
+              (taicpu(Next).oper[1]^.typ=top_reg) and
+              MatchOperand(taicpu(Next).oper[0]^,DestReg) and
+              SuperRegistersEqual(taicpu(Next).oper[1]^.reg,DestReg) and
+              Assigned(FindRegDeAlloc(NR_DEFAULTFLAGS,tai(p.Next)))));
           if not Result then Exit;
+          if MatchInstruction(Next,A_MOVSXD,[S_LQ]) and RegisterMove(Load,S_L) and
+             SuperRegistersEqual(taicpu(Load).oper[1]^.reg,DestReg) then
+            begin
+              taicpu(Load).opcode:=A_MOVSXD;
+              taicpu(Load).changeopsize(S_LQ);
+              setsubreg(taicpu(Load).oper[1]^.reg,R_SUBQ);
+              RemoveInstruction(Next);
+            end;
           tai_label(Target).labsym.decrefs;
           RemoveInstruction(TestOp);
           RemoveInstruction(First);

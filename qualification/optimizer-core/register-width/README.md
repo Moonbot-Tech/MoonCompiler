@@ -19,6 +19,9 @@ without a branch on both ABIs.
 The `Hash32` pair checks that a following two-operand 32-bit multiply consumes
 the equal low halves and makes the width choice dead. O2/O3 must emit only
 `imull`/`leal` on both ABIs; the runtime checks high-bit inputs on both paths.
+The `SignLow` pair checks a following signed 32-to-64-bit extension. When the
+comparison flags are dead, both arms yield the same low half, so O2/O3 must
+emit only `movslq` on both ABIs, including high-bit inputs.
 `prefill_width.pas` checks a two-arm choice that writes the same 32-bit
 destination. Once the first arm is proven to remain an unconditional `MOVL`,
 the second arm's skipped `CMOVL` cannot lose a live upper half. The O2/O3
