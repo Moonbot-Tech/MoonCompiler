@@ -29,7 +29,11 @@ begin
   end;
   queued := CurrentHeapFragmentationStatus;
   if (queued.Errors <> 0) or (queued.DeferredFreeBytes < PtrUInt(size) * Length(blocks)) then Halt(3);
+  { Let Compact dispose of Ready before the worker can lock its size class
+    and turn that unrelated free into an extra pending block. }
+  SnapshotStage := -1;
   if not Compact then Halt(4);
+  InterlockedExchange(SnapshotStage, 0);
   WaitStage(1);
   sample := CurrentHeapFragmentationStatus;
   InterlockedCompareExchange(SnapshotStage, 2, 1);
@@ -38,7 +42,9 @@ begin
   if (sample.Errors <> 0) or (drained.Errors <> 0) or (sample.DeferredFreeBytes <> 0) or
      (drained.DeferredFreeBytes <> 0) or (sample.LiveSmallBytes <> drained.LiveSmallBytes) or
      (sample.LiveMediumBytes <> drained.LiveMediumBytes) then begin
-    Writeln('overlap small/medium ', sample.LiveSmallBytes, ' ', sample.LiveMediumBytes,
+    Writeln('errors ', sample.Errors, '/', drained.Errors,
+            ' pending ', sample.DeferredFreeBytes, '/', drained.DeferredFreeBytes,
+            ' overlap small/medium ', sample.LiveSmallBytes, ' ', sample.LiveMediumBytes,
             ' drained ', drained.LiveSmallBytes, ' ', drained.LiveMediumBytes);
     Halt(5);
   end;

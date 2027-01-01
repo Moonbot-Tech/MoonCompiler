@@ -10,6 +10,9 @@ def compact_snapshot(source):
     """Pause one detached list until the snapshot waits for it or returns."""
     decl = 'function Compact: boolean;'
     source = source.replace(decl, 'var SnapshotStage: LongInt; SnapshotMedium: boolean;\n' + decl, 1)
+    ready = '  RTLEventSetEvent(Ready);'
+    assert source.count(ready) == 1
+    source = source.replace(ready, ready + '\n  while InterlockedExchangeAdd(SnapshotStage, 0) = -1 do ThreadSwitch;')
     start = source.index('procedure CompactDrain(')
     end = source.index('\nend;', start)
     drain = source[start:end].replace('  Next: PPointer;\nbegin', '''  Next: PPointer;
