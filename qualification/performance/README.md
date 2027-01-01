@@ -150,6 +150,11 @@ market by name through the list and the dictionary, the batch over all markets.
 The data are fields of the market objects and globals of that unit, not of the
 program; Delphi 12.2 and MoonCompiler give one digest per case.
 
+In particular, `product-forms/trade-buy-sell` reads a preloaded 30-second
+window. Its unit is one history entry scanned. For the cost of an incoming
+trade, use [trade-feed](trade-feed/README.md). The two programs use separate
+executables so adding an ingress case leaves the window test's layout alone.
+
 Each executable retains `quick`, `medium`, and `long` modes for targeted
 diagnostics and reproduction of older results. Full release qualification uses
 `pulse_full.py` or `pulse_both.py`, with calibrated equal work, twelve process

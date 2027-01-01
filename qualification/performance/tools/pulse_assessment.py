@@ -19,7 +19,8 @@ PURPOSES = {
     "rtl-boundaries": "Загрузка компонентных ссылок, индексация и изменение размера Variant-массивов, копирование IStream",
     "rtl": "Строки, преобразования, потоки памяти и контейнеры",
     "hot-rtl": "Изолированная цена обычных вызовов RTL",
-    "product-forms": "Горячие функции торгового сервера MoonBot с его раскладкой данных: сделки, свечи, поиск рынка",
+    "product-forms": "Отдельные операции на готовых данных рынка — история, свечи и поиск",
+    "trade-feed": "Приём сделок от JSON или готовой записи до обновления рынка и буферов",
     "repairs": "Обычные пути затронутых ремонтом операций, включая RoundTo",
     "move": "Копирование между буферами, перекрытие и потоковое копирование",
     "mm": "Аллокации, realloc и фрагментация: CPU и удержанная память",
@@ -76,6 +77,10 @@ def context(name: str, row: dict) -> tuple[str, str]:
         return "control", "Нет полезной работы; измеряется накладная цена"
     if name == "codegen/minmax-double-special":
         return "boundary", "Min/Max на матрице NaN, бесконечностей, ±0 и обычных чисел"
+    if name == "trade-feed/arb-fallthrough":
+        return "mechanism", "Арбитраж, склейка без досрочного выхода из try при том же finally"
+    if name == "product-forms/trade-buy-sell":
+        return "workload", "Отношение объёмов покупок и продаж за 30 секунд на готовой истории"
     if program == "repairs" and (layers == {"codegen"} or "abi" in layers):
         return "mechanism", "Изолированная форма кодогенерации/ABI; перенос эффекта в нагрузку ещё не показан"
     if program == "json" and case.startswith("byte-scan-"):
@@ -84,7 +89,7 @@ def context(name: str, row: dict) -> tuple[str, str]:
         return "mechanism", "Изолированная конкуренция за cache line; проверка размещения счётчиков"
     if program not in PURPOSES:
         return "unreviewed", "Назначение нового семейства ещё не описано"
-    if program in {"heartbeat", "product-forms", "mormot-json", "zlib", "kernels",
+    if program in {"heartbeat", "product-forms", "trade-feed", "mormot-json", "zlib", "kernels",
                    "workloads", "algorithms"}:
         role = "workload"
     elif program in {"abi", "codegen", "numeric", "loops", "layout", "local-pressure"}:

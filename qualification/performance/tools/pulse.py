@@ -65,6 +65,7 @@ PROGRAMS = {
         "repairs",
         "hot-rtl",
         "product-forms",
+        "trade-feed",
         "strategy-filters",
         "ema-filters",
     )
@@ -87,6 +88,7 @@ MORMOT_PRODUCT = PINNED_MORMOT if PINNED_MORMOT.is_dir() else ROOT / "mormot"
 PROGRAM_UNIT_PATHS = {
     "hot-rtl": [PERF_ROOT / "hot-rtl"],
     "mormot-json": [MORMOT_PRODUCT / "core"],
+    "trade-feed": [MORMOT_PRODUCT / "core", PERF_ROOT / "product-forms", PERF_ROOT / "showcase" / "common"],
     "zlib": [MORMOT_PRODUCT / "core", MORMOT_PRODUCT / "lib"],
     "heartbeat": [MORMOT_PRODUCT / "core"],
     "repairs": [PERF_ROOT / "abi"],

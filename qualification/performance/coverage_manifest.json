@@ -23,6 +23,7 @@
     "moonshot-idle",
     "application-pipeline",
     "product-forms",
+    "trade-feed",
     "strategy-filters",
     "ema-filters"
   ],
@@ -538,6 +539,22 @@
         "call": ["inline", "noinline", "generic", "ppu-boundary"],
         "memory": ["heap", "sequential", "random"],
         "concurrency": ["single-unlocked"]
+      }
+    },
+    {
+      "id": "trade-feed",
+      "status": "implemented",
+      "source": "trade-feed/pulse_trade-feed.dpr",
+      "case_contract": "PulseRunCase/v1",
+      "cases": ["bot-json", "bot-decoded", "arb-json", "arb-fallthrough", "arb-decoded"],
+      "coverage": {
+        "target": ["win64", "linux-x86_64"],
+        "optimization": ["inlining", "register-allocation", "loop-transform", "branch-lowering", "exception-cleanup"],
+        "type": ["signed-integer", "single", "double", "pointer", "unicode-string", "dynamic-array"],
+        "lifetime": ["read-write", "copied", "early-exit"],
+        "call": ["inline", "noinline", "generic", "ppu-boundary"],
+        "memory": ["heap", "sequential"],
+        "concurrency": ["single-unlocked", "single-locked"]
       }
     },
     {

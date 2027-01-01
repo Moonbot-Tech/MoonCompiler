@@ -14,6 +14,8 @@ def build(name, source, sdk, orm, output):
     dest = output / name
     dest.mkdir(parents=True, exist_ok=True)
     paths = [pulse.COMMON, pulse.PERF_ROOT / "abi", pulse.PERF_ROOT / "hot-rtl"]
+    if name == "trade-feed":
+        paths += [pulse.PERF_ROOT / "product-forms", orm / "core"]
     if name in ("heartbeat", "mormot-json", "zlib"):
         paths += [orm / d for d in ("core", "lib", "net", "crypt", "db", "rest", "orm", "app")]
         paths += [sdk / "runtime/mormot"]
