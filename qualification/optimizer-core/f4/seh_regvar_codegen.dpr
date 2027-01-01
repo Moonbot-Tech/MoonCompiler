@@ -39,6 +39,44 @@ begin
   Result := TRangeEnumerator.Create(Last);
 end;
 
+procedure Finish; noinline;
+begin
+  Guard := Guard * 10 + 1;
+end;
+
+function FinishAtReturn(X: Integer): Integer; noinline;
+begin
+  If X < 0 then begin
+    try
+      Exit(-X);
+    finally
+      Finish;
+    end;
+  end else begin
+    try
+      try
+        If X = 0 then Exit(7);
+        { CSE can leave a temp lifetime marker after the protected block. }
+        Result := (X + 1) * (X + 1);
+      finally
+        Finish;
+      end;
+    finally
+      Finish;
+    end;
+  end;
+end;
+
+function FinishBeforeMoreWork(X: Integer): Integer; noinline;
+begin
+  try
+    If X = 0 then Exit(7);
+  finally
+    Finish;
+  end;
+  Result := X + 10;
+end;
+
 function ScanWithIrrelevantTry(const Data: RawByteString): QWord; noinline;
 var
   I: Integer;
@@ -73,6 +111,10 @@ var
   Data: RawByteString;
   I: Integer;
 begin
+  If (FinishAtReturn(-3) <> 3) or (FinishAtReturn(0) <> 7) or
+     (FinishAtReturn(4) <> 25) or (Guard <> 11111) then Halt(1);
+  If (FinishBeforeMoreWork(0) <> 7) or (FinishBeforeMoreWork(2) <> 12) or
+     (Guard <> 1111111) then Halt(2);
   SetLength(Data, 4096);
   for I := 1 to Length(Data) do
     Data[I] := AnsiChar(I);

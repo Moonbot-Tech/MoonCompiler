@@ -43,6 +43,7 @@ interface
 
     tx64tryfinallynode=class(tcgtryfinallynode)
       finalizepi: tcgprocinfo;
+      exit_at_end: boolean;
       constructor create(l,r:TNode);override;
       constructor create_implicit(l,r:TNode);override;
       function dogetcopy : tnode;override;
@@ -51,6 +52,8 @@ interface
     protected
       procedure firstpass_finalizer;override;
     end;
+
+procedure mark_tail_finally(n: tnode);
 
 implementation
 
@@ -133,6 +136,46 @@ procedure tx64onnode.pass_generate_code;
   end;
 
 { tx64tryfinallynode }
+
+{ Follow only edges where falling through and Exit have the same continuation.
+  Stop at loops, except handlers and blocks with their own Exit label. }
+procedure mark_tail_finally(n: tnode);
+  var
+    st: tstatementnode;
+  begin
+    if not assigned(n) then
+      exit;
+    case n.nodetype of
+      blockn:
+        if not (nf_block_with_exit in n.flags) then
+          begin
+            { Trailing tempdeleten nodes (e.g. from CSE) have no runtime
+              cleanup. Never skip finalizetempsn or a cleanup call. }
+            st:=tstatementnode(tblocknode(n).left);
+            n:=nil;
+            while assigned(st) do
+              begin
+                if assigned(st.left) and (st.left.nodetype<>tempdeleten) then
+                  n:=st.left;
+                st:=tstatementnode(st.right);
+              end;
+            mark_tail_finally(n);
+          end;
+      ifn:
+        begin
+          mark_tail_finally(tifnode(n).right);
+          mark_tail_finally(tifnode(n).t1);
+        end;
+      tryfinallyn:
+        if n is tx64tryfinallynode then
+          begin
+            tx64tryfinallynode(n).exit_at_end:=true;
+            mark_tail_finally(tx64tryfinallynode(n).left);
+          end;
+      else
+        ;
+    end;
+  end;
 
 function reset_regvars(var n: tnode; arg: pointer): foreachnoderesult;
   begin
@@ -352,7 +395,7 @@ procedure tx64tryfinallynode.pass_generate_code;
     current_asmdata.getjumplabel(finallylabel);
     current_asmdata.getjumplabel(endfinallylabel);
     oldexitlabel:=current_procinfo.CurrExitLabel;
-    if implicitframe then
+    if implicitframe or exit_at_end then
       current_procinfo.CurrExitLabel:=finallylabel;
 
     { Start of scope }
@@ -380,16 +423,20 @@ procedure tx64tryfinallynode.pass_generate_code;
         { fc_unwind_xx tells exit/continue/break statements to emit special
           unwind code instead of just JMP }
         if not implicitframe then
-          flowcontrol:=flowcontrol+[fc_catching_exceptions,fc_unwind_exit,fc_unwind_loop];
+          begin
+            flowcontrol:=flowcontrol+[fc_catching_exceptions,fc_unwind_loop];
+            if not exit_at_end then
+              include(flowcontrol,fc_unwind_exit);
+          end;
         secondpass(left);
         flowcontrol:=flowcontrol-[fc_catching_exceptions,fc_unwind_exit,fc_unwind_loop];
         if codegenerror then
           exit;
       end;
 
-    { finallylabel is only used in implicit frames as an exit point from nested try..finally
-      statements, if any. To prevent finalizer from being executed twice, it must come before
-      endtrylabel (bug #34772) }
+    { A nested unwind targeting finallylabel must still see this scope as
+      active. Keep the label before endtrylabel so normal cleanup runs once
+      (bug #34772). }
     if catch_frame then
       begin
         current_asmdata.getjumplabel(templabel);
@@ -446,7 +493,7 @@ procedure tx64tryfinallynode.pass_generate_code;
     tcpuprocinfo(current_procinfo).add_finally_scope(trylabel,endtrylabel,
       current_asmdata.RefAsmSymbol(finalizepi.procdef.mangledname,AT_FUNCTION),catch_frame);
 
-    if implicitframe then
+    if implicitframe or exit_at_end then
       current_procinfo.CurrExitLabel:=oldexitlabel;
     flowcontrol:=oldflowcontrol;
   end;

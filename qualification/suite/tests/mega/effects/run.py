@@ -25,6 +25,7 @@ MARKERS = {
     'DateArg': 'date=45351',
     'ArrayEffects': 'ARRAY_EFFECTS_PASS 140',
     'OpenCleanup': 'OPEN_CLEANUP_PASS 26',
+    'FinallyPaths': 'FINALLY_PATHS_PASS',
     'NestedAccess': 'NESTED_ACCESS_PASS',
     'NestedOffsets': 'NESTED_OFFSETS_PASS 2112',
     'CopyRetry': 'COPY_RETRY_PASS',
@@ -124,7 +125,7 @@ def main():
         for name in KNOWN_RESULTS:
             jobs.append((args, name, opt, KNOWN_RESULTS[name][0]))
         for name, marker in MARKERS.items():
-            if not args.findings or name in ('NestedOffsets', 'NestedAccess', 'ArrayEffects', 'OpenCleanup',
+            if not args.findings or name in ('NestedOffsets', 'NestedAccess', 'ArrayEffects', 'OpenCleanup', 'FinallyPaths',
                                              'OpenArrayLifetime', 'CopyRetry', 'GuardMatrix', 'GuardFailure', 'CopyArrayField', 'JsonCursor'):
                 jobs.append((args, name, opt, marker))
     jobs.append((args, 'JsonSuite', '-O2', 'TestRewindEveryToken'))

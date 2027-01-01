@@ -28,6 +28,13 @@ the enumerator pointer and cleanup state in spill slots; those references may
 replace the removed Value/Sum traffic one-for-one without losing the intended
 optimization.
 
+On Win64, `FinishAtReturn` ends in two conditional branches with three
+protected regions in total. Early returns must reach the normal cleanups
+without a local unwind. All three exception entries must survive, including
+when common subexpressions leave temporary lifetime markers after the body.
+In `FinishBeforeMoreWork` an early return must skip the work after the
+cleanup. Both cases run in all three register allocation modes.
+
 The gate runs natively on Win64 and Linux x86-64.  Linux linking under `-n`
 locates `libgcc_s` through the host GCC driver.  Additional compiler search or
 configuration options may be supplied by repeating `--compiler-option`.

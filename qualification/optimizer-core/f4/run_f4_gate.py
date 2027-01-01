@@ -116,6 +116,18 @@ def main() -> int:
         if any(result != expected_semantic for result in semantic_results):
             failures.append(f"semantic runtime differs: {semantic_results!r}")
 
+        if os.name == "nt":
+            for name, assembly in codegen_builds:
+                tail = routine_asm(assembly, "FINISHATRETURN")
+                more = routine_asm(assembly, "FINISHBEFOREMOREWORK")
+                if "_FPC_local_unwind" in tail:
+                    failures.append(f"{name}: terminal Exit still unwinds")
+                if not re.search(r"(?m)^\s*\.seh_handler\s+__FPC_specific_handler,.*@unwind", tail) or \
+                        len(re.findall(r"(?m)^\s*\.rva\s+.*\$\$_fin\$", tail)) != 3:
+                    failures.append(f"{name}: expected all three protected cleanups")
+                if "_FPC_local_unwind" not in more:
+                    failures.append(f"{name}: unexpected change to non-terminal Exit")
+
         stack_ref = re.compile(r"(?:-\d+\(%rbp\)|-?\d*\(%rsp\))")
         off = routine_asm(codegen_builds[0][1], "SCANWITHIRRELEVANTTRY")
         on = routine_asm(codegen_builds[1][1], "SCANWITHIRRELEVANTTRY")

@@ -2478,8 +2478,8 @@ implementation
         case n.nodetype of
           tryfinallyn:
             begin
-              { A local Exit/Break/Continue reaches an outlined finally via
-                _FPC_local_unwind.  A scalar function result otherwise may
+              { An outlined finally can run by call or via _FPC_local_unwind.
+                A scalar function result otherwise may
                 live directly in the volatile ABI return register, which the
                 cleanup is free to clobber before control reaches the common
                 function exit.  Keep the result in the frame whenever a
@@ -2755,6 +2755,15 @@ implementation
         { unit static/global symtables might contain threadvars which are not explicitly used but which might
           require a tls register, so check for such variables }
         check_for_threadvars_in_initfinal;
+
+{$ifdef x86_64}
+        { The optimized body still ends at the routine's return. The implicit
+          cleanup and the common exit code are attached in the next step. }
+        if (target_info.system=system_x86_64_win64) and (pi_uses_exceptions in flags) and
+           (cs_opt_level2 in current_settings.optimizerswitches) and
+           (procdef.proctypeoption in [potype_procedure,potype_function]) then
+          mark_tail_finally(code);
+{$endif}
 
         { add implicit entry and exit code }
         add_entry_exit_code;

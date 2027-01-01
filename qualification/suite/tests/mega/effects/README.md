@@ -28,6 +28,9 @@ any mismatch. Neither accepts the former SDK results.
   ArrayEffects covers 140 exits. OpenCleanup checks all 26 cases for the first
   exception, callback order and string reference counts. OpenArrayLifetime
   distinguishes the active array from earlier parameters being rolled back.
+- FinallyPaths checks the order of nested cleanups on early returns, loop
+  transfers and exceptions. It covers inline returns with managed locals,
+  changes to the return value and cleanup that replaces a pending exception.
 - CopyArrayField checks element order and both shared and last-owner releases,
   including two failures in one cleanup. Its unoptimised build also checks
   the heap report. Known lifetime probes are compared with the exact output
