@@ -1,3 +1,17 @@
+# MoonCompiler 2.7.2
+
+- On Win64 at `-O2` and above, an early `Exit` from a terminal `try...finally`
+  now jumps directly to the normal cleanup when both paths return to the
+  same place. Real exceptions still use the registered handlers. Exits that
+  skip work after the block keep their previous behavior.
+- Added a [trade feed replay](../qualification/performance/trade-feed/README.md)
+  to Pulse and regression tests for nested cleanups and managed locals.
+- MoonORMot 22 or newer is required. This version fixes an operand width
+  mismatch in the x86-64 string reference counter for GNU assembler builds.
+  Rebuild application and library units.
+
+---
+
 # MoonCompiler 2.7.1
 
 - Fixed x86-64 conditional moves and integer extensions that could lose high

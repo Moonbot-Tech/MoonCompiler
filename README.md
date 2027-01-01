@@ -73,7 +73,7 @@ In practice, this means:
 
 Download the archive for your platform from
 [GitHub Releases](https://github.com/Moonbot-Tech/MoonCompiler/releases),
-unpack it into a directory named `toolchain`, and place MoonORMot version 21 or newer next to it.
+unpack it into a directory named `toolchain`, and place MoonORMot version 22 or newer next to it.
 No bootstrap compiler, no clone of this repository and no Python are needed.
 Then build a program - this one, or [examples/hello.dpr](examples/hello.dpr):
 
@@ -88,7 +88,7 @@ Linux:
 
 ```bash
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.1-linux-x86-64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.2-linux-x86-64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/fpc hello.dpr
 toolchain/bin/fpc -dRELEASE hello.dpr
@@ -98,7 +98,7 @@ macOS ARM64 with Xcode selected:
 
 ```sh
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.1-macos-arm64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.2-macos-arm64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/configure-xcode
 toolchain/bin/fpc -B hello.dpr && ./hello
@@ -113,7 +113,7 @@ Win64 PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\Moon | Set-Location
-Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.7.1-win64.zip -DestinationPath toolchain
+Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.7.2-win64.zip -DestinationPath toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain\bin\x86_64-win64\fpc.exe hello.dpr
 toolchain\bin\x86_64-win64\fpc.exe -dRELEASE hello.dpr

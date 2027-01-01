@@ -27,7 +27,7 @@ macOS ARM64 with Xcode selected:
 
 ```sh
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.1-macos-arm64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.2-macos-arm64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/configure-xcode
 toolchain/bin/fpc -B hello.dpr && ./hello
@@ -43,7 +43,7 @@ repository):
 
 ```bash
 mkdir -p ~/moon/toolchain && cd ~/moon
-tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.1-linux-x86-64.tar.gz -C toolchain
+tar -xzf ~/Downloads/mooncompiler-toolchain-v2.7.2-linux-x86-64.tar.gz -C toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain/bin/fpc hello.dpr && ./hello
 ```
@@ -52,7 +52,7 @@ Win64 x86-64 PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\Moon | Set-Location
-Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.7.1-win64.zip -DestinationPath toolchain
+Expand-Archive $HOME\Downloads\mooncompiler-toolchain-v2.7.2-win64.zip -DestinationPath toolchain
 git clone https://github.com/Moonbot-Tech/MoonORMot mormot
 toolchain\bin\x86_64-win64\fpc.exe hello.dpr; .\hello.exe
 ```
@@ -81,13 +81,13 @@ driver:
 sudo apt-get install --no-install-recommends git gcc libffi-dev
 git clone https://github.com/Moonbot-Tech/MoonCompiler.git
 cd MoonCompiler
-./build toolchain ~/Downloads/mooncompiler-toolchain-v2.7.1-linux-x86-64.tar.gz
+./build toolchain ~/Downloads/mooncompiler-toolchain-v2.7.2-linux-x86-64.tar.gz
 ```
 
 ```powershell
 git clone https://github.com/Moonbot-Tech/MoonCompiler.git
 Set-Location MoonCompiler
-.\build.ps1 toolchain $HOME\Downloads\mooncompiler-toolchain-v2.7.1-win64.zip
+.\build.ps1 toolchain $HOME\Downloads\mooncompiler-toolchain-v2.7.2-win64.zip
 ```
 
 The driver validates the target platform, extracts into a staging directory
@@ -103,7 +103,7 @@ installing a release archive.
 Replace the complete toolchain, then cleanly rebuild your application and all
 third-party units. Do not copy old PPUs or object files into the new installation,
 and keep the Lazarus/IDE FPC-ABI units separate from the Unicode application units.
-SDK 2.7.1 requires MoonORMot 21 or newer for the runtime units built over it.
+SDK 2.7.2 requires MoonORMot 22 or newer for the runtime units built over it.
 Update the checkout your application uses before rebuilding. The SDK was qualified
 with MoonORMot commit `d0024480f2324bc5a59864afaba646efa4856e92`.
 The application build command remains `fpc`. [Release notes](RELEASE_NOTES.md).
